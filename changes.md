@@ -15,6 +15,66 @@ and why.
 
 ---
 
+## 2026-11-27 — Sprint 7: replica serving, router, many deployments, Ollama API, own models, request metrics
+
+Status: **on branch `sprint-7`** (branched from `sprint-6`, PR #9, not merged yet). Story-by-story status is in
+[Sprints.md](Sprints.md#sprint-7--replica-serving-ollama-api-and-request-metrics).
+
+### What changed
+
+| Story | Change |
+|---|---|
+| S7.1 | Agent: the worker has two modes on one loopback port, behind one tunnel: `rpc` (ggml-rpc-server, a split stage) and `replica` (llama-server with the whole model). A heartbeat assignment with `route: "replica"` names the model file, its SHA-256 and size, a download path and an API key; the agent fetches it once from `GET /api/v1/devices/{id}/replica-model` into `<cache>/models/`, checks it like the probe model, then switches modes. The key reaches llama-server through `LLAMA_API_KEY`. Agents report `can_replica` (llama-server beside the worker), the worker's `mode` and `deployment_id`, and the download's state. |
+| S7.1 | Coordinator: `runtime/replica.py` streams from a node's llama-server through the tunnel's loopback forwarder. Replicas load asynchronously (202, state `loading`); the liveness monitor opens the tunnel and waits for `/health` once the node reports the replica running, and fails it on a reported download error or `prefetch_timeout_s`. A replica whose node stops serving it is dropped alone. Settings: `model_dir` (`IDLEMESH_MODEL_DIR`) for coordinators with no llama.cpp head of their own. |
+| S7.2 | Router v1 in `POST .../deployment`: `route` (auto, replica, split), `replicas`, `slots`, `replace`. Auto chooses replicas when an eligible node other than the coordinator's own holds the whole model (placement's `single_device_fit`) and reports `can_replica`; `require_all` and `prefetch` mean a split. A replica's latency budget has no network term (tokens stream back; no round trip sits on the decode path). |
+| S7.3 | The scheduler keeps several deployments per group, each with its slots (a replica: `slots`, llama-server `-np`; a split: `active_generations`), its ledger and its running requests. Requests carry their model (`requests.model`); `group-default` is the most recently deployed model. Dispatch takes the first waiting request in fair-queue order whose model has a free slot (`FairQueue.take`, which keeps the round-robin). Device loss fails only the requests on that deployment. `/v1/models` lists every served model; `GET .../deployment` lists every live deployment. |
+| S7.4 | `api/ollama.py`: `/api/chat`, `/api/generate`, `/api/tags`, `/api/pull`, `/api/show`, `/api/ps`, `/api/version`. NDJSON streaming by default, done objects with nanosecond durations from the inference record, `:latest` ignored, `options.num_predict`, `temperature` and `seed`; images, tools and JSON format refused. Same admission and credential as `/v1`. |
+| S7.5 | `models.py` and `api/models.py`: `GET/POST /api/v1/groups/{id}/models`, `GET/DELETE .../models/{name}`. Sources `hf.co/<org>/<repo>:<file>.gguf`, https URLs, `local:<file>.gguf`. Refused with `LICENSE_NOT_ACCEPTED`, showing the licence, without `accept_license: true`; `model.license_accepted` and `model.add` audited. The SHA-256 given is checked, or the one produced is pinned; a file that declares another licence is refused; the placement spec comes from the GGUF header (layers, bytes per layer, head, KV per token, context). Error codes `MODEL_EXISTS`, `MODEL_PULL_FAILED`, `MODEL_DIR_UNSET`. |
+| S7.6 | `inference_events`, one row per finished request, no text: queue wait, TTFT, duration, prompt and completion tokens, tokens/s, predicted and actual ms/token, route and reason, nodes, attempt, outcome, error code, llama-server's timings, coordinator, backend and agent versions (agents now report `agent_version`). Pruned with the telemetry. Metrics `inference`, `inference-summary`, `inference-events`; Grafana **Requests** row. The scheduler times with `perf_counter` (Windows' monotonic clock ticks every 15.6 ms). |
+| S7.7 | `experiments/batching/np_throughput.py` and results: throughput against `-np` on one node and over loopback RPC. |
+| S7.8 | Agent `throttle.rs`: duty cycling by suspending and resuming the worker (SuspendThread on Windows, SIGSTOP/SIGCONT on Unix), each pause sized from how long the worker really ran; CPU affinity from the level (Windows, Linux). Hidden command `idlemesh-agent throttle --pid N --duty D [--cores C] --seconds S`. |
+
+Database schema version 7: `requests.model`, `inference_events`, `models`. No new dependencies (one more
+`windows-sys` feature, `Win32_System_Diagnostics_ToolHelp`).
+
+### Decisions
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-31 | **Replicas run in the agent's existing worker slot.** The worker switches between rpc-server and a whole-model llama-server on the same loopback port, so the mTLS tunnel, its pinning, the bandwidth test and every owner control (cap, OS limit, pause, lease, governor) apply unchanged. The node downloads the model from its own coordinator over the pinned channel and verifies it; the coordinator reaches llama-server only through the tunnel, with a per-deployment key that is never stored or shown. A coordinator needs no llama.cpp head to serve replicas. | One network-facing listener per node, no new trust, nothing more to install (D-07), and owners keep the same controls whatever runs. Replicas are the default path for student traffic (D-05). | Proposed |
+| D-32 | **Ollama endpoints require the same application credential as `/v1`.** Ollama libraries and front ends that send headers (the official Python and JavaScript clients, Open WebUI) work; the bare Ollama CLI, which sends no credential, does not. | An unauthenticated endpoint would let anyone on the network use the fleet and bypass the fair queue's per-user limits. | Proposed |
+| D-33 | **Run-time throttling from outside llama.cpp.** Below level 0.5 the agent duty-cycles the worker by suspending and resuming it, never below 2%, and limits its cores by CPU affinity; no llama.cpp patch. | Upstream llama.cpp v0.9.0 reads its thread count only at start and cannot pause between decode steps; a patch would have to be rebuilt and shipped for every backend (D-07). Suspension also stops GPU kernel launches, so one mechanism covers CPU and GPU. | Proposed |
+| D-34 | **Replica slots default to 1; 4 is the recommendation for CPU replicas of small models.** | S7.7: 4 slots nearly double throughput on the dev PC with each reply still at 26 tokens/s, but each slot reserves its own KV cache, so the default stays safe until GPU nodes and larger models are measured. | Proposed |
+
+### How it was verified
+
+- Rust unit tests: replica assignment parsing and switching with a cached model, a failed download keeps rpc
+  mode, the replica command line (key only in the environment), duty and slice rules. By hand
+  (`cargo test --release throttle -- --ignored`): a busy process at 5% duty used 4.7% CPU and resumed fully.
+- API tests: `test_replicas.py` (router, assignment and download, asynchronous loading, two replicas in
+  parallel, a split when the model does not fit, nodes without llama-server, a failed download, a stopped
+  replica, models side by side), `test_models.py` (licence refusal before any download, a real download
+  from a loopback server, wrong hash and declared licence, audit, deploying an own model, a spec from a
+  header), `test_ollama.py` (wire format, streaming and not, refusals, `/api/pull`),
+  `test_inference_metrics.py` (records, percentiles, no text in records).
+- Live, real agent and llama-server on the dev PC (`test_replica_agent.py`): the agent downloaded and
+  verified the 676 MB model, switched modes, and a request through the tunnel completed with
+  llama-server's timings recorded; pausing dropped the replica; a 200 MB cap killed it at 647 MB.
+- Live throttle: a real llama-server generating ran at 3.9% of its speed under a 5% duty (1.9 tokens/s),
+  then recovered to 44.5 tokens/s.
+- The spec read from Qwen2.5-0.5B's own header matches the catalog's measured entry to 0.01% on every field.
+- Not checked: the official Ollama client (needs an install), the Grafana panels rendered, GPU use under
+  the throttle, batching on GPU nodes, and replicas across machines. See
+  [docs/runbooks/sprint5-hardware-checks.md](docs/runbooks/sprint5-hardware-checks.md), section "Sprint 7".
+
+### Follow-ups
+
+- Recovery across replicas mid-reply is S8.3; yielding with the throttle and handoff is S8.2.
+- A CPU head for the coordinator's own stage (the Mac-only `-dev MTL0` path) is still open.
+- Raise the replica slot default once GPU nodes are measured (D-34).
+
+---
+
 ## 2026-11-27 — Sprint 6: availability predictor, placement terms, accuracy metric, dataset export
 
 Status: **on branch `sprint-6`** (branched from `sprint-5`, which is pushed and not merged yet). Story-by-story

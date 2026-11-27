@@ -131,6 +131,28 @@ When they are needed (stage engine S15–17, or clusters that must separate room
    over relayed figures, and `clusters.min_mbps` starts to apply.
 4. Off by default, rate-limited, governor-gated like the coordinator's test.
 
+## Sprint 7: replicas, Ollama clients, throttle and batching
+
+1. **Replicas across machines.** On each node, put `llama-server` beside `ggml-rpc-server` (the llama.cpp build
+   in test-fleet.md builds both). Start the coordinator with `IDLEMESH_MODEL_DIR` pointing at its models.
+   `python scripts/pilot.py deploy --route replica --replicas 2`, then `pilot.py bench`. Expected: two nodes
+   download the model (watch `replica model ready` in their logs), the deployment's stages each hold all
+   layers, and requests spread over both (the Grafana **Requests** row shows `· replica`).
+2. **The official Ollama client** (S7.4 acceptance). Needs an install on the dev machine, so ask Colin first:
+   `pip install ollama` in a scratch environment, then
+   `ollama.Client(host="https://<coordinator>:8765", headers={"Authorization": "Bearer <key>"}, verify=<cert>)`
+   with `.list()`, `.chat(model=..., messages=[...], stream=True)` and `.pull("qwen2.5-0.5b-q8")`. The bare
+   Ollama CLI cannot send the key (D-32).
+3. **Throttle on a GPU node** (S7.8 acceptance). On the Linux server (A6000) start a replica, keep a request
+   generating, and run `idlemesh-agent throttle --pid <llama-server pid> --duty 0.03 --seconds 60` while
+   `nvidia-smi --query-gpu=utilization.gpu --format=csv -l 1` runs. Target: GPU use 2-5% while tokens keep
+   arriving. On the Mac, watch `sudo powermetrics --samplers gpu_power`. Then sit at a laptop that serves a
+   replica: the governor drops to the yield level within a second, and a video or a scroll should stay smooth.
+4. **Batching on GPU nodes** (S7.7). `python experiments/batching/np_throughput.py --model <gguf> --np 1 2 4 8 16`
+   on the Linux server and the Mac, then on a 7B-class model. Raise the slot default (D-34) if 8 slots keep
+   each reply above about 20 tokens/s.
+5. **Grafana:** the **Requests (S7)** row (latency percentiles, by model and route, newest requests).
+
 ## Results
 
 | Date | Machine | Connection | up Mbps | down Mbps | mbps | Notes |

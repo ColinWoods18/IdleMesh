@@ -280,6 +280,19 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 
 **Demo:** an Ollama client chatting through IdleMesh, with its request visible in the metrics.
 
+**Status** (details in [changes.md](changes.md), "Sprint 7"):
+
+| ID | Status |
+|---|---|
+| S7.1 | ✅ The agent's worker switches from rpc-server to a whole-model `llama-server` (beside the worker binary) on the same port, behind the same tunnel; the model is downloaded once over the pinned channel and checked; the deployment's API key goes in through `LLAMA_API_KEY` ([design](docs/design/replica-serving.md), D-31). Live test with a real agent and llama-server on the dev PC: served through the tunnel, dropped when the owner paused, killed by a 200 MB cap at 647 MB used |
+| S7.2 | ✅ Router v1: `route` auto/replica/split; auto serves replicas when an eligible node holds the whole model and can run llama-server, else splits; `require_all` and `prefetch` mean a split. The route and its reason are in the explanation, each request's `started` event and its inference record |
+| S7.3 | ✅ Many deployments per group (replicas, splits, models side by side with `replace: false`); the scheduler starts the first waiting request, in fair-queue order, whose model has a free slot. API test: two replicas serve two queued requests at once |
+| S7.4 | 🔧 `/api/chat`, `/api/generate`, `/api/tags`, `/api/pull`, plus `/api/show`, `/api/ps`, `/api/version`, in Ollama's wire format, with an application credential. API tests against the wire format; **not yet run with the official Ollama client** (installing it needs Colin's OK); the Ollama CLI cannot send a credential (D-32) |
+| S7.5 | ✅ A group's own models (D-10): add from Hugging Face, an https URL or a file on the coordinator; refused without `accept_license`, acceptance audited, file checked, spec from its GGUF header. `/api/pull` refuses what nobody accepted. API tests with a real download from a local server |
+| S7.6 | 🔧 `inference_events`: queue wait, TTFT, duration, tokens, tokens/s, predicted vs. actual ms/token, route, nodes, outcome, llama-server's timings, versions; metrics endpoints; Grafana **Requests** row (p50/p95/p99 by model and route). API and live tests; **panels not rendered in Grafana yet** |
+| S7.7 | ✅ `experiments/batching/`: on the dev PC, 4 slots give 1.9x the throughput (48 to 92 tokens/s) at 26 tokens/s per reply; RPC on loopback costs 5-8%. Recommendation: `slots: 4` for CPU replicas of small models. GPU nodes and larger models wait for the machines |
+| S7.8 | 🔧 The agent throttles the worker at run time: duty cycling below level 0.5 (suspend and resume, at least 2%) and CPU affinity following the level. Dev PC: 4.7% CPU at 5% duty; a real llama-server at 3.9% of its speed, still progressing, then recovered. **GPU use (target 2-5%) and a foreground app's smoothness wait for a GPU node:** `idlemesh-agent throttle` |
+
 ## Sprint 8 · Campus-scale queue, yield, recovery, fleet scaling and canaries
 
 **Goal:**

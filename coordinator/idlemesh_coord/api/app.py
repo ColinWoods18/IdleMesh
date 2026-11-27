@@ -28,7 +28,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import compat, diagnostics, errors, metrics, netprobe, replicas
+from . import compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
@@ -83,6 +83,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.path_rtt = {}  # device_id -> (mean ms through the worker tunnel, monotonic time measured)
     netprobe.init(app)  # bandwidth tests through node tunnels (S5.2)
     replicas.init(app)  # whole-model replicas on nodes (S7.1)
+    models.init(app)    # a group's own models (S7.5)
     app.state.passwords = Passwords(settings.argon2_fast)
     app.state.node_keys = telemetry.NodeKeys(os.path.dirname(os.path.abspath(settings.db_path)),
                                              settings.pseudonymize_nodes)
@@ -126,6 +127,8 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     diagnostics.register(app)
     netprobe.register(app)
     replicas.register(app, device_by_token)
+    models.register(app)
+    ollama.register(app)
     return app
 
 

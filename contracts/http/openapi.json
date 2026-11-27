@@ -1282,6 +1282,63 @@
         "title": "MessageIn",
         "type": "object"
       },
+      "ModelAddIn": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_license": {
+            "default": false,
+            "title": "Accept License",
+            "type": "boolean"
+          },
+          "license": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "license_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Url"
+          },
+          "name": {
+            "maxLength": 64,
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "source": {
+            "maxLength": 500,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "license"
+        ],
+        "title": "ModelAddIn",
+        "type": "object"
+      },
       "NetEdgeRecord": {
         "additionalProperties": false,
         "description": "One network measurement from this node to a peer node or to the coordinator (S5.1, S5.2; PROJECT_PLAN\n\u00a76 NetEdge). `dst` is the peer's device ID, or \"coordinator\". The RTT probe and the bandwidth test run on\ndifferent schedules, so a record carries the RTT pair, the bandwidth, or both.",
@@ -2068,6 +2125,123 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/chat": {
+      "post": {
+        "operationId": "chat_api_chat_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Chat",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/generate": {
+      "post": {
+        "operationId": "generate_api_generate_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Generate",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/ps": {
+      "get": {
+        "description": "Models with a ready deployment now (replicas or split).",
+        "operationId": "ps_api_ps_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ps",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/pull": {
+      "post": {
+        "description": "Succeeds for a model the group has; follows an add in progress; refuses anything not accepted (D-10).",
+        "operationId": "pull_api_pull_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pull",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/show": {
+      "post": {
+        "operationId": "show_api_show_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Show",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/tags": {
+      "get": {
+        "description": "Models the group can use: its own (S7.5) and the catalog's real ones.",
+        "operationId": "tags_api_tags_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tags",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login_api_v1_auth_login_post",
@@ -3733,6 +3907,188 @@
         ]
       }
     },
+    "/api/v1/groups/{group_id}/models": {
+      "get": {
+        "description": "The models this group can deploy: its own (S7.5) and the catalog's, with any add in progress.",
+        "operationId": "list_models_api_v1_groups__group_id__models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Models",
+        "tags": [
+          "models"
+        ]
+      },
+      "post": {
+        "description": "Add a model (D-10). Refused, showing the licence, unless `accept_license` is true.",
+        "operationId": "add_model_api_v1_groups__group_id__models_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelAddIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/models/{name}": {
+      "delete": {
+        "description": "Stop offering a model. Running deployments keep it until they are replaced; the file stays.",
+        "operationId": "remove_model_api_v1_groups__group_id__models__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Model",
+        "tags": [
+          "models"
+        ]
+      },
+      "get": {
+        "operationId": "get_model_api_v1_groups__group_id__models__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/groups/{group_id}/network": {
       "get": {
         "description": "The network graph of the group's devices: measured links, whether each link is fast enough to\njoin a cluster, and each device's cluster (S5.4). Group administrators only.",
@@ -5008,6 +5364,26 @@
         "summary": "Events",
         "tags": [
           "requests"
+        ]
+      }
+    },
+    "/api/version": {
+      "get": {
+        "description": "Ollama clients ask for this first. It reveals nothing about the group.",
+        "operationId": "version_api_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Version",
+        "tags": [
+          "ollama"
         ]
       }
     },

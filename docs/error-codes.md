@@ -92,9 +92,12 @@ one code can be followed across components and counted in metrics.
 
 | Code | HTTP | Retry | Meaning |
 |---|---|---|---|
-| `LICENSE_NOT_ACCEPTED` | 409 | no | A node's owner has not accepted the model's licence, so it refused to download it (D-10). |
+| `LICENSE_NOT_ACCEPTED` | 409 | no | A model's licence has not been accepted (D-10): by a node's owner, so the node refused to download it; or by a group administrator, so the coordinator refused to add or pull it. |
+| `MODEL_DIR_UNSET` | 409 | no | The coordinator has no model directory to keep models in (set IDLEMESH_MODEL_DIR). |
+| `MODEL_EXISTS` | 409 | no | A model with that name already exists in the group, or is being added (S7.5). |
 | `MODEL_HASH_MISMATCH` | — | no | The model file failed SHA-256 verification. |
 | `MODEL_MISSING` | — | no | The model file is not downloaded on the coordinator. |
+| `MODEL_PULL_FAILED` | 502 | yes | Adding a model failed: the source could not be fetched, the SHA-256 did not match, or the file is not a usable GGUF (S7.5). |
 | `MODEL_UNAVAILABLE` | 503 | yes | The model's deployment is not loaded or not ready yet. |
 | `UNKNOWN_MODEL` | 400 | no | The model is not in the catalog. |
 | `UNSUPPORTED_MODEL` | — | no | The model has no pinned model file for this backend. |

@@ -65,7 +65,10 @@
     {"code": "MODEL_MISSING", "area": "model", "http": null, "retryable": false, "meaning": "The model file is not downloaded on the coordinator."},
     {"code": "MODEL_HASH_MISMATCH", "area": "model", "http": null, "retryable": false, "meaning": "The model file failed SHA-256 verification."},
     {"code": "MODEL_UNAVAILABLE", "area": "model", "http": 503, "retryable": true, "meaning": "The model's deployment is not loaded or not ready yet."},
-    {"code": "LICENSE_NOT_ACCEPTED", "area": "model", "http": 409, "retryable": false, "meaning": "A node's owner has not accepted the model's licence, so it refused to download it (D-10)."},
+    {"code": "LICENSE_NOT_ACCEPTED", "area": "model", "http": 409, "retryable": false, "meaning": "A model's licence has not been accepted (D-10): by a node's owner, so the node refused to download it; or by a group administrator, so the coordinator refused to add or pull it."},
+    {"code": "MODEL_EXISTS", "area": "model", "http": 409, "retryable": false, "meaning": "A model with that name already exists in the group, or is being added (S7.5)."},
+    {"code": "MODEL_PULL_FAILED", "area": "model", "http": 502, "retryable": true, "meaning": "Adding a model failed: the source could not be fetched, the SHA-256 did not match, or the file is not a usable GGUF (S7.5)."},
+    {"code": "MODEL_DIR_UNSET", "area": "model", "http": 409, "retryable": false, "meaning": "The coordinator has no model directory to keep models in (set IDLEMESH_MODEL_DIR)."},
 
     {"code": "PLACEMENT_INFEASIBLE", "area": "deploy", "http": 409, "retryable": false, "meaning": "No set of available nodes can hold the model under their caps and constraints."},
     {"code": "PLACEMENT_UNSUPPORTED", "area": "deploy", "http": null, "retryable": false, "meaning": "The planned split cannot be expressed to llama.cpp."},

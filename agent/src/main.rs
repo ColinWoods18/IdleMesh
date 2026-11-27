@@ -375,6 +375,7 @@ fn capabilities(p: &probe::Probe, cap: u64, rtt_ms: f64, digest: &str, hw: Optio
         "allocatable_bytes": allocatable(cap, p.available_bytes),
         "mem_bandwidth_gbps": (p.mem_bandwidth_gbps * 10.0).round() / 10.0,
         "rtt_ms": rtt_ms, "power": p.power.label(), "battery_pct": p.power.pct(),
+        "agent_version": env!("CARGO_PKG_VERSION"),
     });
     if let Some(h) = hw {
         v["hardware"] = json!(h);

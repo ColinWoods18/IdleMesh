@@ -10,6 +10,7 @@ Time range: `from_ms` and `to_ms` (Grafana's ${__from} and ${__to}), or `hours` 
 figures use the coordinator's local time zone, which for a campus coordinator is the campus's.
 """
 import json
+import math
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -237,7 +238,112 @@ def network_graph(app, group_id: str, part: str) -> list[dict]:
     return rows
 
 
+def _pct(values: list[float], q: float) -> float | None:
+    """Nearest-rank percentile; None for no values."""
+    v = sorted(x for x in values if x is not None)
+    if not v:
+        return None
+    return round(v[min(len(v) - 1, max(0, math.ceil(q / 100 * len(v)) - 1))], 2)
+
+
+INFERENCE_FIELDS = ("ttft_ms", "actual_ms_per_token", "duration_ms", "queue_wait_ms", "tokens_per_s")
+
+
+def _inference_rows(app, group_id: str, start: str, end: str) -> list:
+    return app.state.store.all(
+        "SELECT ts, model, route, outcome, error_code, queue_wait_ms, ttft_ms, duration_ms, prompt_tokens,"
+        " completion_tokens, tokens_per_s, predicted_ms_per_token, actual_ms_per_token, request_id, nodes, attempt"
+        f" FROM inference_events WHERE group_id = ? AND ts >= ? AND ts <= ? ORDER BY ts LIMIT {MAX_ROWS}",
+        (group_id, start, end))
+
+
+def inference_latency(app, group_id: str, start: str, end: str, bucket_min: int) -> list[dict]:
+    """Per time bucket and per model and route (S7.6): request counts and p50/p95/p99 of time to first token
+    and per-token time, plus p95 queue wait. Completed requests only for the latency figures."""
+    width = bucket_min * 60
+    groups: dict[tuple, list] = defaultdict(list)
+    for r in _inference_rows(app, group_id, start, end):
+        t = datetime.fromisoformat(r["ts"]).timestamp()
+        groups[(datetime.fromtimestamp(t - t % width, timezone.utc), r["model"], r["route"] or "split")].append(r)
+    out = []
+    for (bucket, model, route), rows in sorted(groups.items()):
+        ok = [r for r in rows if r["outcome"] == "completed"]
+        row = {"ts": iso(bucket), "series": f"{model} · {route}", "model": model, "route": route,
+               "requests": len(rows), "failed": sum(r["outcome"] != "completed" for r in rows)}
+        for f, short in (("ttft_ms", "ttft"), ("actual_ms_per_token", "token_ms")):
+            for q in (50, 95, 99):
+                row[f"{short}_p{q}"] = _pct([r[f] for r in ok], q)
+        row["queue_wait_p95"] = _pct([r["queue_wait_ms"] for r in rows], 95)
+        out.append(row)
+    return out
+
+
+def inference_summary(app, group_id: str, start: str, end: str) -> list[dict]:
+    """One row per model and route over the range (S7.6): counts by outcome, percentiles, and how far the
+    placement's per-token prediction was from what requests saw."""
+    groups: dict[tuple, list] = defaultdict(list)
+    for r in _inference_rows(app, group_id, start, end):
+        groups[(r["model"], r["route"] or "split")].append(r)
+    out = []
+    for (model, route), rows in sorted(groups.items()):
+        ok = [r for r in rows if r["outcome"] == "completed"]
+        errs = [(r["predicted_ms_per_token"] - r["actual_ms_per_token"]) / r["actual_ms_per_token"] * 100
+                for r in ok if r["predicted_ms_per_token"] and r["actual_ms_per_token"]]
+        row = {"model": model, "route": route, "requests": len(rows), "completed": len(ok),
+               "failed": sum(r["outcome"] == "failed" for r in rows),
+               "cancelled": sum(r["outcome"] == "cancelled" for r in rows),
+               "expired": sum(r["outcome"] == "expired" for r in rows),
+               "prediction_error_pct_median": _pct(errs, 50)}
+        for f in INFERENCE_FIELDS:
+            for q in (50, 95, 99):
+                row[f"{f}_p{q}"] = _pct([r[f] for r in (rows if f == "queue_wait_ms" else ok)], q)
+        out.append(row)
+    return out
+
+
+def inference_events(app, group_id: str, start: str, end: str, limit: int) -> list[dict]:
+    """The newest performance records (S7.6), newest first. Content-free: no prompt or reply text."""
+    rows = app.state.store.all(
+        "SELECT * FROM inference_events WHERE group_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT ?",
+        (group_id, start, end, limit))
+    names = {d["id"]: d["name"] for d in app.state.store.all("SELECT id, name FROM devices WHERE group_id = ?",
+                                                             (group_id,))}
+    return [{"ts": r["ts"], "request_id": r["request_id"], "model": r["model"], "route": r["route"],
+             "outcome": r["outcome"], "error_code": r["error_code"],
+             "nodes": ", ".join(names.get(n, n) for n in json.loads(r["nodes"] or "[]")),
+             "queue_wait_ms": r["queue_wait_ms"], "ttft_ms": r["ttft_ms"], "duration_ms": r["duration_ms"],
+             "prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"],
+             "tokens_per_s": r["tokens_per_s"], "predicted_ms_per_token": r["predicted_ms_per_token"],
+             "actual_ms_per_token": r["actual_ms_per_token"], "attempt": r["attempt"]} for r in rows]
+
+
 def register(app: FastAPI) -> None:
+    @app.get("/api/v1/metrics/inference", tags=["metrics"])
+    async def metrics_inference(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                to_ms: int | None = None, hours: float = 24, bucket_min: int = 15):
+        """Request latency percentiles per time bucket, model and route (S7.6)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(inference_latency, request.app, p.group_id, start, end,
+                                       min(max(bucket_min, 1), 1440))
+
+    @app.get("/api/v1/metrics/inference-summary", tags=["metrics"])
+    async def metrics_inference_summary(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                        to_ms: int | None = None, hours: float = 24):
+        """Per model and route over the range: outcomes, p50/p95/p99, and the prediction error (S7.6)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(inference_summary, request.app, p.group_id, start, end)
+
+    @app.get("/api/v1/metrics/inference-events", tags=["metrics"])
+    async def metrics_inference_events(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                       to_ms: int | None = None, hours: float = 24, limit: int = 200):
+        """The newest per-request performance records (S7.6), with no prompt or reply text."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(inference_events, request.app, p.group_id, start, end,
+                                       min(max(limit, 1), 2000))
+
     @app.get("/api/v1/metrics/nodes", tags=["metrics"])
     async def metrics_nodes(request: Request, p: Principal = Depends(current)):
         """Every node in the group with its hardware profile, backends and current state (S3.3, S3.4)."""

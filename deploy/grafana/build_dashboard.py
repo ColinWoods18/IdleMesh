@@ -161,6 +161,62 @@ def predictor_panels(y: int) -> list[dict]:
     ]
 
 
+def percentile_series(title: str, prefix: str, grid, unit: str, description: str) -> dict:
+    """p50, p95 and p99 of one figure, one line per model and route."""
+    cols = [("ts", "Time", "timestamp"), ("series", "series", "string")] + [
+        (f"{prefix}_p{q}", f"p{q}", "number") for q in (50, 95, 99)]
+    return panel("timeseries", title, grid, [query("/api/v1/metrics/inference", cols)],
+                 description=description, transformations=[by_node("series")],
+                 defaults={"unit": unit, "min": 0, "displayName": "${__field.labels.series} ${__field.name}",
+                           "custom": {"lineWidth": 2, "showPoints": "always", "pointSize": 4, "spanNulls": False}},
+                 overrides=[{"matcher": {"id": "byRegexp", "options": ".*p50"},
+                             "properties": [{"id": "custom.lineStyle", "value": {"fill": "solid"}}]},
+                            {"matcher": {"id": "byRegexp", "options": ".*p99"},
+                             "properties": [{"id": "custom.lineStyle", "value": {"fill": "dot"}}]}],
+                 options={"legend": {"displayMode": "table", "placement": "right", "calcs": ["lastNotNull"]},
+                          "tooltip": {"mode": "multi"}})
+
+
+def request_panels(y: int) -> list[dict]:
+    """Every request's performance record (S7.6): latency percentiles by model and route, outcomes, and the
+    newest requests."""
+    return [
+        row("Requests (S7)", y),
+        percentile_series("Time to first token", "ttft", (0, y + 1, 12, 8), "ms",
+                          "From the start of generation to the first token: prompt processing plus one decode step. "
+                          "Solid p50, dashed p95, dotted p99; one colour per model and route (replica or split)."),
+        percentile_series("Time per output token", "token_ms", (12, y + 1, 12, 8), "ms",
+                          "Decode time per token as the client saw it, after the first token."),
+        panel("table", "By model and route", (0, y + 9, 16, 8), [query("/api/v1/metrics/inference-summary", [
+            ("model", "Model", "string"), ("route", "Route", "string"), ("requests", "Requests", "number"),
+            ("failed", "Failed", "number"), ("ttft_ms_p50", "TTFT p50", "number"),
+            ("ttft_ms_p95", "TTFT p95", "number"), ("ttft_ms_p99", "TTFT p99", "number"),
+            ("actual_ms_per_token_p50", "ms/token p50", "number"), ("actual_ms_per_token_p95", "ms/token p95", "number"),
+            ("queue_wait_ms_p95", "Queue p95 (ms)", "number"), ("tokens_per_s_p50", "tokens/s p50", "number"),
+            ("prediction_error_pct_median", "Prediction error % (median)", "number")])],
+            description="Over the dashboard's range. The prediction error compares placement's per-token estimate "
+                        "with what requests saw (negative: placement predicted faster than real)."),
+        panel("timeseries", "Requests and failures", (16, y + 9, 8, 8), [query("/api/v1/metrics/inference", [
+            ("ts", "Time", "timestamp"), ("series", "series", "string"), ("requests", "requests", "number"),
+            ("failed", "failed", "number")])],
+            description="Requests finished per 15-minute bucket, and how many did not complete.",
+            transformations=[by_node("series")],
+            defaults={"unit": "short", "min": 0, "decimals": 0,
+                      "displayName": "${__field.labels.series} ${__field.name}",
+                      "custom": {"drawStyle": "bars", "fillOpacity": 60, "stacking": {"mode": "none"}}},
+            options={"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}),
+        panel("table", "Newest requests", (0, y + 17, 24, 8), [query("/api/v1/metrics/inference-events", [
+            ("ts", "Finished", "timestamp"), ("model", "Model", "string"), ("route", "Route", "string"),
+            ("nodes", "Nodes", "string"), ("outcome", "Outcome", "string"), ("error_code", "Error", "string"),
+            ("queue_wait_ms", "Queue (ms)", "number"), ("ttft_ms", "TTFT (ms)", "number"),
+            ("completion_tokens", "Tokens", "number"), ("tokens_per_s", "tokens/s", "number"),
+            ("predicted_ms_per_token", "Predicted ms/token", "number"),
+            ("actual_ms_per_token", "Actual ms/token", "number"), ("request_id", "Request", "string")])],
+            description="One row per request, newest first, with no prompt or reply text. Search the coordinator "
+                        "and agent logs by Request to see the whole trace (D-11)."),
+    ]
+
+
 def build() -> dict:
     hours = [f"{h:02d}" for h in range(24)]
     panels = [
@@ -268,6 +324,7 @@ def build() -> dict:
     ]
     panels += network_panels(49)
     panels += predictor_panels(70)
+    panels += request_panels(79)
     return {
         "uid": "idlemesh-overview", "title": "IdleMesh overview", "tags": ["idlemesh"], "timezone": "browser",
         "schemaVersion": 39, "version": 1, "editable": False, "graphTooltip": 1, "refresh": "1m",

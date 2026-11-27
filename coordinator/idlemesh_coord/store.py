@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS inference_events (
   request_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, ts TEXT NOT NULL, model TEXT, route TEXT, route_reason TEXT,
   deployment_id TEXT, nodes TEXT, attempt INTEGER, outcome TEXT NOT NULL, error_code TEXT, queue_wait_ms REAL,
   ttft_ms REAL, duration_ms REAL, prompt_tokens INTEGER, completion_tokens INTEGER, tokens_per_s REAL,
-  predicted_ms_per_token REAL, actual_ms_per_token REAL, stage_timings TEXT, backend_digest TEXT);
+  predicted_ms_per_token REAL, actual_ms_per_token REAL, stage_timings TEXT, backend_digest TEXT, versions TEXT);
 CREATE INDEX IF NOT EXISTS inference_events_ts ON inference_events(group_id, ts);
 CREATE UNIQUE INDEX IF NOT EXISTS requests_idem ON requests(member_id, client_request_id)
   WHERE client_request_id IS NOT NULL;
@@ -165,6 +165,7 @@ class Store:
         # version 6 (S6.1, S6.4): node_availability and predictor_accuracy are new tables, from SCHEMA
         if version < 7:  # S7.3: the model each request asked for (inference_events is a new table, from SCHEMA)
             add_column("requests", "model", "TEXT")
+        add_column("inference_events", "versions", "TEXT")  # S7.6, added after the first version-7 databases
         if version < SCHEMA_VERSION:
             c.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
 

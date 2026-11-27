@@ -2471,6 +2471,644 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Requests (S7)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Time to first token",
+      "description": "From the start of generation to the first token: prompt processing plus one decode step. Solid p50, dashed p95, dotted p99; one colour per model and route (replica or split).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "series",
+              "text": "series",
+              "type": "string"
+            },
+            {
+              "selector": "ttft_p50",
+              "text": "p50",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_p95",
+              "text": "p95",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_p99",
+              "text": "p99",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "displayName": "${__field.labels.series} ${__field.name}",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p50"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "solid"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p99"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Time per output token",
+      "description": "Decode time per token as the client saw it, after the first token.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "series",
+              "text": "series",
+              "type": "string"
+            },
+            {
+              "selector": "token_ms_p50",
+              "text": "p50",
+              "type": "number"
+            },
+            {
+              "selector": "token_ms_p95",
+              "text": "p95",
+              "type": "number"
+            },
+            {
+              "selector": "token_ms_p99",
+              "text": "p99",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "displayName": "${__field.labels.series} ${__field.name}",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p50"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "solid"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p99"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "table",
+      "title": "By model and route",
+      "description": "Over the dashboard's range. The prediction error compares placement's per-token estimate with what requests saw (negative: placement predicted faster than real).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference-summary",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "model",
+              "text": "Model",
+              "type": "string"
+            },
+            {
+              "selector": "route",
+              "text": "Route",
+              "type": "string"
+            },
+            {
+              "selector": "requests",
+              "text": "Requests",
+              "type": "number"
+            },
+            {
+              "selector": "failed",
+              "text": "Failed",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms_p50",
+              "text": "TTFT p50",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms_p95",
+              "text": "TTFT p95",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms_p99",
+              "text": "TTFT p99",
+              "type": "number"
+            },
+            {
+              "selector": "actual_ms_per_token_p50",
+              "text": "ms/token p50",
+              "type": "number"
+            },
+            {
+              "selector": "actual_ms_per_token_p95",
+              "text": "ms/token p95",
+              "type": "number"
+            },
+            {
+              "selector": "queue_wait_ms_p95",
+              "text": "Queue p95 (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "tokens_per_s_p50",
+              "text": "tokens/s p50",
+              "type": "number"
+            },
+            {
+              "selector": "prediction_error_pct_median",
+              "text": "Prediction error % (median)",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Requests and failures",
+      "description": "Requests finished per 15-minute bucket, and how many did not complete.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 88,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "series",
+              "text": "series",
+              "type": "string"
+            },
+            {
+              "selector": "requests",
+              "text": "requests",
+              "type": "number"
+            },
+            {
+              "selector": "failed",
+              "text": "failed",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "displayName": "${__field.labels.series} ${__field.name}",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "Newest requests",
+      "description": "One row per request, newest first, with no prompt or reply text. Search the coordinator and agent logs by Request to see the whole trace (D-11).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 96,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference-events",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Finished",
+              "type": "timestamp"
+            },
+            {
+              "selector": "model",
+              "text": "Model",
+              "type": "string"
+            },
+            {
+              "selector": "route",
+              "text": "Route",
+              "type": "string"
+            },
+            {
+              "selector": "nodes",
+              "text": "Nodes",
+              "type": "string"
+            },
+            {
+              "selector": "outcome",
+              "text": "Outcome",
+              "type": "string"
+            },
+            {
+              "selector": "error_code",
+              "text": "Error",
+              "type": "string"
+            },
+            {
+              "selector": "queue_wait_ms",
+              "text": "Queue (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms",
+              "text": "TTFT (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "completion_tokens",
+              "text": "Tokens",
+              "type": "number"
+            },
+            {
+              "selector": "tokens_per_s",
+              "text": "tokens/s",
+              "type": "number"
+            },
+            {
+              "selector": "predicted_ms_per_token",
+              "text": "Predicted ms/token",
+              "type": "number"
+            },
+            {
+              "selector": "actual_ms_per_token",
+              "text": "Actual ms/token",
+              "type": "number"
+            },
+            {
+              "selector": "request_id",
+              "text": "Request",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
     }
   ],
   "templating": {

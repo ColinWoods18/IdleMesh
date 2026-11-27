@@ -142,6 +142,7 @@ class Capabilities(Strict):
     decode_probe: DecodeProbe | None = None
     hardware: Hardware | None = None  # absent from simulated nodes and agents older than S3.3
     network: NetworkId | None = None  # absent from simulated nodes and agents older than S5.1
+    agent_version: str | None = Field(default=None, max_length=40)  # S7.6: recorded with each request
 
 
 class Policy(Strict):

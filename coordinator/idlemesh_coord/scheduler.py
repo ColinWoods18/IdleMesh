@@ -207,7 +207,7 @@ class Scheduler:
         g = self.group(group_id)
         g.queue.push(member_id, request_id)
         g.models[request_id] = g.model_of(model)
-        g.admitted_at[request_id] = time.monotonic()
+        g.admitted_at[request_id] = time.perf_counter()
         self.channels[request_id] = ch = Channel(request_id)
         ch.emit("queued", {"position": g.queue.position(request_id)})
         self._wake.set()
@@ -259,7 +259,7 @@ class Scheduler:
         dep = (perf or {}).get("deployment_id") or g.deployment_id
         with obs.bound(request_id=request_id, deployment_id=dep):
             obs.log(log, level, f"request {state.value}", error_code=code, outcome=state.value,
-                    since_admitted_ms=round((time.monotonic() - admitted) * 1000) if admitted else None,
+                    since_admitted_ms=round((time.perf_counter() - admitted) * 1000) if admitted else None,
                     completion_tokens=fields.get("completion_tokens"), finish_reason=fields.get("finish_reason"))
         try:
             self._record(request_id, state, code, admitted, perf or {}, fields)
@@ -274,7 +274,7 @@ class Scheduler:
         """The request's performance record (S7.6). Times are monotonic differences, in milliseconds."""
         req = self.store.one("SELECT group_id, attempt, model, prompt_tokens, completion_tokens FROM requests"
                              " WHERE id = ?", (request_id,))
-        end = time.monotonic()
+        end = time.perf_counter()
         started, first, last = perf.get("started"), perf.get("first_token"), perf.get("last_token")
         tokens = fields.get("completion_tokens", req["completion_tokens"]) or perf.get("tokens") or 0
         actual = (last - first) * 1000 / (tokens - 1) if first and last and tokens > 1 else None
@@ -286,7 +286,7 @@ class Scheduler:
                 "INSERT OR REPLACE INTO inference_events (request_id, group_id, ts, model, route, route_reason,"
                 " deployment_id, nodes, attempt, outcome, error_code, queue_wait_ms, ttft_ms, duration_ms,"
                 " prompt_tokens, completion_tokens, tokens_per_s, predicted_ms_per_token, actual_ms_per_token,"
-                " stage_timings, backend_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " stage_timings, backend_digest, versions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (request_id, req["group_id"], iso(now()), (placement.get("model") or {}).get("name") or req["model"],
                  placement.get("route"), placement.get("route_reason"), perf.get("deployment_id"),
                  json.dumps([s["device_id"] for s in placement.get("stages", [])]), req["attempt"], state.value, code,
@@ -296,7 +296,19 @@ class Scheduler:
                  fields.get("prompt_tokens", req["prompt_tokens"]), tokens or None,
                  round((tokens - 1) / decode_s, 2) if decode_s and tokens > 1 else None,
                  budget.get("per_token_ms"), round(actual, 2) if actual else None,
-                 json.dumps(perf["timings"]) if perf.get("timings") else None, perf.get("backend_digest")))
+                 json.dumps(perf["timings"]) if perf.get("timings") else None, perf.get("backend_digest"),
+                 json.dumps(self._versions(placement)) if placement else None))
+
+    def _versions(self, placement: dict) -> dict:
+        """Coordinator, backend and each node's agent version, for the performance record (S7.6)."""
+        from . import __version__
+        ids = [s["device_id"] for s in placement.get("stages", [])]
+        agents = {}
+        for r in self.store.all(f"SELECT id, capabilities FROM devices WHERE id IN ({','.join('?' * len(ids))})",
+                                ids) if ids else []:
+            agents[r["id"]] = json.loads(r["capabilities"]).get("agent_version")
+        return {"coordinator": __version__, "backend": placement.get("policy", {}).get("backend_digest"),
+                "agents": agents}
 
     async def _loop(self) -> None:
         while True:
@@ -310,7 +322,7 @@ class Scheduler:
                 self._dispatch(g)
 
     def _expire_waiting(self, g: GroupRuntime) -> None:
-        limit = time.monotonic() - self.settings.wait_deadline_s
+        limit = time.perf_counter() - self.settings.wait_deadline_s
         for rid in [r for r in g.queue.service_order() if g.admitted_at.get(r, limit + 1) < limit]:
             g.queue.remove(rid)
             self._finish(g, rid, RequestState.EXPIRED, "failed",
@@ -345,7 +357,7 @@ class Scheduler:
         req = self.store.one("SELECT * FROM requests WHERE id = ?", (rid,))
         parts: list[str] = []
         runtime = self.runtime_for(served.placement)
-        perf = {"deployment_id": served.deployment_id, "placement": served.placement, "started": time.monotonic(),
+        perf = {"deployment_id": served.deployment_id, "placement": served.placement, "started": time.perf_counter(),
                 "backend_digest": getattr(runtime, "backend_digest", None)}
         result = Generation()
         try:
@@ -370,7 +382,7 @@ class Scheduler:
             async def consume():
                 async for piece in runtime.generate_stream(served.deployment_id, messages, req["max_output_tokens"],
                                                            req["seed"], cancel, result):
-                    t = time.monotonic()
+                    t = time.perf_counter()
                     perf.setdefault("first_token", t)
                     perf["last_token"] = t
                     parts.append(piece)

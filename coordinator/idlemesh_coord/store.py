@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -55,7 +55,19 @@ CREATE TABLE IF NOT EXISTS requests (
   branch_id TEXT NOT NULL, deployment_id TEXT NOT NULL, visibility TEXT NOT NULL, status TEXT NOT NULL,
   context_message_ids TEXT NOT NULL, max_output_tokens INTEGER NOT NULL, temperature REAL, seed INTEGER,
   client_request_id TEXT, payload_fingerprint TEXT, finish_reason TEXT, prompt_tokens INTEGER,
-  completion_tokens INTEGER, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  completion_tokens INTEGER, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, model TEXT);
+-- Models a group added itself (S7.5, D-10): the file, its checks, and who accepted which licence when.
+CREATE TABLE IF NOT EXISTS models (
+  group_id TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, nbytes INTEGER NOT NULL,
+  source TEXT NOT NULL, license TEXT NOT NULL, license_url TEXT, spec TEXT NOT NULL, added_by TEXT NOT NULL,
+  added_at TEXT NOT NULL, removed_at TEXT, PRIMARY KEY (group_id, name));
+-- One performance record per finished request (S7.6). No prompt or reply text; nodes are device IDs.
+CREATE TABLE IF NOT EXISTS inference_events (
+  request_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, ts TEXT NOT NULL, model TEXT, route TEXT, route_reason TEXT,
+  deployment_id TEXT, nodes TEXT, attempt INTEGER, outcome TEXT NOT NULL, error_code TEXT, queue_wait_ms REAL,
+  ttft_ms REAL, duration_ms REAL, prompt_tokens INTEGER, completion_tokens INTEGER, tokens_per_s REAL,
+  predicted_ms_per_token REAL, actual_ms_per_token REAL, stage_timings TEXT, backend_digest TEXT);
+CREATE INDEX IF NOT EXISTS inference_events_ts ON inference_events(group_id, ts);
 CREATE UNIQUE INDEX IF NOT EXISTS requests_idem ON requests(member_id, client_request_id)
   WHERE client_request_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS idle_samples (
@@ -151,6 +163,8 @@ class Store:
             add_column("idle_samples", "level_reason", "TEXT")
         # version 5 (S5.4, S5.1): net_edges, node_clusters and node_networks are new tables, from SCHEMA
         # version 6 (S6.1, S6.4): node_availability and predictor_accuracy are new tables, from SCHEMA
+        if version < 7:  # S7.3: the model each request asked for (inference_events is a new table, from SCHEMA)
+            add_column("requests", "model", "TEXT")
         if version < SCHEMA_VERSION:
             c.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
 

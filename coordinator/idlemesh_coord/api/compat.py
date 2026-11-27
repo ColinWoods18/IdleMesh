@@ -66,6 +66,10 @@ def register(app: FastAPI) -> None:
         if g.deployment_id:
             data.append({"id": "group-default", "object": "model", "owned_by": "difa-group",
                          "difa_model": g.placement["model"]["name"], "difa_deployment_id": g.deployment_id})
+        for name in sorted({s.model for s in g.deployments.values()}):  # every model with a ready deployment (S7.3)
+            served = g.serving_model(name)
+            data.append({"id": name, "object": "model", "owned_by": "difa-group",
+                         "difa_routes": sorted({s.route for s in served}), "difa_deployments": len(served)})
         return {"object": "list", "data": data}
 
     @app.post("/v1/chat/completions", tags=["compat"])

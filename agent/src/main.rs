@@ -19,6 +19,7 @@ mod node_state;
 mod policy;
 mod prefetch;
 mod probe;
+mod replica;
 mod secure_fs;
 mod telemetry;
 mod tunnel;
@@ -514,6 +515,11 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         w.cache_dir = Some(opts.cache_dir.clone());
         Worker::new(w)
     });
+    // Whole-model replicas (S7.1): llama-server beside the worker binary serves an assigned model.
+    let mut replicas = replica::Replicas::new(
+        opts.worker.as_ref().and_then(|w| decode::tool_beside(&w.bin, "llama-server")), &opts.cache_dir,
+        decode::Source { coordinator: st.coordinator.clone(), device_token: st.device_token.clone(),
+                         fingerprint: st.coordinator_fingerprint.clone() });
     let mut prefetcher = prefetch::Prefetcher::new(opts.cache_dir.clone(), opts.licenses.clone(), prefetch::Source {
         coordinator: st.coordinator.clone(), device_token: st.device_token.clone(),
         fingerprint: st.coordinator_fingerprint.clone() });
@@ -586,6 +592,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         }
         // Watchdog: every 250 ms, independent of heartbeats and coordinator reachability.
         if let Some(w) = worker.as_mut() {
+            w.set_mode(replicas.mode()); // rpc-server, or the assigned replica once its model is ready (S7.1)
             let should_run = !paused && lease.valid(Instant::now());
             if w.tick(should_run, effective.memory_cap_bytes) == worker::Change::Killed {
                 next_beat = Instant::now(); // report the capacity change immediately
@@ -714,9 +721,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             }
             if let Some(w) = worker.as_mut() {
                 body["worker"] = w.status();
+                body["worker"]["can_replica"] = json!(replicas.capable());
             }
             if let Some(s) = prefetcher.status() {
                 body["prefetch"] = s.json();
+            }
+            if let Some(r) = replicas.status() {
+                body["replica"] = r;
             }
             let started = Instant::now();
             let trace_id = logging::new_trace_id();
@@ -807,6 +818,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                         info!(trace_id = %trace_id, "assignment: {}",
                               reply.assignment.as_ref().map_or("none".into(), |a| a.to_string()));
                         assignment = reply.assignment;
+                        replicas.assign(replica::spec_of(assignment.as_ref()));
                     }
                     if logging::set_requests(reply.active_request_ids.clone()) {
                         info!(trace_id = %trace_id, "serving requests: {}",
@@ -833,6 +845,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             if assignment.is_some() && !lease.valid(Instant::now()) {
                 warn!(error_code = "LEASE_EXPIRED", "lease expired: releasing assigned work");
                 assignment = None;
+                replicas.assign(None);
                 logging::set_deployment(None);
                 logging::set_requests(Vec::new());
             }

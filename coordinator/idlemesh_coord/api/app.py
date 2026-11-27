@@ -23,12 +23,12 @@ from ..domain.lifecycle import TERMINAL, RequestState
 from ..domain.placement import DeviceProfile, PlacementPolicy, plan, reestimate_with_path_rtt
 from ..runtime.base import RuntimeFailure
 from ..runtime.fake import FakeRuntime
-from ..scheduler import Scheduler
+from ..scheduler import DEFAULT_MODEL, Scheduler
 from ..security import Passwords, fingerprint, matches, new_id, new_secret, verifier
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import compat, diagnostics, errors, metrics, netprobe
+from . import compat, diagnostics, errors, metrics, netprobe, replicas
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
@@ -40,7 +40,9 @@ log = logging.getLogger("idlemesh_coord.api")
 access_log = logging.getLogger("idlemesh_coord.access")
 
 
-def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
+def create_app(settings: Settings | None = None, runtime=None, replica_runtime=None) -> FastAPI:
+    """`runtime` serves split models through this coordinator's llama-server; `replica_runtime` serves
+    whole-model replicas on nodes (S7.1)."""
     settings = settings or Settings()
     if runtime is None:
         if os.environ.get("IDLEMESH_RUNTIME") == "llamacpp":
@@ -48,24 +50,28 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
             runtime = LlamaCppRuntime.from_env()
         else:
             runtime = FakeRuntime(settings.fake_token_delay_s)
+    if replica_runtime is None:
+        from ..runtime.replica import ReplicaRuntime
+        replica_runtime = ReplicaRuntime()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.scheduler = Scheduler(app.state.store, runtime, settings)
+        app.state.scheduler = Scheduler(app.state.store, runtime, settings, app.state.replica_runtime)
         app.state.scheduler.start()
         _restore_deployments(app)
         monitor = asyncio.get_running_loop().create_task(_liveness_monitor(app))
         yield
         monitor.cancel()
         await app.state.scheduler.stop()
-        for gid, g in list(app.state.scheduler.groups.items()):
-            if g.deployment_id:
-                await unload(app, g.deployment_id)
+        for g in list(app.state.scheduler.groups.values()):
+            for dep_id in list(g.deployments):
+                await unload(app, dep_id)
         app.state.tunnels.close_all()
 
     app = FastAPI(title="DIFA Coordinator", version="0.1.0", lifespan=lifespan,
                   description="Distributed Inference For All coordinator prototype. Fake runtime only.")
     app.state.settings, app.state.runtime = settings, runtime
+    app.state.replica_runtime = replica_runtime
     app.state.site = None  # the parsed site config, when the coordinator was started with one (S1.12)
     app.state.store = Store(settings.db_path)
     tunnel_dir = settings.tunnel_dir or os.path.dirname(os.path.abspath(settings.db_path))
@@ -76,6 +82,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
                                      if settings.control_cert else None)
     app.state.path_rtt = {}  # device_id -> (mean ms through the worker tunnel, monotonic time measured)
     netprobe.init(app)  # bandwidth tests through node tunnels (S5.2)
+    replicas.init(app)  # whole-model replicas on nodes (S7.1)
     app.state.passwords = Passwords(settings.argon2_fast)
     app.state.node_keys = telemetry.NodeKeys(os.path.dirname(os.path.abspath(settings.db_path)),
                                              settings.pseudonymize_nodes)
@@ -118,6 +125,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
     metrics.register(app)
     diagnostics.register(app)
     netprobe.register(app)
+    replicas.register(app, device_by_token)
     return app
 
 
@@ -150,7 +158,7 @@ def _restore_deployments(app) -> None:
     with store.tx() as c:
         c.execute("UPDATE requests SET status = 'failed', error_code = 'COORDINATOR_RESTART', updated_at = ? "
                   "WHERE status NOT IN ('completed','cancelled','failed','expired')", (iso(now()),))
-        c.execute("UPDATE deployments SET state = 'unavailable' WHERE state = 'ready'")
+        c.execute("UPDATE deployments SET state = 'unavailable' WHERE state IN ('ready', 'loading')")
 
 
 _UNSET = object()
@@ -265,25 +273,36 @@ async def _liveness_monitor(app) -> None:
                 pending = app.state.prefetch.pop(gid, None)
                 if pending:
                     _fail_deployment(store, gid, pending["deployment_id"], "PREFETCH_ERROR", str(e)[:200])
+        try:
+            await replicas.advance(app)  # replicas whose node now serves them (S7.1)
+        except Exception:  # noqa: BLE001 - never let one replica stop the monitor
+            log.exception("cannot advance replica loading", extra={"error_code": "INTERNAL"})
         for gid, g in list(sched.groups.items()):
-            if not g.placement:
-                continue
-            for stage in g.placement["stages"]:
-                d = store.one("SELECT last_seen, status, capabilities, policy FROM devices WHERE id = ?",
-                              (stage["device_id"],))
-                stale = (not d or d["status"] != "active" or not d["last_seen"]
-                         or (now() - parse(d["last_seen"])).total_seconds() > settings.heartbeat_unassign_s)
-                # Owner pause, a lowered cap, or a stopped worker is a capacity change: drain (FR 09).
-                drained = False
-                if d and not stale:
-                    worker = json.loads(d["capabilities"]).get("worker")
-                    pol = json.loads(d["policy"])
-                    drained = (pol.get("paused") or pol.get("reported_paused")
-                               or bool(worker and worker["state"] != "running"))
-                if stale or drained:
-                    why = "unavailable" if stale else "drained by owner policy or worker stop"
-                    await mark_unavailable(app, gid, g.deployment_id, f"device {stage['device_id']} {why}")
-                    break
+            for served in list(g.deployments.values()):
+                why = _stage_problem(store, settings, served)
+                if why:
+                    await mark_unavailable(app, gid, served.deployment_id, why)
+
+
+def _stage_problem(store: Store, settings: Settings, served) -> str | None:
+    """Why a ready deployment can no longer be used, or None. Every stage's device must be heartbeating, not
+    paused, and running the worker the deployment needs (a replica: llama-server for this deployment)."""
+    for stage in served.placement["stages"]:
+        d = store.one("SELECT last_seen, status, capabilities, policy FROM devices WHERE id = ?",
+                      (stage["device_id"],))
+        stale = (not d or d["status"] != "active" or not d["last_seen"]
+                 or (now() - parse(d["last_seen"])).total_seconds() > settings.heartbeat_unassign_s)
+        if stale:
+            return f"device {stage['device_id']} unavailable"
+        # Owner pause, a lowered cap, or a stopped worker is a capacity change: drain (FR 09).
+        worker = json.loads(d["capabilities"]).get("worker")
+        pol = json.loads(d["policy"])
+        if pol.get("paused") or pol.get("reported_paused") or bool(worker and worker["state"] != "running"):
+            return f"device {stage['device_id']} drained by owner policy or worker stop"
+        if served.route == "replica" and (not worker or worker.get("mode") != "replica"
+                                          or worker.get("deployment_id") != served.deployment_id):
+            return f"device {stage['device_id']} stopped serving the replica"
+    return None
 
 
 async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str) -> None:
@@ -291,8 +310,8 @@ async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str) 
     with store.tx() as c:
         c.execute("UPDATE deployments SET state = 'unavailable' WHERE id = ?", (deployment_id,))
         store.audit(c, group_id, None, "deployment.unavailable", deployment_id, reason)
-    sched.device_lost(group_id)
-    sched.set_deployment(group_id, None, None)
+    sched.device_lost(group_id, deployment_id)
+    sched.remove_deployment(group_id, deployment_id)
     await unload(app, deployment_id, worker_lost=reason)
 
 
@@ -321,7 +340,7 @@ async def load_now(app, group_id: str, dep_id: str, explanation: dict, member_id
         # Store the plan as loaded (transport and loopback forwarder per stage), not as first planned.
         c.execute("UPDATE deployments SET state = 'ready', placement = ? WHERE id = ?", (json.dumps(explanation), dep_id))
         store.audit(c, group_id, member_id, "deployment.ready", dep_id)
-    app.state.scheduler.set_deployment(group_id, dep_id, explanation)
+    app.state.scheduler.add_deployment(group_id, dep_id, explanation)
     return loaded
 
 
@@ -363,7 +382,9 @@ async def _advance_prefetch(app, group_id: str) -> None:
 
 async def unload(app, deployment_id: str, worker_lost: str | None = None) -> None:
     """Stop the backend first, then its tunnels, so no stage is left half connected."""
-    await app.state.runtime.unload_deployment(deployment_id, worker_lost=worker_lost)
+    row = app.state.store.one("SELECT placement FROM deployments WHERE id = ?", (deployment_id,))
+    runtime = app.state.scheduler.runtime_for(json.loads(row["placement"]) if row else {})
+    await runtime.unload_deployment(deployment_id, worker_lost=worker_lost)
     await run_in_threadpool(app.state.tunnels.close, deployment_id)
 
 
@@ -730,6 +751,8 @@ def register(app: FastAPI) -> None:
             caps["worker"] = body.worker.model_dump()
         if body.prefetch:
             caps["prefetch"] = body.prefetch.model_dump()
+        if body.replica:
+            caps["replica"] = body.replica.model_dump()
         if body.node_state:
             caps["node_state"] = body.node_state
         if body.telemetry:
@@ -753,7 +776,11 @@ def register(app: FastAPI) -> None:
                 graph.RttRule(refresh_h=settings.rtt_refresh_h, change_frac=settings.rtt_change_pct / 100),
                 settings.org_id, settings.site_id)
         g = request.app.state.scheduler.group(d["group_id"])
-        stage = next((s for s in (g.placement or {}).get("stages", []) if s["device_id"] == device_id), None)
+        served, stage = next(((sv, st) for sv, st in g.stages() if st["device_id"] == device_id), (None, None))
+        assignment = replicas.assignment_for(request.app, device_id)
+        if assignment is None and stage:
+            assignment = {"deployment_id": served.deployment_id, "layers": stage["layers"]}
+        on_it = sorted(r for r, dep in g.serving.items() if assignment and dep == assignment["deployment_id"])
         public_policy = {k: v for k, v in policy.items() if k != "reported_paused"}
         # A worker without a decode probe yet is told where to get the reference model (S5.6).
         offer = None
@@ -763,9 +790,9 @@ def register(app: FastAPI) -> None:
         pending = request.app.state.prefetch.get(d["group_id"])
         manifest = pending["manifests"].get(device_id) if pending else None
         return {"policy": public_policy, "policy_rev": d["policy_rev"], "lease_s": 30,
-                "assignment": {"deployment_id": g.deployment_id, "layers": stage["layers"]} if stage else None,
+                "assignment": assignment,
                 # Lets the agent tag its own and its worker's log lines with the requests it is serving (D-11).
-                "active_request_ids": sorted(g.running) if stage else [],
+                "active_request_ids": on_it,
                 "prefetch": {"deployment_id": pending["deployment_id"], **manifest} if manifest else None,
                 "decode_probe_model": offer,
                 "telemetry": {"interval_s": settings.telemetry_interval_s, "idle_after_s": settings.idle_after_s},
@@ -911,7 +938,9 @@ def register(app: FastAPI) -> None:
         for prof in _profiles(S(request), group_id, settings, request.app.state.path_rtt,
                               netprobe.figures(request.app), _availability(request.app)):
             state = ("unavailable" if not prof.ready else "paused" if prof.paused else
-                     "incompatible" if prof.backend_digest != request.app.state.runtime.backend_digest else "ready")
+                     "incompatible" if prof.backend_digest not in (request.app.state.runtime.backend_digest,
+                                                                   request.app.state.replica_runtime.backend_digest)
+                     else "ready")
             out.append({"device_id": prof.device_id, "name": prof.name, "os": prof.os, "arch": prof.arch,
                         "state": state, "budget_bytes": prof.budget_bytes, "power": prof.power,
                         "worker_running": prof.endpoint is not None, "node_state": prof.node_state,
@@ -926,27 +955,51 @@ def register(app: FastAPI) -> None:
         """Plan with the filter-and-score pipeline, then load (FR 13, FR 14, FR 31)."""
         require_group(p, group_id)
         require_admin(p)
-        model = CATALOG.get(body.model)
-        if not model:
+        entry = replicas.model_entry(request.app, group_id, body.model)
+        if not entry:
             raise ApiError(400, "UNKNOWN_MODEL", "That model is not in the group's catalog.")
+        model, meta = entry
         sched = request.app.state.scheduler
         g = sched.group(group_id)
-        if g.running or len(g.queue):
+        if body.replace and (g.running or len(g.queue)):
             raise ApiError(409, "DEPLOYMENT_BUSY", "Wait for queued and running requests to finish.", True)
-        policy = PlacementPolicy(backend_digest=request.app.state.runtime.backend_digest, require_all=body.require_all,
-                                 local_device=getattr(request.app.state.runtime, "local_device", None))
+        local = getattr(request.app.state.runtime, "local_device", None)
         profiles = _profiles(S(request), group_id, settings, request.app.state.path_rtt,
                              await run_in_threadpool(netprobe.figures, request.app), _availability(request.app))
-        explanation = plan(profiles, model, policy)
-        if not explanation["feasible"]:
-            raise ApiError(409, "PLACEMENT_INFEASIBLE", explanation.get("reason", "No feasible placement."),
-                           extra={"explanation": explanation})
-        dep_id = new_id("dep")
-        if g.deployment_id:  # release the previous backend process before loading a new revision
-            await unload(request.app, g.deployment_id)
+        caps = {r["id"]: json.loads(r["capabilities"]) for r in S(request).all(
+            "SELECT id, capabilities FROM devices WHERE group_id = ?", (group_id,))}
+        # Router v1 (S7.2): whole-model replicas when a node can hold the model alone, else a split.
+        replica_policy = PlacementPolicy(backend_digest=request.app.state.replica_runtime.backend_digest,
+                                         local_device=local)
+        kind, why, nodes = replicas.route(profiles, caps, model, replica_policy, body, local)
+        if kind == "replica" and not meta.get("sha256"):
+            if body.route == "replica":
+                raise ApiError(409, "PLACEMENT_INFEASIBLE", "This model has no pinned file for replicas.")
+            kind, why, nodes = "split", "the model has no pinned file to give a replica", []
+        if kind == "replica":
+            plans = [replicas.replica_plan(n, model, replica_policy, why, body.slots, meta) for n in nodes]
+        else:
+            policy = PlacementPolicy(backend_digest=request.app.state.runtime.backend_digest,
+                                     require_all=body.require_all, local_device=local)
+            explanation = plan(profiles, model, policy)
+            if not explanation["feasible"]:
+                raise ApiError(409, "PLACEMENT_INFEASIBLE", explanation.get("reason", "No feasible placement."),
+                               extra={"explanation": explanation})
+            explanation.update({"route": "split", "route_reason": why})
+        if body.replace:  # release the previous backends before loading a new revision
+            replicas.cancel(request.app, group_id)
+            for old in list(g.deployments):
+                await unload(request.app, old)
             sched.set_deployment(group_id, None, None)
+            with S(request).tx() as c:
+                c.execute("UPDATE deployments SET state = 'retired' WHERE group_id = ? AND state != 'retired'",
+                          (group_id,))
+        if kind == "replica":
+            ids = [replicas.start(request.app, group_id, model.name, e, meta, p.member_id) for e in plans]
+            return JSONResponse({"deployment_id": ids[0], "deployments": ids, "model": model.name, "route": "replica",
+                                 "route_reason": why, "state": "loading", "explanation": plans[0]}, status_code=202)
+        dep_id = new_id("dep")
         with S(request).tx() as c:
-            c.execute("UPDATE deployments SET state = 'retired' WHERE group_id = ? AND state != 'retired'", (group_id,))
             c.execute("INSERT INTO deployments VALUES (?,?,?,?,?,?,?)",
                       (dep_id, group_id, model.name, policy.backend_digest, json.dumps(explanation), "loading", iso(now())))
         request.app.state.prefetch.pop(group_id, None)
@@ -1002,8 +1055,19 @@ def register(app: FastAPI) -> None:
         err = request.app.state.prefetch_errors.get(group_id)
         if err and row["state"] == "failed":
             out["error"] = err
+        err = request.app.state.replica_errors.get(row["id"])
+        if err and row["state"] == "failed":
+            out["error"] = err
         if p.is_admin:
             out["explanation"] = json.loads(row["placement"])
+        # Every deployment of the group that is not retired (S7.3): replicas, splits, models side by side.
+        out["deployments"] = []
+        for r in S(request).all("SELECT id, model, state, placement FROM deployments WHERE group_id = ? AND state"
+                                " IN ('loading', 'preparing', 'ready') ORDER BY created_at, rowid", (group_id,)):
+            pl = json.loads(r["placement"])
+            out["deployments"].append({"deployment_id": r["id"], "model": r["model"], "state": r["state"],
+                                       "route": pl.get("route", "split"), "nodes": [s["device_id"] for s in pl["stages"]],
+                                       "slots": pl.get("slots", 1)})
         return out
 
     @app.get("/api/v1/groups/{group_id}/queue", tags=["deployments"])
@@ -1139,13 +1203,15 @@ def request_status(request: Request, r) -> dict:
 def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
     """Shared admission path for chat and API callers (FR 15, FR 22, FR 24, FR 25)."""
     store, sched, settings = S(request), request.app.state.scheduler, request.app.state.settings
-    if body.model not in ("group-default",) and body.model not in CATALOG:
-        raise ApiError(400, "UNKNOWN_MODEL", "Unknown model. Use group-default or a model from /v1/models.")
     g = sched.group(p.group_id)
-    if not g.deployment_id:
+    model = g.model_of(body.model)
+    serving = g.serving_model(model)
+    if not serving and body.model != DEFAULT_MODEL and body.model not in known_models(request.app, p.group_id):
+        raise ApiError(400, "UNKNOWN_MODEL", "Unknown model. Use group-default or a model from /v1/models.")
+    if not g.deployments:
         raise ApiError(503, "MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.", True)
-    if body.model != "group-default" and body.model != g.placement["model"]["name"]:
-        raise ApiError(503, "MODEL_UNAVAILABLE", "That model is not the group's ready deployment.", True)
+    if not serving:
+        raise ApiError(503, "MODEL_UNAVAILABLE", "That model has no ready deployment in this group.", True)
     if not can_create_with_visibility(p, body.visibility):
         raise ApiError(403, "FORBIDDEN", "This credential needs the share scope to create shared content.")
 
@@ -1193,18 +1259,26 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
             mid = new_id("msg")
             store.add_message(c, mid, branch_id, p.member_id, m["role"], m["content"])
             ids.append(mid)
+        # deployment_id is where the request is expected to run; the scheduler records where it really ran.
         c.execute("INSERT INTO requests (id, group_id, member_id, branch_id, deployment_id, visibility, status, "
                   "context_message_ids, max_output_tokens, temperature, seed, client_request_id, payload_fingerprint, "
-                  "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (rid, p.group_id, p.member_id, branch_id, g.deployment_id, body.visibility.value, "queued",
+                  "created_at, updated_at, model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (rid, p.group_id, p.member_id, branch_id, serving[-1].deployment_id, body.visibility.value, "queued",
                    json.dumps(ids), body.max_output_tokens, body.temperature, body.seed, body.client_request_id,
-                   payload_fp, iso(now()), iso(now())))
+                   payload_fp, iso(now()), iso(now()), model))
         store.audit(c, p.group_id, p.member_id, "request.admit", rid)
-    sched.admit(p.group_id, p.member_id, rid)
-    with obs.bound(request_id=rid, deployment_id=g.deployment_id):
+    sched.admit(p.group_id, p.member_id, rid, model)
+    with obs.bound(request_id=rid, deployment_id=serving[-1].deployment_id):
         obs.log(log, logging.INFO, "request admitted", visibility=body.visibility.value,
                 max_output_tokens=body.max_output_tokens, context_messages=len(ids))
     return _admission_out(store.one("SELECT * FROM requests WHERE id = ?", (rid,)))
+
+
+def known_models(app, group_id: str) -> set[str]:
+    """Models a request may name: the catalog, plus the group's own models (S7.5)."""
+    own = {r["name"] for r in app.state.store.all("SELECT name FROM models WHERE group_id = ? AND removed_at IS NULL",
+                                                  (group_id,))}
+    return set(CATALOG) | own
 
 
 def _admission_out(r) -> dict:

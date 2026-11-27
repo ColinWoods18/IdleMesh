@@ -49,6 +49,12 @@ pub struct Prober {
     started: bool,
 }
 
+/// A llama.cpp tool beside the worker binary, with the platform's executable suffix.
+pub fn tool_beside(worker_bin: &Path, name: &str) -> Option<PathBuf> {
+    let p = worker_bin.parent()?.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    p.is_file().then_some(p)
+}
+
 /// llama-bench beside the worker binary, with the platform's executable suffix.
 pub fn bench_beside(worker_bin: &Path) -> Option<PathBuf> {
     let name = if cfg!(windows) { "llama-bench.exe" } else { "llama-bench" };
@@ -130,34 +136,41 @@ enum Job {
 
 /// The offered model in `<cache>/probe/`, downloading and verifying it when it is missing or wrong.
 fn fetch(cache: &Path, source: &Source, o: &Offer) -> Result<PathBuf, String> {
-    if o.file.contains(['/', '\\']) || o.file.starts_with('.') || !o.url.starts_with('/') {
-        return Err(format!("refusing the offered probe model {:?}", o.file));
+    fetch_verified(&cache.join("probe"), source, &o.file, &o.sha256, o.nbytes, &o.url, "decode-probe model")
+}
+
+/// A file the coordinator serves at `url` (a path on the coordinator), kept in `dir` as `file` once its size and
+/// SHA-256 match. A verified copy is reused without a download. Used for the probe model (S5.6) and for whole
+/// models a replica serves (S7.1). `what` names the file in messages.
+pub fn fetch_verified(dir: &Path, source: &Source, file: &str, sha256: &str, nbytes: u64, url: &str, what: &str)
+                      -> Result<PathBuf, String> {
+    if file.contains(['/', '\\']) || file.starts_with('.') || !url.starts_with('/') {
+        return Err(format!("refusing the offered {what} {file:?}"));
     }
-    let dir = cache.join("probe");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let path = dir.join(&o.file);
-    let marker = dir.join(format!("{}.sha256", o.file));
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() == o.nbytes)
-        && std::fs::read_to_string(&marker).is_ok_and(|s| s.trim() == o.sha256) {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let path = dir.join(file);
+    let marker = dir.join(format!("{file}.sha256"));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() == nbytes)
+        && std::fs::read_to_string(&marker).is_ok_and(|s| s.trim() == sha256) {
         return Ok(path);
     }
-    info!("downloading the decode-probe model {} ({:.0} MB)", o.file, o.nbytes as f64 / 1e6);
-    let url = format!("{}{}", source.coordinator.trim_end_matches('/'), o.url);
+    info!("downloading the {what} {file} ({:.0} MB)", nbytes as f64 / 1e6);
+    let url = format!("{}{}", source.coordinator.trim_end_matches('/'), url);
     let http = crate::control::client(&source.coordinator, source.fingerprint.as_deref(), Duration::from_secs(15),
                                       Duration::from_secs(6 * 3600))?.0;
     let mut resp = http.get(&url).bearer_auth(&source.device_token).send()
-        .map_err(|e| format!("probe model download failed: {e}"))?;
+        .map_err(|e| format!("{what} download failed: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("the coordinator refused the probe model ({})", resp.status()));
+        return Err(format!("the coordinator refused the {what} ({})", resp.status()));
     }
-    let part = dir.join(format!(".{}.part", o.file));
-    let digest = copy_verified(&mut resp, &part, o.nbytes)?;
-    if digest != o.sha256 {
+    let part = dir.join(format!(".{file}.part"));
+    let digest = copy_verified(&mut resp, &part, nbytes)?;
+    if digest != sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("probe model failed verification (sha256 {digest})"));
+        return Err(format!("{what} failed verification (sha256 {digest})"));
     }
     std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
-    std::fs::write(&marker, &o.sha256).map_err(|e| e.to_string())?;
+    std::fs::write(&marker, sha256).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
@@ -172,22 +185,22 @@ fn copy_verified(src: &mut dyn Read, part: &Path, nbytes: u64) -> Result<String,
     loop {
         let n = match src.read(&mut buf) {
             Ok(n) => n,
-            Err(e) => return fail(format!("probe model download interrupted: {e}")),
+            Err(e) => return fail(format!("download interrupted: {e}")),
         };
         if n == 0 {
             break;
         }
         got += n as u64;
         if got > nbytes {
-            return fail("the coordinator sent more bytes than the probe model has".into());
+            return fail("the coordinator sent more bytes than the file has".into());
         }
         sha.update(&buf[..n]);
         if let Err(e) = out.write_all(&buf[..n]) {
-            return fail(format!("cannot write the probe model: {e}"));
+            return fail(format!("cannot write the download: {e}"));
         }
     }
     if got != nbytes {
-        return fail(format!("probe model download ended early ({got} of {nbytes} bytes)"));
+        return fail(format!("download ended early ({got} of {nbytes} bytes)"));
     }
     Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }

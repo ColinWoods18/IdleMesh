@@ -46,6 +46,8 @@ class Settings:
     heartbeat_unassign_s: float = 15
     # Partition prefetch (FR 30): devices fetch their ranges from the model's origin URL, or from this
     # coordinator ("coordinator"), which suits a LAN or a test.
+    # Where model files live when the runtime has no model directory of its own (replicas, S7.1).
+    model_dir: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_MODEL_DIR"))
     model_source: str = field(default_factory=lambda: os.environ.get("IDLEMESH_MODEL_SOURCE", "origin"))
     prefetch_timeout_s: float = field(default_factory=lambda: _env_float("IDLEMESH_PREFETCH_TIMEOUT_S", 6 * 3600))
     # Prototype-only knobs

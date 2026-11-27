@@ -1,8 +1,15 @@
-"""Per-group admission, fair queueing, reservation, and execution (spec Section 7, FR 15, FR 24).
+"""Per-group admission, fair queueing, reservation, and execution (spec Section 7, FR 15, FR 24; S7.3).
 
-v1 serializes generation (G = 1 per group) and reserves KV cache for the maximum configured context
-on every stage before generation starts. Events are kept in a bounded in-memory buffer per request
-and delivered only to authorized subscribers by the API layer.
+A group can have several ready deployments (S7.3, D-31): the replicas of one model, a split model, or models
+side by side. Each request names a model (or the group's default, the most recently deployed model). The
+loop starts the first waiting request, in fair-queue order, that has a deployment of its model with a free
+slot. A replica has `slots` slots (llama-server -np); a split deployment has `active_generations`. KV cache
+for the maximum configured context is reserved on every stage before generation starts.
+
+Every finished request leaves one performance record (S7.6, `inference_events`): queue wait, time to first
+token, tokens and speed, predicted against actual per-token time, the route, the nodes and the outcome.
+It holds no prompt or reply text. Events are kept in a bounded in-memory buffer per request and delivered
+only to authorized subscribers by the API layer.
 """
 import asyncio
 import json
@@ -17,10 +24,11 @@ from .domain.ledger import InsufficientCapacity, Ledger
 from .domain.lifecycle import TERMINAL, RequestState, check_transition
 from .runtime.base import Cancelled, Generation, RuntimeFailure
 from .security import new_id
-from .store import Store
+from .store import Store, iso, now
 from .tokens import context_tokens
 
 MAX_EVENTS = 4096
+DEFAULT_MODEL = "group-default"
 
 log = logging.getLogger("idlemesh_coord.scheduler")
 
@@ -61,20 +69,72 @@ class Channel:
 
 
 @dataclass
+class Served:
+    """One ready deployment the scheduler can start requests on."""
+    deployment_id: str
+    placement: dict
+    slots: int
+    ledger: Ledger = field(default_factory=Ledger)
+    running: set = field(default_factory=set)   # request ids generating on this deployment
+
+    @property
+    def model(self) -> str:
+        return self.placement["model"]["name"]
+
+    @property
+    def route(self) -> str:
+        return self.placement.get("route", "split")
+
+    def free(self) -> bool:
+        return len(self.running) < self.slots
+
+
+@dataclass
 class GroupRuntime:
     queue: FairQueue
-    ledger: Ledger = field(default_factory=Ledger)
-    deployment_id: str | None = None
-    placement: dict | None = None
+    deployments: dict = field(default_factory=dict)  # deployment id -> Served, oldest first
     running: dict = field(default_factory=dict)      # request id -> cancel event
+    serving: dict = field(default_factory=dict)      # request id -> deployment id it runs on
+    models: dict = field(default_factory=dict)       # waiting or running request id -> model it asked for
     admitted_at: dict = field(default_factory=dict)  # request id -> monotonic seconds
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     lost: set = field(default_factory=set)           # running requests interrupted by device loss
 
+    def default(self) -> Served | None:
+        """The group's default deployment: the most recently added."""
+        return next(reversed(self.deployments.values()), None)
+
+    @property
+    def deployment_id(self) -> str | None:
+        d = self.default()
+        return d.deployment_id if d else None
+
+    @property
+    def placement(self) -> dict | None:
+        d = self.default()
+        return d.placement if d else None
+
+    def model_of(self, requested: str | None) -> str | None:
+        """The model a request means: its own, or the default deployment's for group-default."""
+        if requested and requested != DEFAULT_MODEL:
+            return requested
+        d = self.default()
+        return d.model if d else None
+
+    def serving_model(self, model: str | None) -> list[Served]:
+        return [s for s in self.deployments.values() if s.model == model]
+
+    def stages(self):
+        """Every (deployment, stage) pair the group's ready deployments use."""
+        for s in self.deployments.values():
+            for st in s.placement.get("stages", []):
+                yield s, st
+
 
 class Scheduler:
-    def __init__(self, store: Store, runtime, settings: Settings):
+    def __init__(self, store: Store, runtime, settings: Settings, replica_runtime=None):
         self.store, self.runtime, self.settings = store, runtime, settings
+        self.replica_runtime = replica_runtime   # serves route "replica" deployments (S7.1); None: use runtime
         self.groups: dict[str, GroupRuntime] = {}
         self.channels: dict[str, Channel] = {}
         self._tasks: set[asyncio.Task] = set()
@@ -102,22 +162,51 @@ class Scheduler:
             self.groups[group_id] = GroupRuntime(FairQueue(self.settings.per_member_queue, self.settings.group_queue))
         return self.groups[group_id]
 
+    def runtime_for(self, placement: dict):
+        if placement.get("route") == "replica" and self.replica_runtime is not None:
+            return self.replica_runtime
+        return self.runtime
+
     # --- deployments ------------------------------------------------------------------------
     def set_deployment(self, group_id: str, deployment_id: str | None, placement: dict | None) -> None:
+        """Make this the group's only deployment (None: no deployment)."""
         g = self.group(group_id)
-        g.deployment_id, g.placement = deployment_id, placement
-        g.ledger = Ledger({s["device_id"]: s["kv_bytes"] for s in placement["stages"]} if placement else {})
+        g.deployments.clear()
+        if deployment_id and placement:
+            self.add_deployment(group_id, deployment_id, placement)
+
+    def add_deployment(self, group_id: str, deployment_id: str, placement: dict) -> None:
+        g = self.group(group_id)
+        slots = placement.get("slots") if placement.get("route") == "replica" else None
+        g.deployments[deployment_id] = Served(
+            deployment_id, placement, max(1, int(slots or self.settings.active_generations)),
+            Ledger({s["device_id"]: s["kv_bytes"] for s in placement["stages"]}))
+        self._wake.set()
+
+    def remove_deployment(self, group_id: str, deployment_id: str, lost: bool = True) -> None:
+        """Stop starting work on a deployment; its running requests fail (lost) or are cancelled."""
+        g = self.group(group_id)
+        served = g.deployments.pop(deployment_id, None)
+        if not served:
+            return
+        for rid in list(served.running):
+            if lost:
+                g.lost.add(rid)
+            ev = g.running.get(rid)
+            if ev:
+                ev.set()
 
     def deployment_ready(self, group_id: str) -> bool:
-        return self.group(group_id).deployment_id is not None
+        return bool(self.group(group_id).deployments)
 
     # --- admission --------------------------------------------------------------------------
     def check_capacity(self, group_id: str, member_id: str) -> None:
         self.group(group_id).queue.check(member_id)
 
-    def admit(self, group_id: str, member_id: str, request_id: str) -> None:
+    def admit(self, group_id: str, member_id: str, request_id: str, model: str | None = None) -> None:
         g = self.group(group_id)
         g.queue.push(member_id, request_id)
+        g.models[request_id] = g.model_of(model)
         g.admitted_at[request_id] = time.monotonic()
         self.channels[request_id] = ch = Channel(request_id)
         ch.emit("queued", {"position": g.queue.position(request_id)})
@@ -137,12 +226,14 @@ class Scheduler:
             return True
         return False
 
-    def device_lost(self, group_id: str) -> None:
-        """A required partition disappeared: fail active work clearly; never claim success (spec 10)."""
+    def device_lost(self, group_id: str, deployment_id: str | None = None) -> None:
+        """A required partition disappeared: fail active work clearly; never claim success (spec 10). Only the
+        requests on `deployment_id` when one is named; the group's other deployments keep serving."""
         g = self.group(group_id)
         for rid, ev in g.running.items():
-            g.lost.add(rid)
-            ev.set()
+            if deployment_id is None or g.serving.get(rid) == deployment_id:
+                g.lost.add(rid)
+                ev.set()
 
     def cancel_member(self, group_id: str, member_id: str) -> int:
         g = self.group(group_id)
@@ -158,18 +249,54 @@ class Scheduler:
         check_transition(RequestState(row["status"]), new)
         self.store.set_request(request_id, status=new.value, **fields)
 
-    def _finish(self, g: GroupRuntime, request_id: str, state: RequestState, event: str, payload: dict, **fields):
+    def _finish(self, g: GroupRuntime, request_id: str, state: RequestState, event: str, payload: dict,
+                perf: dict | None = None, **fields):
         self._transition(request_id, state, **fields)
         admitted = g.admitted_at.pop(request_id, None)
+        g.models.pop(request_id, None)
         code = fields.get("error_code")
         level = logging.INFO if state in (RequestState.COMPLETED, RequestState.CANCELLED) else logging.WARNING
-        with obs.bound(request_id=request_id, deployment_id=g.deployment_id):
+        dep = (perf or {}).get("deployment_id") or g.deployment_id
+        with obs.bound(request_id=request_id, deployment_id=dep):
             obs.log(log, level, f"request {state.value}", error_code=code, outcome=state.value,
                     since_admitted_ms=round((time.monotonic() - admitted) * 1000) if admitted else None,
                     completion_tokens=fields.get("completion_tokens"), finish_reason=fields.get("finish_reason"))
+        try:
+            self._record(request_id, state, code, admitted, perf or {}, fields)
+        except Exception:  # noqa: BLE001 - a metrics write must never change a request's outcome
+            log.exception("cannot record the inference event", extra={"error_code": "INTERNAL"})
         ch = self.channels.get(request_id)
         if ch:
             ch.emit(event, payload, terminal=True)
+
+    def _record(self, request_id: str, state: RequestState, code: str | None, admitted: float | None, perf: dict,
+                fields: dict) -> None:
+        """The request's performance record (S7.6). Times are monotonic differences, in milliseconds."""
+        req = self.store.one("SELECT group_id, attempt, model, prompt_tokens, completion_tokens FROM requests"
+                             " WHERE id = ?", (request_id,))
+        end = time.monotonic()
+        started, first, last = perf.get("started"), perf.get("first_token"), perf.get("last_token")
+        tokens = fields.get("completion_tokens", req["completion_tokens"]) or perf.get("tokens") or 0
+        actual = (last - first) * 1000 / (tokens - 1) if first and last and tokens > 1 else None
+        decode_s = (last - first) if first and last and last > first else None
+        placement = perf.get("placement") or {}
+        budget = placement.get("latency_budget") or {}
+        with self.store.tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO inference_events (request_id, group_id, ts, model, route, route_reason,"
+                " deployment_id, nodes, attempt, outcome, error_code, queue_wait_ms, ttft_ms, duration_ms,"
+                " prompt_tokens, completion_tokens, tokens_per_s, predicted_ms_per_token, actual_ms_per_token,"
+                " stage_timings, backend_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (request_id, req["group_id"], iso(now()), (placement.get("model") or {}).get("name") or req["model"],
+                 placement.get("route"), placement.get("route_reason"), perf.get("deployment_id"),
+                 json.dumps([s["device_id"] for s in placement.get("stages", [])]), req["attempt"], state.value, code,
+                 round(((started or end) - admitted) * 1000, 1) if admitted else None,
+                 round((first - started) * 1000, 1) if first and started else None,
+                 round((end - started) * 1000, 1) if started else None,
+                 fields.get("prompt_tokens", req["prompt_tokens"]), tokens or None,
+                 round((tokens - 1) / decode_s, 2) if decode_s and tokens > 1 else None,
+                 budget.get("per_token_ms"), round(actual, 2) if actual else None,
+                 json.dumps(perf["timings"]) if perf.get("timings") else None, perf.get("backend_digest")))
 
     async def _loop(self) -> None:
         while True:
@@ -190,75 +317,99 @@ class Scheduler:
                          {"code": "WAIT_DEADLINE", "message": "The request waited too long and was not started.",
                           "retryable": True}, error_code="WAIT_DEADLINE")
 
+    @staticmethod
+    def _pick(g: GroupRuntime, model: str | None) -> Served | None:
+        """The least busy ready deployment of `model` with a free slot (oldest first on a tie)."""
+        free = [s for s in g.serving_model(model) if s.free()]
+        return min(free, key=lambda s: len(s.running)) if free else None
+
     def _dispatch(self, g: GroupRuntime) -> None:
-        while len(g.running) < self.settings.active_generations and len(g.queue):
-            _, rid = g.queue.pop()
+        for rid in g.queue.service_order():
+            served = self._pick(g, g.models.get(rid))
+            if served is None:
+                continue  # nothing free for this model; a later request may want another model
+            g.queue.take(rid)
             cancel = asyncio.Event()
             g.running[rid] = cancel
-            task = asyncio.get_running_loop().create_task(self._execute(g, rid, cancel))
+            g.serving[rid] = served.deployment_id
+            served.running.add(rid)
+            task = asyncio.get_running_loop().create_task(self._execute(g, rid, cancel, served))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
-    async def _execute(self, g: GroupRuntime, rid: str, cancel: asyncio.Event) -> None:
+    async def _execute(self, g: GroupRuntime, rid: str, cancel: asyncio.Event, served: Served) -> None:
         # This task's context carries the IDs, so runtime and worker logs made on its behalf are tagged too.
         obs.request_id.set(rid)
-        obs.deployment_id.set(g.deployment_id)
+        obs.deployment_id.set(served.deployment_id)
         ch = self.channels[rid]
         req = self.store.one("SELECT * FROM requests WHERE id = ?", (rid,))
         parts: list[str] = []
+        runtime = self.runtime_for(served.placement)
+        perf = {"deployment_id": served.deployment_id, "placement": served.placement, "started": time.monotonic(),
+                "backend_digest": getattr(runtime, "backend_digest", None)}
+        result = Generation()
         try:
-            if req["deployment_id"] != g.deployment_id or g.placement is None:
+            if served.deployment_id not in g.deployments:
                 raise RuntimeFailure("MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.")
             try:
-                g.ledger.reserve(rid, g.placement["reservation_bytes"])
+                served.ledger.reserve(rid, served.placement["reservation_bytes"])
             except InsufficientCapacity:
                 raise RuntimeFailure("CAPACITY", "Not enough reserved memory is available right now.")
-            self._transition(rid, RequestState.RESERVED)
+            self._transition(rid, RequestState.RESERVED, deployment_id=served.deployment_id)
             self._transition(rid, RequestState.RUNNING)
-            obs.log(log, logging.INFO, "request started", attempt=req["attempt"],
-                    nodes=[st["device_id"] for st in g.placement.get("stages", [])])
-            ch.emit("started", {"deployment_id": g.deployment_id, "attempt": req["attempt"],
-                                "partition_map": self.runtime.partition_map(g.deployment_id)})
+            nodes = [st["device_id"] for st in served.placement.get("stages", [])]
+            obs.log(log, logging.INFO, "request started", attempt=req["attempt"], nodes=nodes, route=served.route)
+            ch.emit("started", {"deployment_id": served.deployment_id, "attempt": req["attempt"],
+                                "route": served.route, "route_reason": served.placement.get("route_reason"),
+                                "nodes": nodes, "partition_map": runtime.partition_map(served.deployment_id)})
             ids = json.loads(req["context_message_ids"])
             rows = {r["id"]: r for r in self.store.all(
                 f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
             messages = [{"role": rows[i]["role"], "content": rows[i]["content"]} for i in ids]
-            result = Generation()
 
             async def consume():
-                async for piece in self.runtime.generate_stream(g.deployment_id, messages, req["max_output_tokens"],
-                                                                req["seed"], cancel, result):
+                async for piece in runtime.generate_stream(served.deployment_id, messages, req["max_output_tokens"],
+                                                           req["seed"], cancel, result):
+                    t = time.monotonic()
+                    perf.setdefault("first_token", t)
+                    perf["last_token"] = t
                     parts.append(piece)
                     ch.emit("token", {"text": piece})
 
             await asyncio.wait_for(consume(), timeout=self.settings.active_deadline_s)
+            perf["timings"] = result.timings
             self._save_reply(req, parts, "complete")
             usage = {"prompt_tokens": context_tokens(messages), "completion_tokens": result.completion_tokens}
             usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
             self._finish(g, rid, RequestState.COMPLETED, "completed",
-                         {"finish_reason": result.finish_reason, "usage": usage},
+                         {"finish_reason": result.finish_reason, "usage": usage}, perf,
                          finish_reason=result.finish_reason, prompt_tokens=usage["prompt_tokens"],
                          completion_tokens=usage["completion_tokens"])
         except Cancelled:
             self._save_reply(req, parts, "incomplete")
+            perf["tokens"] = result.completion_tokens
             if rid in g.lost:
                 self._finish(g, rid, RequestState.FAILED, "failed",
                              {"code": "WORKER_LOST", "message": "A required device became unavailable.",
-                              "retryable": True}, error_code="WORKER_LOST")
+                              "retryable": True}, perf, error_code="WORKER_LOST")
             else:
-                self._finish(g, rid, RequestState.CANCELLED, "cancelled", {"partial": bool(parts)})
+                self._finish(g, rid, RequestState.CANCELLED, "cancelled", {"partial": bool(parts)}, perf)
         except asyncio.TimeoutError:
             self._save_reply(req, parts, "incomplete")
+            perf["tokens"] = result.completion_tokens
             self._finish(g, rid, RequestState.EXPIRED, "failed",
                          {"code": "ACTIVE_DEADLINE", "message": "Generation exceeded its deadline.", "retryable": True},
-                         error_code="ACTIVE_DEADLINE")
+                         perf, error_code="ACTIVE_DEADLINE")
         except RuntimeFailure as e:
             self._save_reply(req, parts, "incomplete")
+            perf["tokens"] = result.completion_tokens
             self._finish(g, rid, RequestState.FAILED, "failed",
-                         {"code": e.code, "message": e.message, "retryable": e.retryable}, error_code=e.code)
+                         {"code": e.code, "message": e.message, "retryable": e.retryable}, perf, error_code=e.code)
         finally:
-            g.ledger.release(rid)
+            served.ledger.release(rid)
+            served.running.discard(rid)
             g.running.pop(rid, None)
+            g.serving.pop(rid, None)
             g.lost.discard(rid)
             self._wake.set()
 
@@ -269,4 +420,4 @@ class Scheduler:
             self.store.add_message(c, new_id("msg"), req["branch_id"], None, "assistant", "".join(parts), state)
 
 
-__all__ = ["Scheduler", "Channel", "TERMINAL"]
+__all__ = ["Scheduler", "Channel", "Served", "TERMINAL"]

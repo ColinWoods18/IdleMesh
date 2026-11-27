@@ -455,10 +455,39 @@
             "title": "Prefetch",
             "type": "boolean"
           },
+          "replace": {
+            "default": true,
+            "title": "Replace",
+            "type": "boolean"
+          },
+          "replicas": {
+            "default": 1,
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Replicas",
+            "type": "integer"
+          },
           "require_all": {
             "default": false,
             "title": "Require All",
             "type": "boolean"
+          },
+          "route": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "replica",
+              "split"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "slots": {
+            "default": 1,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Slots",
+            "type": "integer"
           }
         },
         "required": [
@@ -932,6 +961,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrefetchStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replica": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplicaStatus"
               },
               {
                 "type": "null"
@@ -1618,6 +1657,44 @@
         "title": "RedeemIn",
         "type": "object"
       },
+      "ReplicaStatus": {
+        "additionalProperties": false,
+        "description": "The download of a replica's model (S7.1).",
+        "properties": {
+          "deployment_id": {
+            "maxLength": 64,
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "state": {
+            "enum": [
+              "fetching",
+              "ready",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id",
+          "state"
+        ],
+        "title": "ReplicaStatus",
+        "type": "object"
+      },
       "RequestIn": {
         "additionalProperties": false,
         "properties": {
@@ -1884,10 +1961,27 @@
       "WorkerStatus": {
         "additionalProperties": false,
         "properties": {
+          "can_replica": {
+            "default": false,
+            "title": "Can Replica",
+            "type": "boolean"
+          },
           "cap_kills": {
             "minimum": 0.0,
             "title": "Cap Kills",
             "type": "integer"
+          },
+          "deployment_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
           },
           "endpoint": {
             "maxLength": 100,
@@ -1905,6 +1999,15 @@
               }
             ],
             "title": "Last Stop Reason"
+          },
+          "mode": {
+            "default": "rpc",
+            "enum": [
+              "rpc",
+              "replica"
+            ],
+            "title": "Mode",
+            "type": "string"
           },
           "peak_rss_bytes": {
             "minimum": 0.0,
@@ -2675,6 +2778,47 @@
           }
         },
         "summary": "Probe Model",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/replica-model": {
+      "get": {
+        "description": "The whole model file of this device's replica (S7.1), over the pinned channel, to that device only.",
+        "operationId": "replica_model_api_v1_devices__device_id__replica_model_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replica Model",
         "tags": [
           "devices"
         ]

@@ -131,6 +131,8 @@ one code can be followed across components and counted in metrics.
 | `COORDINATOR_RESTART` | — | yes | The coordinator restarted while the request was queued or running, so the request was ended. |
 | `DEADLINE` | 504 | yes | The request did not finish within its overall deadline. |
 | `QUEUE_FULL` | 429 | yes | The caller or the deployment has too many queued requests; retry later. |
+| `QUOTA_EXCEEDED` | 429 | yes | This user's output tokens today, with what is already queued, would pass queue.daily_output_tokens (S8.1). |
+| `REQUEST_RATE_LIMITED` | 429 | yes | This user submitted more requests in the last minute than queue.rate_per_minute allows (S8.1). |
 | `WAIT_DEADLINE` | — | yes | The request waited in the queue too long and was not started. |
 
 ## Conversations

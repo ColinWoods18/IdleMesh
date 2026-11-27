@@ -160,8 +160,10 @@ class LlamaCppRuntime:
         port, key = _free_port(), secrets.token_urlsafe(24)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / f"{deployment_id}.log"
+        slots = int((placement.get("policy") or {}).get("active_sequences") or 1)  # S8.1: one per planned sequence
+        ctx = int(placement["model"].get("max_context_tokens", 4096))
         args = [str(self.bin / "llama-server"), "-m", str(path), "--host", "127.0.0.1", "--port", str(port),
-                "--api-key", key, "-c", str(placement["model"].get("max_context_tokens", 4096)), "-np", "1",
+                "--api-key", key, "-c", str(ctx * slots), "-np", str(slots),
                 "--no-webui", "-lv", "4", "-fit", "off", "-ngl", "999"]
         if rpc:  # must precede -dev: llama-server registers RPC devices when it parses --rpc
             args += ["--rpc", ",".join(rpc)]

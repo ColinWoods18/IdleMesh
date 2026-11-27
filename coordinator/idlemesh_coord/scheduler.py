@@ -177,9 +177,11 @@ class Scheduler:
 
     def add_deployment(self, group_id: str, deployment_id: str, placement: dict) -> None:
         g = self.group(group_id)
-        slots = placement.get("slots") if placement.get("route") == "replica" else None
+        # Sequences the deployment was planned for: a replica's slots, or a split's active_sequences. Its KV
+        # cache is reserved for all of them, and each running request holds one share.
+        slots = placement.get("slots") if placement.get("route") == "replica" else             (placement.get("policy") or {}).get("active_sequences")
         g.deployments[deployment_id] = Served(
-            deployment_id, placement, max(1, int(slots or self.settings.active_generations)),
+            deployment_id, placement, max(1, int(slots or 1)),
             Ledger({s["device_id"]: s["kv_bytes"] for s in placement["stages"]}))
         self._wake.set()
 
@@ -364,7 +366,8 @@ class Scheduler:
             if served.deployment_id not in g.deployments:
                 raise RuntimeFailure("MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.")
             try:
-                served.ledger.reserve(rid, served.placement["reservation_bytes"])
+                served.ledger.reserve(rid, {d: b // served.slots
+                                            for d, b in served.placement["reservation_bytes"].items()})
             except InsufficientCapacity:
                 raise RuntimeFailure("CAPACITY", "Not enough reserved memory is available right now.")
             self._transition(rid, RequestState.RESERVED, deployment_id=served.deployment_id)

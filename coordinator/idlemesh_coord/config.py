@@ -35,6 +35,9 @@ class Settings:
     per_member_queue: int = 2
     group_queue: int = 10
     active_generations: int = 1
+    # Per-user limits at admission (S8.1): requests per rolling minute, and output tokens per UTC day (0: none).
+    rate_per_minute: int = 30
+    daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))
     active_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_ACTIVE_DEADLINE_S", 300))
     # Request limits (spec 9.2)
@@ -95,6 +98,7 @@ class Settings:
         q, t = site.queue, site.telemetry
         return cls(**{"org_id": site.site.org_id, "site_id": site.site.site_id, "per_member_queue": q.per_user,
                       "group_queue": q.total, "active_generations": q.active_generations,
+                      "rate_per_minute": q.rate_per_minute, "daily_output_tokens": q.daily_output_tokens,
                       "wait_deadline_s": q.wait_deadline_s, "active_deadline_s": q.active_deadline_s,
                       "telemetry_interval_s": t.interval_s, "telemetry_retention_days": t.retention_days,
                       "pseudonymize_nodes": t.pseudonymize_nodes, "idle_after_s": site.idle.idle_after_s,

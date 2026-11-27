@@ -76,6 +76,8 @@ fleet:                              # (planned, S8.9, D-12)
 queue:                              # applies now: the student fair queue
   per_user: 2                       # waiting requests per user
   total: 10                         # waiting requests across everyone
-  active_generations: 1             # requests generating at once (grows with replicas, S7 and S8)
+  active_generations: 1             # requests generating at once on a split deployment (replicas have slots, S7.3)
+  rate_per_minute: 30               # applies now (S8.1): requests one user may submit per minute
+  daily_output_tokens: 0            # applies now (S8.1): output tokens one user may use per UTC day; 0 = no quota
   wait_deadline_s: 600
   active_deadline_s: 300

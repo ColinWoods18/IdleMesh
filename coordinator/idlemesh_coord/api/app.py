@@ -1,5 +1,6 @@
 """Group gateway and coordinator HTTP application (spec 6.1, 9.2)."""
 import asyncio
+from collections import deque
 import hashlib
 import json
 import logging
@@ -89,6 +90,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
                                              settings.pseudonymize_nodes)
     app.state.predictor = predictor.Predictor.from_store(app.state.store, predictor_policy(settings))
     app.state.login_attempts = {}
+    app.state.request_times = {}  # (group, member) -> admission times in the last minute (S8.1)
     obs.install_error_counter()
     errors.install(app)
 
@@ -983,7 +985,8 @@ def register(app: FastAPI) -> None:
             plans = [replicas.replica_plan(n, model, replica_policy, why, body.slots, meta) for n in nodes]
         else:
             policy = PlacementPolicy(backend_digest=request.app.state.runtime.backend_digest,
-                                     require_all=body.require_all, local_device=local)
+                                     require_all=body.require_all, local_device=local,
+                                     active_sequences=settings.active_generations)
             explanation = plan(profiles, model, policy)
             if not explanation["feasible"]:
                 raise ApiError(409, "PLACEMENT_INFEASIBLE", explanation.get("reason", "No feasible placement."),
@@ -1243,6 +1246,7 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
         raise ApiError(422, "CONTEXT_TOO_LONG",
                        f"Prompt, history, and reserved output need {used} tokens; the limit is "
                        f"{settings.max_context_tokens}. Start a new conversation or shorten the message.")
+    _check_limits(request.app, p, body.max_output_tokens)
     try:
         sched.check_capacity(p.group_id, p.member_id)
     except QueueFull as e:
@@ -1271,10 +1275,36 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
                    payload_fp, iso(now()), iso(now()), model))
         store.audit(c, p.group_id, p.member_id, "request.admit", rid)
     sched.admit(p.group_id, p.member_id, rid, model)
+    request.app.state.request_times.setdefault((p.group_id, p.member_id), deque()).append(time.monotonic())
     with obs.bound(request_id=rid, deployment_id=serving[-1].deployment_id):
         obs.log(log, logging.INFO, "request admitted", visibility=body.visibility.value,
                 max_output_tokens=body.max_output_tokens, context_messages=len(ids))
     return _admission_out(store.one("SELECT * FROM requests WHERE id = ?", (rid,)))
+
+
+def _check_limits(app, p: Principal, max_output_tokens: int) -> None:
+    """Per-user limits (S8.1): a rolling one-minute request rate, and output tokens per UTC day, counting what is
+    already queued or running at its maximum. Both answer 429 with Retry-After."""
+    settings = app.state.settings
+    times = app.state.request_times.setdefault((p.group_id, p.member_id), deque())
+    cutoff = time.monotonic() - 60
+    while times and times[0] < cutoff:
+        times.popleft()
+    if len(times) >= settings.rate_per_minute:
+        wait = max(1, int(times[0] - cutoff) + 1)
+        raise ApiError(429, "REQUEST_RATE_LIMITED", f"You can send {settings.rate_per_minute} requests a minute. "
+                       f"Try again in {wait} s.", True, headers={"Retry-After": str(wait)})
+    if settings.daily_output_tokens:
+        day = now().replace(hour=0, minute=0, second=0, microsecond=0)
+        row = app.state.store.one(
+            "SELECT COALESCE(SUM(CASE WHEN status IN ('queued','reserved','running') THEN max_output_tokens"
+            " ELSE COALESCE(completion_tokens, 0) END), 0) AS used FROM requests WHERE member_id = ? AND created_at >= ?",
+            (p.member_id, iso(day)))
+        if row["used"] + max_output_tokens > settings.daily_output_tokens:
+            wait = int((day + timedelta(days=1) - now()).total_seconds()) + 1
+            raise ApiError(429, "QUOTA_EXCEEDED", f"Today's limit is {settings.daily_output_tokens} output tokens; "
+                           f"{row['used']} are used or reserved. It resets at midnight UTC.", True,
+                           headers={"Retry-After": str(wait)})
 
 
 def known_models(app, group_id: str) -> set[str]:

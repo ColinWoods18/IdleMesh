@@ -143,6 +143,8 @@ class Queue(_Strict):
     per_user: int = Field(2, ge=1, le=100)
     total: int = Field(10, ge=1, le=100_000)
     active_generations: int = Field(1, ge=1, le=10_000)
+    rate_per_minute: int = Field(30, ge=1, le=10_000)       # S8.1: requests a user may submit per minute
+    daily_output_tokens: int = Field(0, ge=0)               # S8.1: output tokens a user may use per UTC day; 0 = none
     wait_deadline_s: float = Field(600, gt=0)
     active_deadline_s: float = Field(300, gt=0)
 

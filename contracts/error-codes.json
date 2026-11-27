@@ -83,6 +83,8 @@
     {"code": "RANGE_REQUIRED", "area": "deploy", "http": 416, "retryable": false, "meaning": "A model-file download must request exactly one assigned byte range."},
     {"code": "RANGE_NOT_ASSIGNED", "area": "deploy", "http": 403, "retryable": false, "meaning": "The requested byte range is not part of this node's partition."},
 
+    {"code": "REQUEST_RATE_LIMITED", "area": "queue", "http": 429, "retryable": true, "meaning": "This user submitted more requests in the last minute than queue.rate_per_minute allows (S8.1)."},
+    {"code": "QUOTA_EXCEEDED", "area": "queue", "http": 429, "retryable": true, "meaning": "This user's output tokens today, with what is already queued, would pass queue.daily_output_tokens (S8.1)."},
     {"code": "QUEUE_FULL", "area": "queue", "http": 429, "retryable": true, "meaning": "The caller or the deployment has too many queued requests; retry later."},
     {"code": "CAPACITY", "area": "queue", "http": null, "retryable": true, "meaning": "Not enough reserved memory is available to start the request right now."},
     {"code": "WAIT_DEADLINE", "area": "queue", "http": null, "retryable": true, "meaning": "The request waited in the queue too long and was not started."},

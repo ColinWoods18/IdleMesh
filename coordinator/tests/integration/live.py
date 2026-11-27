@@ -56,10 +56,10 @@ def until(pred, timeout: float, what: str):
 
 
 @contextmanager
-def coordinator(tmp_path, runtime):
-    """Serve a coordinator on a free loopback port; yields (base_url, app)."""
+def coordinator(tmp_path, runtime, **settings):
+    """Serve a coordinator on a free loopback port; yields (base_url, app). `settings` override Settings fields."""
     port = free_port()
-    app = create_app(Settings(db_path=str(tmp_path / "idlemesh.sqlite3")), runtime)
+    app = create_app(Settings(db_path=str(tmp_path / "idlemesh.sqlite3"), **settings), runtime)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
                                            timeout_keep_alive=CONTROL_KEEP_ALIVE_S))
     thread = threading.Thread(target=server.run, daemon=True)

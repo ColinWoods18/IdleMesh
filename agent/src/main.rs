@@ -22,6 +22,7 @@ mod probe;
 mod replica;
 mod secure_fs;
 mod telemetry;
+mod throttle;
 mod tunnel;
 mod worker;
 
@@ -201,6 +202,19 @@ enum Cmd {
         cap_mb: u64,
         #[arg(long)]
         alloc_mb: u64,
+    },
+    /// Check run-time throttling (S7.8) on a running process, for example a worker on a GPU node: run it at
+    /// `--duty` of the time (and on `--cores` cores) for `--seconds`, then resume it.
+    #[command(hide = true)]
+    Throttle {
+        #[arg(long)]
+        pid: u32,
+        #[arg(long)]
+        duty: f64,
+        #[arg(long)]
+        cores: Option<usize>,
+        #[arg(long, default_value_t = 30)]
+        seconds: u64,
     },
 }
 
@@ -516,6 +530,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         w.cache_dir = Some(opts.cache_dir.clone());
         Worker::new(w)
     });
+    // Run-time throttling (S7.8). Not for a simulated node, which stands in for another machine: this machine's
+    // keyboard must not slow it down.
+    if st.simulate.is_none() {
+        if let Some(w) = worker.as_mut() {
+            w.enable_throttle();
+        }
+    }
     // Whole-model replicas (S7.1): llama-server beside the worker binary serves an assigned model.
     let mut replicas = replica::Replicas::new(
         opts.worker.as_ref().and_then(|w| decode::tool_beside(&w.bin, "llama-server")), &opts.cache_dir,
@@ -994,6 +1015,22 @@ fn main() {
         })(),
         Cmd::AllocTest { mb } => alloc_test(mb),
         Cmd::LimitTest { cap_mb, alloc_mb } => limit_test(cap_mb, alloc_mb),
+        Cmd::Throttle { pid, duty, cores, seconds } => (|| {
+            if let Some(n) = cores {
+                throttle::limit_cores(pid, n)?;
+            }
+            let t = throttle::Throttle::start();
+            t.set(Some(pid), duty);
+            info!("throttling process {pid} to {:.0}% for {seconds} s", duty * 100.0);
+            std::thread::sleep(Duration::from_secs(seconds));
+            t.set(None, 1.0);
+            drop(t);
+            if cores.is_some() {
+                throttle::limit_cores(pid, usize::MAX)?;
+            }
+            info!("process {pid} resumed");
+            Ok(())
+        })(),
         Cmd::Tunnel { listen, worker_port, cert, key, peer_cert } => (|| {
             let read = |p: &PathBuf| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
             let identity = tunnel::Identity { cert_pem: read(&cert)?, key_pem: read(&key)? };

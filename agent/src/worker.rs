@@ -210,6 +210,9 @@ pub struct Worker {
     crash: Option<(String, Vec<String>)>,
     /// CPU priority currently set on the running worker (S4.9).
     priority: Option<Priority>,
+    /// Duty cycling and the core limit while the worker runs (S7.8); None until enabled.
+    throttle: Option<crate::throttle::Throttle>,
+    cores: Option<usize>,
     /// After a crash, no restart before this time (doubling backoff, so a worker that dies at start does not
     /// restart four times a second and flood the node with crash reports).
     restart_after: Option<std::time::Instant>,
@@ -293,7 +296,7 @@ impl Worker {
     pub fn new(cfg: WorkerConfig) -> Self {
         Worker { cfg, mode: Mode::Rpc, child: None, os_limit: None, sys: System::new(), rss: 0, peak_rss: 0, cap_kills: 0, restarts: 0, last_stop: None,
                  blocked_below: None, tail: Arc::new(Mutex::new(VecDeque::new())), stopping: false, crash: None,
-                 priority: None, restart_after: None, backoff: BACKOFF_MIN, started_at: None }
+                 priority: None, throttle: None, cores: None, restart_after: None, backoff: BACKOFF_MIN, started_at: None }
     }
 
     /// The worker's last unexpected exit, once.
@@ -329,9 +332,31 @@ impl Worker {
         self.backoff = BACKOFF_MIN;
     }
 
-    /// Apply a contribution level to the running worker's CPU priority (S4.9). Returns the priority now in force.
+    /// Throttle the worker at run time from now on (S7.8): duty cycling below `throttle::DUTY_BELOW`, and its CPU
+    /// affinity following the level.
+    pub fn enable_throttle(&mut self) {
+        self.throttle.get_or_insert_with(crate::throttle::Throttle::start);
+    }
+
+    /// Apply a contribution level to the running worker: CPU priority (S4.9), and with the throttle enabled the
+    /// share of time it runs and the cores it may use (S7.8). Returns the priority now in force.
     pub fn apply_level(&mut self, level: f64) -> Option<Priority> {
         let want = Priority::for_level(level);
+        let pid = self.child.as_ref().map(|c| c.id());
+        if let Some(t) = &self.throttle {
+            t.set(pid, crate::throttle::duty_for(level));
+            if let Some(pid) = pid {
+                let total = std::thread::available_parallelism().map_or(1, |n| n.get());
+                let cores = ((total as f64 * level).ceil() as usize).clamp(1, total);
+                if self.cores != Some(cores) {
+                    match crate::throttle::limit_cores(pid, cores) {
+                        Ok(()) => debug!(cores, level, "worker limited to {cores} of {total} cores"),
+                        Err(e) => debug!("cannot limit the worker's cores: {e}"),
+                    }
+                    self.cores = Some(cores);
+                }
+            }
+        }
         let child = self.child.as_ref()?;
         if self.priority == Some(want) {
             return self.priority;
@@ -486,6 +511,10 @@ impl Worker {
         }
         self.os_limit = None;
         self.priority = None;
+        self.cores = None;
+        if let Some(t) = &self.throttle {
+            t.set(None, 1.0);
+        }
         self.rss = 0;
         self.last_stop = Some(reason.to_string());
     }

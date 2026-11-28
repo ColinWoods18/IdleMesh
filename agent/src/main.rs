@@ -646,6 +646,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 info!(level = next.level, reason = next.reason.as_str(), ceiling = next.ceiling,
                       "contribution level {:.2} -> {:.2} ({})", prev.map_or(0.0, |p| p.level), next.level,
                       next.reason.as_str());
+                // Yield, don't leave (S8.2): tell the coordinator now, not at the next 5 s heartbeat, so it stops
+                // giving this node work and can move what it is serving.
+                if next.reason == governor::Reason::UserActivity && assignment.is_some()
+                    && prev.is_none_or(|p| p.reason != governor::Reason::UserActivity) {
+                    info!("yielding to the owner: reporting at once");
+                    next_beat = Instant::now();
+                }
             }
             if let Some(w) = worker.as_mut() {
                 w.apply_level(level.level);

@@ -29,7 +29,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas
+from . import compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
@@ -280,41 +280,55 @@ async def _liveness_monitor(app) -> None:
                     _fail_deployment(store, gid, pending["deployment_id"], "PREFETCH_ERROR", str(e)[:200])
         try:
             await replicas.advance(app)  # replicas whose node now serves them (S7.1)
+            await yielding.advance(app)  # deployments drained after their node yielded (S8.2)
         except Exception:  # noqa: BLE001 - never let one replica stop the monitor
             log.exception("cannot advance replica loading", extra={"error_code": "INTERNAL"})
         for gid, g in list(sched.groups.items()):
             for served in list(g.deployments.values()):
-                why = _stage_problem(store, settings, served)
-                if why:
-                    await mark_unavailable(app, gid, served.deployment_id, why)
+                problem = _stage_problem(store, settings, served)
+                if problem:
+                    await mark_unavailable(app, gid, served.deployment_id, problem[1], kind=problem[0])
 
 
-def _stage_problem(store: Store, settings: Settings, served) -> str | None:
-    """Why a ready deployment can no longer be used, or None. Every stage's device must be heartbeating, not
-    paused, and running the worker the deployment needs (a replica: llama-server for this deployment)."""
+def _stage_problem(store: Store, settings: Settings, served) -> tuple[str, str] | None:
+    """(kind, why) a ready deployment can no longer be used, or None. Every stage's device must be heartbeating,
+    not paused, and running the worker the deployment needs (a replica: llama-server for this deployment)."""
     for stage in served.placement["stages"]:
         d = store.one("SELECT last_seen, status, capabilities, policy FROM devices WHERE id = ?",
                       (stage["device_id"],))
         stale = (not d or d["status"] != "active" or not d["last_seen"]
                  or (now() - parse(d["last_seen"])).total_seconds() > settings.heartbeat_unassign_s)
         if stale:
-            return f"device {stage['device_id']} unavailable"
+            return "lost", f"device {stage['device_id']} unavailable"
         # Owner pause, a lowered cap, or a stopped worker is a capacity change: drain (FR 09).
         worker = json.loads(d["capabilities"]).get("worker")
         pol = json.loads(d["policy"])
         if pol.get("paused") or pol.get("reported_paused") or bool(worker and worker["state"] != "running"):
-            return f"device {stage['device_id']} drained by owner policy or worker stop"
+            capped = "memory cap" in ((worker or {}).get("last_stop_reason") or "")
+            return ("cap_kill" if capped else "drained",
+                    f"device {stage['device_id']} drained by owner policy or worker stop")
         if served.route == "replica" and (not worker or worker.get("mode") != "replica"
                                           or worker.get("deployment_id") != served.deployment_id):
-            return f"device {stage['device_id']} stopped serving the replica"
+            return "stopped", f"device {stage['device_id']} stopped serving the replica"
     return None
 
 
-async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str) -> None:
+async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str, kind: str = "lost",
+                           state: str = "unavailable", yield_ms: float | None = None) -> None:
+    """Take a deployment out of service: its running requests move or fail (S8.3), its backend stops, and the
+    departure is recorded by kind (S8.5)."""
     store, sched = app.state.store, app.state.scheduler
+    served = sched.group(group_id).deployments.get(deployment_id)
     with store.tx() as c:
-        c.execute("UPDATE deployments SET state = 'unavailable' WHERE id = ?", (deployment_id,))
-        store.audit(c, group_id, None, "deployment.unavailable", deployment_id, reason)
+        c.execute("UPDATE deployments SET state = ? WHERE id = ?", (state, deployment_id))
+        store.audit(c, group_id, None, f"deployment.{state}", deployment_id, reason)
+        if served:
+            c.execute("INSERT INTO departures (ts, group_id, deployment_id, model, route, kind, reason, nodes, served_s,"
+                      " running, yield_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (iso(now()), group_id, deployment_id, served.model, served.route, kind, reason[:200],
+                       json.dumps([s["device_id"] for s in served.placement.get("stages", [])]),
+                       round(time.perf_counter() - served.since, 1), len(served.running),
+                       round(yield_ms, 1) if yield_ms is not None else None))
     sched.device_lost(group_id, deployment_id)
     sched.remove_deployment(group_id, deployment_id)
     await unload(app, deployment_id, worker_lost=reason)
@@ -764,6 +778,7 @@ def register(app: FastAPI) -> None:
             caps["telemetry"] = body.telemetry.model_dump()
         if body.contribution:
             caps["contribution"] = body.contribution.model_dump()
+        yielding.observe(request.app, device_id, caps.get("contribution"))  # S8.2: the owner is back, or left
         if body.log_level:
             caps["log_level"] = body.log_level
         consent = body.consent.model_dump_json() if body.consent else d["consent"]

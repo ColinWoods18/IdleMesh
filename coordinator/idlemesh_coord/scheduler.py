@@ -76,6 +76,9 @@ class Served:
     slots: int
     ledger: Ledger = field(default_factory=Ledger)
     running: set = field(default_factory=set)   # request ids generating on this deployment
+    since: float = field(default_factory=time.perf_counter)
+    yielding: float | None = None   # since when a node of it yields to its owner (S8.2): no new work
+    yield_level: float = 1.0
 
     @property
     def model(self) -> str:
@@ -86,7 +89,7 @@ class Served:
         return self.placement.get("route", "split")
 
     def free(self) -> bool:
-        return len(self.running) < self.slots
+        return self.yielding is None and len(self.running) < self.slots
 
 
 @dataclass

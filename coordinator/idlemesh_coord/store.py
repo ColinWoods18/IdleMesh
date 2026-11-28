@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS recoveries (
   reason TEXT, model TEXT, from_deployment TEXT, to_deployment TEXT, from_nodes TEXT, to_nodes TEXT, wait_ms REAL,
   streamed_tokens INTEGER, outcome TEXT NOT NULL, PRIMARY KEY (request_id, attempt));
 CREATE INDEX IF NOT EXISTS recoveries_ts ON recoveries(group_id, ts);
+-- Deployments leaving service, by kind (S8.5): lost (node gone), drained (owner pause or worker stop),
+-- cap_kill, stopped (a replica's node stopped serving it), yield (released to a returning owner).
+CREATE TABLE IF NOT EXISTS departures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT NOT NULL,
+  model TEXT, route TEXT, kind TEXT NOT NULL, reason TEXT, nodes TEXT, served_s REAL, running INTEGER, yield_ms REAL);
+CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
 -- One performance record per finished request (S7.6). No prompt or reply text; nodes are device IDs.
 CREATE TABLE IF NOT EXISTS inference_events (
   request_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, ts TEXT NOT NULL, model TEXT, route TEXT, route_reason TEXT,

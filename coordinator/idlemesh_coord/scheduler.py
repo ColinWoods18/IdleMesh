@@ -99,6 +99,7 @@ class GroupRuntime:
     admitted_at: dict = field(default_factory=dict)  # request id -> monotonic seconds
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     lost: set = field(default_factory=set)           # running requests interrupted by device loss
+    moving: dict = field(default_factory=dict)       # running request id -> why it is being handed off (S8.2)
 
     def default(self) -> Served | None:
         """The group's default deployment: the most recently added."""
@@ -346,87 +347,205 @@ class Scheduler:
             cancel = asyncio.Event()
             g.running[rid] = cancel
             g.serving[rid] = served.deployment_id
-            served.running.add(rid)
+            served.running.add(rid)  # holds the slot until _begin reserves it, so one pass cannot overfill it
             task = asyncio.get_running_loop().create_task(self._execute(g, rid, cancel, served))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
     async def _execute(self, g: GroupRuntime, rid: str, cancel: asyncio.Event, served: Served) -> None:
+        """Run one request. If its deployment is lost or the request is handed off (S8.3, S8.2), it moves to another
+        ready deployment of the same model and continues from the text already streamed: that text is sent as an
+        assistant prefill, and output that repeats it is skipped (llama-server returns it again). At most
+        `max_attempts` attempts; if no deployment frees up within `recovery_wait_s`, it fails with WORKER_LOST."""
         # This task's context carries the IDs, so runtime and worker logs made on its behalf are tagged too.
         obs.request_id.set(rid)
         obs.deployment_id.set(served.deployment_id)
         ch = self.channels[rid]
         req = self.store.one("SELECT * FROM requests WHERE id = ?", (rid,))
+        model = g.models.get(rid) or served.model
         parts: list[str] = []
         runtime = self.runtime_for(served.placement)
         perf = {"deployment_id": served.deployment_id, "placement": served.placement, "started": time.perf_counter(),
                 "backend_digest": getattr(runtime, "backend_digest", None)}
-        result = Generation()
+        state = {"tokens": 0, "finish": None, "timings": None}
+        attempt = req["attempt"]
+        deadline = time.perf_counter() + self.settings.active_deadline_s
         try:
-            if served.deployment_id not in g.deployments:
-                raise RuntimeFailure("MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.")
-            try:
-                served.ledger.reserve(rid, {d: b // served.slots
-                                            for d, b in served.placement["reservation_bytes"].items()})
-            except InsufficientCapacity:
-                raise RuntimeFailure("CAPACITY", "Not enough reserved memory is available right now.")
-            self._transition(rid, RequestState.RESERVED, deployment_id=served.deployment_id)
-            self._transition(rid, RequestState.RUNNING)
-            nodes = [st["device_id"] for st in served.placement.get("stages", [])]
-            obs.log(log, logging.INFO, "request started", attempt=req["attempt"], nodes=nodes, route=served.route)
-            ch.emit("started", {"deployment_id": served.deployment_id, "attempt": req["attempt"],
-                                "route": served.route, "route_reason": served.placement.get("route_reason"),
-                                "nodes": nodes, "partition_map": runtime.partition_map(served.deployment_id)})
             ids = json.loads(req["context_message_ids"])
             rows = {r["id"]: r for r in self.store.all(
                 f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
             messages = [{"role": rows[i]["role"], "content": rows[i]["content"]} for i in ids]
-
-            async def consume():
-                async for piece in runtime.generate_stream(served.deployment_id, messages, req["max_output_tokens"],
-                                                           req["seed"], cancel, result):
-                    t = time.perf_counter()
-                    perf.setdefault("first_token", t)
-                    perf["last_token"] = t
-                    parts.append(piece)
-                    ch.emit("token", {"text": piece})
-
-            await asyncio.wait_for(consume(), timeout=self.settings.active_deadline_s)
-            perf["timings"] = result.timings
+            first = True
+            while True:
+                runtime = self.runtime_for(served.placement)
+                try:
+                    self._begin(g, rid, served, attempt, first, runtime, ch)
+                    first = False
+                    perf.update(deployment_id=served.deployment_id, placement=served.placement,
+                                backend_digest=getattr(runtime, "backend_digest", None))
+                    await asyncio.wait_for(self._consume(runtime, served, messages, req, parts, cancel, perf, state, ch),
+                                           timeout=max(0.1, deadline - time.perf_counter()))
+                    break
+                except (Cancelled, RuntimeFailure) as e:
+                    moved = g.moving.pop(rid, None)
+                    lost = rid in g.lost or moved is not None or (
+                        isinstance(e, RuntimeFailure) and e.code in ("WORKER_LOST", "MODEL_UNAVAILABLE"))
+                    if not lost:
+                        raise
+                    g.lost.discard(rid)
+                    self._release(g, served, rid)
+                    kind = "handoff" if moved else "lost"
+                    waited = time.perf_counter()
+                    cancel = asyncio.Event()  # a fresh event: a user's cancel while it waits must still work
+                    g.running[rid] = cancel
+                    nxt = None
+                    if attempt < self.settings.max_attempts:
+                        nxt = await self._recovery_target(g, cancel, model, served.deployment_id, deadline)
+                    self._record_recovery(g, rid, attempt, kind, moved or str(e) or "deployment lost", served, nxt,
+                                          (time.perf_counter() - waited) * 1000, state["tokens"])
+                    if nxt is None:
+                        raise RuntimeFailure("WORKER_LOST", "A required device became unavailable and no other "
+                                             "deployment could take the request over.") from None
+                    attempt += 1
+                    self.store.set_request(rid, attempt=attempt, deployment_id=nxt.deployment_id)
+                    ch.emit("recovered", {"attempt": attempt, "kind": kind, "from_deployment": served.deployment_id,
+                                          "to_deployment": nxt.deployment_id, "streamed_tokens": state["tokens"],
+                                          "wait_ms": round((time.perf_counter() - waited) * 1000, 1)})
+                    obs.log(log, logging.WARNING, "request moved to another deployment", error_code="WORKER_LOST",
+                            kind=kind, attempt=attempt, from_deployment=served.deployment_id,
+                            to_deployment=nxt.deployment_id, streamed_tokens=state["tokens"])
+                    served = nxt
+            perf["timings"] = state["timings"]
             self._save_reply(req, parts, "complete")
-            usage = {"prompt_tokens": context_tokens(messages), "completion_tokens": result.completion_tokens}
+            usage = {"prompt_tokens": context_tokens(messages), "completion_tokens": state["tokens"]}
             usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
             self._finish(g, rid, RequestState.COMPLETED, "completed",
-                         {"finish_reason": result.finish_reason, "usage": usage}, perf,
-                         finish_reason=result.finish_reason, prompt_tokens=usage["prompt_tokens"],
+                         {"finish_reason": state["finish"], "usage": usage}, perf,
+                         finish_reason=state["finish"], prompt_tokens=usage["prompt_tokens"],
                          completion_tokens=usage["completion_tokens"])
         except Cancelled:
             self._save_reply(req, parts, "incomplete")
-            perf["tokens"] = result.completion_tokens
-            if rid in g.lost:
-                self._finish(g, rid, RequestState.FAILED, "failed",
-                             {"code": "WORKER_LOST", "message": "A required device became unavailable.",
-                              "retryable": True}, perf, error_code="WORKER_LOST")
-            else:
-                self._finish(g, rid, RequestState.CANCELLED, "cancelled", {"partial": bool(parts)}, perf)
+            perf["tokens"] = state["tokens"]
+            self._finish(g, rid, RequestState.CANCELLED, "cancelled", {"partial": bool(parts)}, perf)
         except asyncio.TimeoutError:
             self._save_reply(req, parts, "incomplete")
-            perf["tokens"] = result.completion_tokens
+            perf["tokens"] = state["tokens"]
             self._finish(g, rid, RequestState.EXPIRED, "failed",
                          {"code": "ACTIVE_DEADLINE", "message": "Generation exceeded its deadline.", "retryable": True},
                          perf, error_code="ACTIVE_DEADLINE")
         except RuntimeFailure as e:
             self._save_reply(req, parts, "incomplete")
-            perf["tokens"] = result.completion_tokens
+            perf["tokens"] = state["tokens"]
             self._finish(g, rid, RequestState.FAILED, "failed",
                          {"code": e.code, "message": e.message, "retryable": e.retryable}, perf, error_code=e.code)
         finally:
-            served.ledger.release(rid)
-            served.running.discard(rid)
+            self._release(g, served, rid)
             g.running.pop(rid, None)
             g.serving.pop(rid, None)
             g.lost.discard(rid)
+            g.moving.pop(rid, None)
             self._wake.set()
+
+    def _begin(self, g: GroupRuntime, rid: str, served: Served, attempt: int, first: bool, runtime, ch) -> None:
+        """Reserve the request's share of the deployment and announce where it runs."""
+        if served.deployment_id not in g.deployments:
+            raise RuntimeFailure("MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.")
+        try:
+            served.ledger.reserve(rid, {d: b // served.slots for d, b in served.placement["reservation_bytes"].items()})
+        except InsufficientCapacity:
+            raise RuntimeFailure("CAPACITY", "Not enough reserved memory is available right now.")
+        served.running.add(rid)
+        g.serving[rid] = served.deployment_id
+        nodes = [st["device_id"] for st in served.placement.get("stages", [])]
+        if first:
+            self._transition(rid, RequestState.RESERVED, deployment_id=served.deployment_id)
+            self._transition(rid, RequestState.RUNNING)
+            obs.log(log, logging.INFO, "request started", attempt=attempt, nodes=nodes, route=served.route)
+            ch.emit("started", {"deployment_id": served.deployment_id, "attempt": attempt, "route": served.route,
+                                "route_reason": served.placement.get("route_reason"), "nodes": nodes,
+                                "partition_map": runtime.partition_map(served.deployment_id)})
+
+    @staticmethod
+    def _release(g: GroupRuntime, served: Served, rid: str) -> None:
+        served.ledger.release(rid)
+        served.running.discard(rid)
+
+    async def _consume(self, runtime, served: Served, messages, req, parts: list[str], cancel, perf: dict,
+                       state: dict, ch) -> None:
+        """Stream one attempt. After a move, the streamed text goes in as an assistant prefill, and any output that
+        repeats it is dropped before anything reaches the client."""
+        skip = "".join(parts)
+        prompt = messages + ([{"role": "assistant", "content": skip}] if skip else [])
+        budget = req["max_output_tokens"]
+        pending, matched = "", not skip
+        result = Generation()
+        async for piece in runtime.generate_stream(served.deployment_id, prompt, budget, req["seed"], cancel, result):
+            if not matched:
+                pending += piece
+                if skip.startswith(pending):  # still inside the echoed text
+                    if len(pending) == len(skip):
+                        matched, pending = True, ""
+                    continue
+                matched = True
+                piece, pending = (pending[len(skip):] if pending.startswith(skip) else pending), ""
+                if not piece:
+                    continue
+            t = time.perf_counter()
+            perf.setdefault("first_token", t)
+            perf["last_token"] = t
+            parts.append(piece)
+            state["tokens"] += 1
+            ch.emit("token", {"text": piece})
+            if state["tokens"] >= budget:
+                state["finish"] = "length"
+                break
+        else:
+            state["finish"] = result.finish_reason
+        state["timings"] = result.timings or state["timings"]
+
+    async def _recovery_target(self, g: GroupRuntime, cancel: asyncio.Event, model: str, failed: str,
+                               deadline: float):
+        """Another ready deployment of `model` with a free slot, waiting up to `recovery_wait_s` while one exists
+        but is busy. None at once when no other deployment of the model exists."""
+        until = min(deadline, time.perf_counter() + self.settings.recovery_wait_s)
+        while True:
+            others = [s for s in g.serving_model(model) if s.deployment_id != failed]
+            free = [s for s in others if s.free()]
+            if free:
+                return min(free, key=lambda s: len(s.running))
+            if cancel.is_set():
+                raise Cancelled()  # the user cancelled while it waited
+            if not others or time.perf_counter() >= until:
+                return None
+            await asyncio.sleep(0.1)
+
+    def handoff(self, group_id: str, request_id: str, reason: str) -> bool:
+        """Move a running request to another deployment (S8.2: its node is yielding to its owner)."""
+        g = self.group(group_id)
+        ev = g.running.get(request_id)
+        if ev is None or request_id in g.moving:
+            return False
+        g.moving[request_id] = reason
+        ev.set()
+        return True
+
+    def _record_recovery(self, g: GroupRuntime, rid: str, attempt: int, kind: str, reason: str, frm: Served,
+                         to: Served | None, wait_ms: float, streamed: int) -> None:
+        """One row per move (S8.5): what happened, where from and to, how long the request waited, how much of the
+        reply had been streamed. No text."""
+        try:
+            with self.store.tx() as c:
+                c.execute("INSERT INTO recoveries (request_id, attempt, ts, group_id, kind, reason, model, from_deployment,"
+                          " to_deployment, from_nodes, to_nodes, wait_ms, streamed_tokens, outcome)"
+                          " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (rid, attempt, iso(now()), self.store.one("SELECT group_id FROM requests WHERE id = ?",
+                                                                    (rid,))["group_id"], kind, reason[:200], frm.model,
+                           frm.deployment_id, to.deployment_id if to else None,
+                           json.dumps([s["device_id"] for s in frm.placement.get("stages", [])]),
+                           json.dumps([s["device_id"] for s in to.placement.get("stages", [])]) if to else None,
+                           round(wait_ms, 1), streamed, "moved" if to else "gave_up"))
+        except Exception:  # noqa: BLE001 - a metrics write must never change a request's outcome
+            log.exception("cannot record the recovery", extra={"error_code": "INTERNAL"})
 
     def _save_reply(self, req, parts: list[str], state: str) -> None:
         if not parts:

@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS models (
   group_id TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, nbytes INTEGER NOT NULL,
   source TEXT NOT NULL, license TEXT NOT NULL, license_url TEXT, spec TEXT NOT NULL, added_by TEXT NOT NULL,
   added_at TEXT NOT NULL, removed_at TEXT, PRIMARY KEY (group_id, name));
+-- Requests moved to another deployment mid-reply (S8.3, S8.2), for the recovery metrics (S8.5). No text.
+CREATE TABLE IF NOT EXISTS recoveries (
+  request_id TEXT NOT NULL, attempt INTEGER NOT NULL, ts TEXT NOT NULL, group_id TEXT NOT NULL, kind TEXT NOT NULL,
+  reason TEXT, model TEXT, from_deployment TEXT, to_deployment TEXT, from_nodes TEXT, to_nodes TEXT, wait_ms REAL,
+  streamed_tokens INTEGER, outcome TEXT NOT NULL, PRIMARY KEY (request_id, attempt));
+CREATE INDEX IF NOT EXISTS recoveries_ts ON recoveries(group_id, ts);
 -- One performance record per finished request (S7.6). No prompt or reply text; nodes are device IDs.
 CREATE TABLE IF NOT EXISTS inference_events (
   request_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, ts TEXT NOT NULL, model TEXT, route TEXT, route_reason TEXT,

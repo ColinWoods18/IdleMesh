@@ -37,6 +37,9 @@ class Settings:
     active_generations: int = 1
     # Per-user limits at admission (S8.1): requests per rolling minute, and output tokens per UTC day (0: none).
     rate_per_minute: int = 30
+    # Recovery (S8.3): attempts per request in all, and how long a moved request waits for another deployment.
+    max_attempts: int = 3
+    recovery_wait_s: float = 20
     daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))
     active_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_ACTIVE_DEADLINE_S", 300))

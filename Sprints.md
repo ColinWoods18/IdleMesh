@@ -315,6 +315,20 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 
 **Demo:** unplug a node mid-reply; the reply finishes and the recovery shows up on the dashboard.
 
+**Status** (in progress on branch `sprint-8`; details in [changes.md](changes.md), "Sprint 8"):
+
+| ID | Status |
+|---|---|
+| S8.1 | ✅ `queue.rate_per_minute` and `queue.daily_output_tokens` per user (429 with Retry-After); slots are capacity (a split is planned for `active_generations` sequences and each request holds one share, which fixed a CAPACITY failure on a second concurrent request). `experiments/load/simulate_users.py`; load test: with heavy users saturating four slots, every light request completes, waits no longer than the heavy ones, and the heavy users share evenly (Jain ≥ 0.9) |
+| S8.2 | 🔧 The agent reports at once when its owner returns; a yielding node takes no new work, a reply moves when that beats finishing at the throttled speed, and the deployment is released once drained (`departures` kind `yield` with the time to release). API tests. **"A student touching a busy node sees no lag" needs a person at a real node** |
+| S8.3 | ✅ A lost or handed-off request moves to another deployment of its model, continuing from the streamed text (assistant prefill; repeated output dropped), at most 3 attempts. **Live with two real agents and llama-servers: killing the serving agent after 14 tokens, the reply finished on the other node with nothing repeated** |
+| S8.4 | 🔧 A standby split (`standby: true`) is promoted at once on a loss; without one, the model is re-planned and reloaded on the nodes left; requests in flight continue on the replacement; `reloads` rows with recovery time. API tests; **split reloads with real llama.cpp need the Mac head** |
+| S8.5 | ✅ Metrics `departures`, `recovery-summary`, `recoveries`; Grafana "Recovery and drain" row (not rendered yet); `recoveries.csv` and `departures.csv` in the research export (E2 baseline) |
+| S8.6 | ⏳ Next: scheduled benchmark canaries |
+| S8.7 | ⏳ Next: alerts (webhook) |
+| S8.9 | ⏳ Next: fleet scaling |
+| S8.10 | ⏳ Next: federation design and two coordinators |
+
 ## Sprint 9 · Sign-in, roles and the web chat MVP
 
 **Goal:** a student signs in and chats in a browser, and any error they hit can be traced by support.

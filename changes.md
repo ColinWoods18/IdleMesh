@@ -15,6 +15,33 @@ and why.
 
 ---
 
+## 2026-11-27 — Sprint 8 (in progress): queue at scale, yield, recovery, standby, recovery metrics
+
+Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.5 are done; S8.6, S8.7,
+S8.9 and S8.10 are next. Story status is in [Sprints.md](Sprints.md#sprint-8--campus-scale-queue-yield-recovery-fleet-scaling-and-canaries).
+
+### What changed so far
+
+| Story | Change |
+|---|---|
+| S8.1 | Per-user `queue.rate_per_minute` (default 30) and `queue.daily_output_tokens` (default 0, none), refused with `REQUEST_RATE_LIMITED` or `QUOTA_EXCEEDED` and a Retry-After. A split deployment is planned for `active_generations` sequences (KV for each, llama-server `-np` to match, context per slot kept) and each request reserves one share. `experiments/load/simulate_users.py`. |
+| S8.3 | The scheduler moves a request whose deployment is lost or which is handed off to another deployment of its model: the streamed text goes in as an assistant prefill, and output repeating it is dropped (llama-server v0.9.0 answers a prefill from the beginning). `max_attempts` (3), `recovery_wait_s` (20, only while another deployment exists or a replacement loads). `recovered` event; `recoveries` table. |
+| S8.2 | The agent sends a heartbeat at once when it starts yielding. `api/yielding.py`: no new work on a yielding deployment; per running reply, finish at the throttled speed or hand off, whichever is estimated faster; release when drained. `departures` table by kind. |
+| S8.4 | `api/standby.py`: `standby: true` loads a second split on disjoint nodes, promoted on a loss; otherwise re-plan and reload (`split_reload`). `reloads` table. |
+| S8.5 | Metrics `departures`, `recovery-summary`, `recoveries`; Grafana "Recovery and drain" row; research export `recoveries.csv`, `departures.csv`. |
+
+Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`). Error codes `REQUEST_RATE_LIMITED`,
+`QUOTA_EXCEEDED`.
+
+### Verified so far
+
+- API tests for each story (`test_queue_load.py`, `test_recovery.py`, `test_yield.py`, `test_standby.py`,
+  `test_recovery_metrics.py`); recovery with a runtime that continues a prefill and one that echoes it.
+- Live, two real agents: the S8.3 kill mid-reply (`test_recovery_agent.py`).
+- Not yet: a person at a real node (S8.2), split reloads with real llama.cpp (Mac head), Grafana rendered.
+
+---
+
 ## 2026-11-27 — Sprint 7: replica serving, router, many deployments, Ollama API, own models, request metrics
 
 Status: **on branch `sprint-7`** (branched from `sprint-6`, PR #9, not merged yet). Story-by-story status is in

@@ -500,6 +500,11 @@
             "minimum": 1.0,
             "title": "Slots",
             "type": "integer"
+          },
+          "standby": {
+            "default": false,
+            "title": "Standby",
+            "type": "boolean"
           }
         },
         "required": [

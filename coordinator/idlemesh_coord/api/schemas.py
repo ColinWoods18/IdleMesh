@@ -344,6 +344,7 @@ class DeploymentIn(Strict):
     replicas: int = Field(1, ge=1, le=64)       # nodes that each get a whole copy (replica route)
     slots: int = Field(1, ge=1, le=16)          # requests at once per replica (llama-server -np)
     replace: bool = True                        # retire the group's other deployments first
+    standby: bool = False                       # split route: also load a standby split on other nodes (S8.4)
 
 
 class ConversationIn(Strict):

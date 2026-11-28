@@ -39,6 +39,8 @@ class Settings:
     rate_per_minute: int = 30
     # Recovery (S8.3): attempts per request in all, and how long a moved request waits for another deployment.
     max_attempts: int = 3
+    # Replace a lost split deployment automatically: promote its standby, or re-plan and reload (S8.4).
+    split_reload: bool = True
     recovery_wait_s: float = 20
     daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))

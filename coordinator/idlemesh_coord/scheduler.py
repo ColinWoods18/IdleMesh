@@ -103,6 +103,7 @@ class GroupRuntime:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     lost: set = field(default_factory=set)           # running requests interrupted by device loss
     moving: dict = field(default_factory=dict)       # running request id -> why it is being handed off (S8.2)
+    reloading: set = field(default_factory=set)      # models whose lost split is being replaced (S8.4)
 
     def default(self) -> Served | None:
         """The group's default deployment: the most recently added."""
@@ -127,6 +128,13 @@ class GroupRuntime:
 
     def serving_model(self, model: str | None) -> list[Served]:
         return [s for s in self.deployments.values() if s.model == model]
+
+    def candidates(self, model: str | None, exclude: str | None = None) -> tuple[list[Served], bool]:
+        """Deployments of `model` that can start a request now, and whether any (busy or not) exist. A standby
+        (S8.4) is used only when no primary deployment of the model is left."""
+        served = [s for s in self.serving_model(model) if s.deployment_id != exclude]
+        primary = [s for s in served if not s.placement.get("standby")]
+        return [s for s in (primary or served) if s.free()], bool(served)
 
     def stages(self):
         """Every (deployment, stage) pair the group's ready deployments use."""
@@ -338,7 +346,7 @@ class Scheduler:
     @staticmethod
     def _pick(g: GroupRuntime, model: str | None) -> Served | None:
         """The least busy ready deployment of `model` with a free slot (oldest first on a tie)."""
-        free = [s for s in g.serving_model(model) if s.free()]
+        free, _ = g.candidates(model)
         return min(free, key=lambda s: len(s.running)) if free else None
 
     def _dispatch(self, g: GroupRuntime) -> None:
@@ -512,13 +520,12 @@ class Scheduler:
         but is busy. None at once when no other deployment of the model exists."""
         until = min(deadline, time.perf_counter() + self.settings.recovery_wait_s)
         while True:
-            others = [s for s in g.serving_model(model) if s.deployment_id != failed]
-            free = [s for s in others if s.free()]
+            free, others = g.candidates(model, exclude=failed)
             if free:
                 return min(free, key=lambda s: len(s.running))
             if cancel.is_set():
                 raise Cancelled()  # the user cancelled while it waited
-            if not others or time.perf_counter() >= until:
+            if not (others or model in g.reloading) or time.perf_counter() >= until:
                 return None
             await asyncio.sleep(0.1)
 

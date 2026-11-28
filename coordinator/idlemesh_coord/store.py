@@ -73,6 +73,10 @@ CREATE TABLE IF NOT EXISTS departures (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT NOT NULL,
   model TEXT, route TEXT, kind TEXT NOT NULL, reason TEXT, nodes TEXT, served_s REAL, running INTEGER, yield_ms REAL);
 CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
+-- Split deployments replaced after a loss (S8.4): a standby promoted, or the model re-planned and reloaded.
+CREATE TABLE IF NOT EXISTS reloads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, model TEXT, lost_deployment TEXT,
+  new_deployment TEXT, kind TEXT NOT NULL, outcome TEXT NOT NULL, recovery_ms REAL, reason TEXT, excluded TEXT);
 -- One performance record per finished request (S7.6). No prompt or reply text; nodes are device IDs.
 CREATE TABLE IF NOT EXISTS inference_events (
   request_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, ts TEXT NOT NULL, model TEXT, route TEXT, route_reason TEXT,

@@ -29,7 +29,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas, yielding
+from . import compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
@@ -91,6 +91,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.predictor = predictor.Predictor.from_store(app.state.store, predictor_policy(settings))
     app.state.login_attempts = {}
     app.state.request_times = {}  # (group, member) -> admission times in the last minute (S8.1)
+    app.state.reload_tasks = set()  # replacements of lost split deployments in progress (S8.4)
     obs.install_error_counter()
     errors.install(app)
 
@@ -329,9 +330,14 @@ async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str, 
                        json.dumps([s["device_id"] for s in served.placement.get("stages", [])]),
                        round(time.perf_counter() - served.since, 1), len(served.running),
                        round(yield_ms, 1) if yield_ms is not None else None))
+    if served and served.route == "split" and kind != "yield":
+        sched.group(group_id).reloading.add(served.model)  # requests in flight wait for the replacement (S8.4)
     sched.device_lost(group_id, deployment_id)
     sched.remove_deployment(group_id, deployment_id)
     await unload(app, deployment_id, worker_lost=reason)
+    if served and served.route == "split" and kind != "yield":
+        sched.group(group_id).reloading.discard(served.model)
+        standby.on_loss(app, group_id, served, reason)
 
 
 def _fail_deployment(store: Store, group_id: str, dep_id: str, code: str, detail: str | None = None) -> None:
@@ -1006,7 +1012,8 @@ def register(app: FastAPI) -> None:
             if not explanation["feasible"]:
                 raise ApiError(409, "PLACEMENT_INFEASIBLE", explanation.get("reason", "No feasible placement."),
                                extra={"explanation": explanation})
-            explanation.update({"route": "split", "route_reason": why})
+            explanation.update({"route": "split", "route_reason": why, "standby": False,
+                                "request": body.model_dump()})
         if body.replace:  # release the previous backends before loading a new revision
             replicas.cancel(request.app, group_id)
             for old in list(g.deployments):
@@ -1031,8 +1038,13 @@ def register(app: FastAPI) -> None:
             loaded = await load_now(request.app, group_id, dep_id, explanation, p.member_id)
         except RuntimeFailure as e:
             raise ApiError(503 if e.retryable else 409, e.code, e.message, e.retryable)
-        return {"deployment_id": dep_id, "model": model.name, "state": "ready", "loaded": loaded,
-                "explanation": explanation}
+        out = {"deployment_id": dep_id, "model": model.name, "state": "ready", "loaded": loaded,
+               "explanation": explanation}
+        if body.standby:  # S8.4: a second split on other nodes, ready to take over
+            sid = await standby.deploy_split(request.app, group_id, model.name, body.model_dump(), standby=True,
+                                             kind="standby", t0=time.perf_counter(), reason="requested at deploy")
+            out["standby"] = {"deployment_id": sid, "state": "ready" if sid else "infeasible"}
+        return out
 
     async def _start_prefetch(request: Request, group_id: str, dep_id: str, model_name: str, explanation: dict,
                               member_id: str):

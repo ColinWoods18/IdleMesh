@@ -41,6 +41,24 @@ TABLES = {
 }
 
 
+# Request moves and deployment departures (S8.5, the E2 baseline): coordinator records that name nodes by device.
+# A row is exported only when every node it names consented to diagnostics; nodes become their aliases.
+EVENTS = {
+    "recoveries.csv": ("SELECT ts, kind, outcome, model, from_nodes, to_nodes, wait_ms, streamed_tokens, attempt"
+                       " FROM recoveries WHERE ts >= ? AND ts < ? ORDER BY ts", ("from_nodes", "to_nodes")),
+    "departures.csv": ("SELECT ts, kind, model, route, nodes, served_s, running, yield_ms FROM departures"
+                       " WHERE ts >= ? AND ts < ? ORDER BY ts", ("nodes",)),
+}
+
+
+def device_keys(db_dir: Path, conn: sqlite3.Connection) -> dict[str, str]:
+    """Device ID -> node key, as the coordinator derives it."""
+    salt_path = db_dir / SALT_FILE
+    salt = bytes.fromhex(salt_path.read_text().strip()) if salt_path.exists() else None
+    return {d["id"]: ("n_" + hmac.new(salt, d["id"].encode(), hashlib.sha256).hexdigest()[:24] if salt else d["id"])
+            for d in conn.execute("SELECT id FROM devices WHERE status != 'revoked'")}
+
+
 def node_keys(db_dir: Path, conn: sqlite3.Connection) -> dict[str, dict]:
     """Node key -> {"idle_data", "diagnostics"} for every unrevoked device, from its current consent."""
     salt_path = db_dir / SALT_FILE
@@ -99,6 +117,30 @@ def export(db: Path, out: Path, seed: str, start: str | None = None, end: str | 
                         rec["ts"] = _second(rec["ts"])
                         w.writerow(["" if rec[c] is None else rec[c] for c in cols])
                 files[name] = {"rows": len(rows), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            by_device = device_keys(db.parent, conn)
+            for name, (sql, node_cols) in EVENTS.items():
+                try:
+                    cur = conn.execute(sql, (lo, hi))
+                except sqlite3.OperationalError:  # a database older than schema 7
+                    continue
+                cols = [c[0] for c in cur.description]
+                path = out / name
+                kept = 0
+                with path.open("w", newline="", encoding="utf-8") as f:
+                    w = csv.writer(f, lineterminator="\n")
+                    w.writerow(cols)
+                    for r in cur:
+                        rec = dict(r)
+                        lists = {c: [by_device.get(d) for d in json.loads(rec[c] or "[]")] for c in node_cols}
+                        keys = [k for v in lists.values() for k in v]
+                        if not all(k and consent.get(k, {}).get("diagnostics") for k in keys):
+                            continue
+                        for c, v in lists.items():
+                            rec[c] = " ".join(names[k] for k in v)
+                        rec["ts"] = _second(rec["ts"])
+                        w.writerow(["" if rec[c] is None else rec[c] for c in cols])
+                        kept += 1
+                files[name] = {"rows": kept, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
             version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
         finally:
             conn.close()

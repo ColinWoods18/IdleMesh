@@ -79,6 +79,33 @@ a `sleeping` state change at the start of the gap (below).
 | `bandwidth_mbps` | Mbit/s or empty | the slower direction of a bandwidth test |
 | `samples` | integer or empty | how many round trips were behind the RTT figures |
 
+### `recoveries.csv`: requests moved between deployments (S8.3, S8.2; the E2 baseline)
+
+Only rows where every node named gave diagnostics consent. No request IDs, no text.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ts` | UTC time | when the request left its deployment |
+| `kind` | `lost`, `handoff` | its deployment went away mid-reply, or it was moved off a node yielding to its owner |
+| `outcome` | `moved`, `gave_up` | whether another deployment took it over |
+| `model` | string | the model it asked for |
+| `from_nodes`, `to_nodes` | aliases, space-separated | the nodes of the deployment it left and the one that took it |
+| `wait_ms` | ms | until another deployment took it, or it gave up |
+| `streamed_tokens` | integer | tokens already sent to the client when it moved (0: a plain re-run) |
+| `attempt` | integer | the attempt that ended (1 is the first) |
+
+### `departures.csv`: deployments leaving service (S8.5)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ts` | UTC time | when it left |
+| `kind` | `lost`, `drained`, `cap_kill`, `stopped`, `yield` | node gone; owner pause or worker stop; memory cap kill; a node stopped serving its replica; released to a returning owner |
+| `model`, `route` | string | what it served, and how (`replica` or `split`) |
+| `nodes` | aliases, space-separated | its nodes |
+| `served_s` | seconds | how long it was in service |
+| `running` | integer | requests running on it when it left |
+| `yield_ms` | ms or empty | for `yield`: from the owner's return to the release |
+
 ## Hour of the week
 
 The predictor (S6.1) and the Grafana heatmap use the coordinator's local time. The export uses UTC, so

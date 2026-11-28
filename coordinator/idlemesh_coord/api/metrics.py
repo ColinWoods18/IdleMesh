@@ -317,7 +317,73 @@ def inference_events(app, group_id: str, start: str, end: str, limit: int) -> li
              "actual_ms_per_token": r["actual_ms_per_token"], "attempt": r["attempt"]} for r in rows]
 
 
+def departures(app, group_id: str, start: str, end: str, bucket_min: int) -> list[dict]:
+    """Deployments leaving service per time bucket and kind (S8.5): lost, drained, cap_kill, stopped, yield."""
+    width = bucket_min * 60
+    counts: dict[tuple, int] = defaultdict(int)
+    for r in app.state.store.all("SELECT ts, kind FROM departures WHERE group_id = ? AND ts >= ? AND ts <= ?"
+                                 f" LIMIT {MAX_ROWS}", (group_id, start, end)):
+        t = datetime.fromisoformat(r["ts"]).timestamp()
+        counts[(datetime.fromtimestamp(t - t % width, timezone.utc), r["kind"])] += 1
+    return [{"ts": iso(b), "kind": k, "count": n} for (b, k), n in sorted(counts.items())]
+
+
+def recovery_summary(app, group_id: str, start: str, end: str) -> list[dict]:
+    """Per kind of move (lost, handoff) over the range (S8.5): how many moved or gave up, how long requests
+    waited for another deployment, how much had been streamed, and the tokens lost with the requests that
+    could not move."""
+    rows = app.state.store.all("SELECT * FROM recoveries WHERE group_id = ? AND ts >= ? AND ts <= ?"
+                               f" LIMIT {MAX_ROWS}", (group_id, start, end))
+    out = []
+    for kind in sorted({r["kind"] for r in rows}):
+        rs = [r for r in rows if r["kind"] == kind]
+        moved = [r for r in rs if r["outcome"] == "moved"]
+        out.append({"kind": kind, "moves": len(rs), "moved": len(moved), "gave_up": len(rs) - len(moved),
+                    "wait_ms_p50": _pct([r["wait_ms"] for r in moved], 50),
+                    "wait_ms_p95": _pct([r["wait_ms"] for r in moved], 95),
+                    "streamed_tokens_median": _pct([r["streamed_tokens"] for r in rs], 50),
+                    "lost_tokens": sum(r["streamed_tokens"] or 0 for r in rs if r["outcome"] != "moved"),
+                    "reruns": sum(1 for r in moved if not r["streamed_tokens"])})
+    return out
+
+
+def recoveries(app, group_id: str, start: str, end: str, limit: int) -> list[dict]:
+    """The newest moves, newest first, with node names; no text."""
+    names = {d["id"]: d["name"] for d in app.state.store.all("SELECT id, name FROM devices WHERE group_id = ?",
+                                                             (group_id,))}
+    nm = lambda raw: ", ".join(names.get(n, n) for n in json.loads(raw or "[]"))  # noqa: E731
+    return [{"ts": r["ts"], "kind": r["kind"], "outcome": r["outcome"], "model": r["model"], "reason": r["reason"],
+             "from": nm(r["from_nodes"]), "to": nm(r["to_nodes"]), "wait_ms": r["wait_ms"],
+             "streamed_tokens": r["streamed_tokens"], "request_id": r["request_id"], "attempt": r["attempt"]}
+            for r in app.state.store.all("SELECT * FROM recoveries WHERE group_id = ? AND ts >= ? AND ts <= ?"
+                                         " ORDER BY ts DESC LIMIT ?", (group_id, start, end, limit))]
+
+
 def register(app: FastAPI) -> None:
+    @app.get("/api/v1/metrics/departures", tags=["metrics"])
+    async def metrics_departures(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                 to_ms: int | None = None, hours: float = 24 * 7, bucket_min: int = 60):
+        """Deployments leaving service by kind per bucket (S8.5)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(departures, request.app, p.group_id, start, end, min(max(bucket_min, 1), 1440))
+
+    @app.get("/api/v1/metrics/recovery-summary", tags=["metrics"])
+    async def metrics_recovery_summary(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                       to_ms: int | None = None, hours: float = 24 * 7):
+        """Moves by kind: moved, gave up, wait percentiles, lost tokens, re-runs (S8.5)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(recovery_summary, request.app, p.group_id, start, end)
+
+    @app.get("/api/v1/metrics/recoveries", tags=["metrics"])
+    async def metrics_recoveries(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                 to_ms: int | None = None, hours: float = 24 * 7, limit: int = 200):
+        """The newest moves of requests between deployments (S8.5)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(recoveries, request.app, p.group_id, start, end, min(max(limit, 1), 2000))
+
     @app.get("/api/v1/metrics/inference", tags=["metrics"])
     async def metrics_inference(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
                                 to_ms: int | None = None, hours: float = 24, bucket_min: int = 15):

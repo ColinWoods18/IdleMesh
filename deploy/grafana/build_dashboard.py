@@ -217,6 +217,37 @@ def request_panels(y: int) -> list[dict]:
     ]
 
 
+def recovery_panels(y: int) -> list[dict]:
+    """Recovery and drain (S8.5): deployments leaving service by kind, and requests moved between deployments."""
+    return [
+        row("Recovery and drain (S8)", y),
+        panel("timeseries", "Departures by kind", (0, y + 1, 10, 8), [query(
+            "/api/v1/metrics/departures", [("ts", "Time", "timestamp"), ("kind", "kind", "string"),
+                                           ("count", "count", "number")])],
+            description="Deployments leaving service per hour: lost (node gone), drained (owner pause or worker "
+                        "stop), cap_kill, stopped (a node stopped serving its replica), yield (released to a "
+                        "returning owner, S8.2).",
+            transformations=[by_node("kind")],
+            defaults={"displayName": "${__field.labels.kind}", "unit": "short", "min": 0, "decimals": 0,
+                      "custom": {"drawStyle": "bars", "fillOpacity": 70, "stacking": {"mode": "normal"}}},
+            options={"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}),
+        panel("table", "Requests moved", (10, y + 1, 14, 8), [query("/api/v1/metrics/recovery-summary", [
+            ("kind", "Kind", "string"), ("moves", "Moves", "number"), ("moved", "Moved", "number"),
+            ("gave_up", "Gave up", "number"), ("wait_ms_p50", "Wait p50 (ms)", "number"),
+            ("wait_ms_p95", "Wait p95 (ms)", "number"), ("streamed_tokens_median", "Streamed (median)", "number"),
+            ("lost_tokens", "Lost tokens", "number"), ("reruns", "Re-runs", "number")])],
+            description="lost: the deployment went away mid-reply (S8.3); handoff: moved off a yielding node (S8.2). "
+                        "Wait is the time until another deployment took the request. Lost tokens were streamed by "
+                        "requests that could not move. These records are the E2 baseline dataset."),
+        panel("table", "Newest moves", (0, y + 9, 24, 7), [query("/api/v1/metrics/recoveries", [
+            ("ts", "Time", "timestamp"), ("kind", "Kind", "string"), ("outcome", "Outcome", "string"),
+            ("from", "From", "string"), ("to", "To", "string"), ("wait_ms", "Wait (ms)", "number"),
+            ("streamed_tokens", "Streamed", "number"), ("reason", "Reason", "string"),
+            ("request_id", "Request", "string")])],
+            description="Each move of a request between deployments, newest first."),
+    ]
+
+
 def build() -> dict:
     hours = [f"{h:02d}" for h in range(24)]
     panels = [
@@ -325,6 +356,7 @@ def build() -> dict:
     panels += network_panels(49)
     panels += predictor_panels(70)
     panels += request_panels(79)
+    panels += recovery_panels(104)
     return {
         "uid": "idlemesh-overview", "title": "IdleMesh overview", "tags": ["idlemesh"], "timezone": "browser",
         "schemaVersion": 39, "version": 1, "editable": False, "graphTooltip": 1, "refresh": "1m",

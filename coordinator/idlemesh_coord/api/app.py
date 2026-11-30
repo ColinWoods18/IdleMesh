@@ -29,7 +29,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import canary, compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, compat, diagnostics, errors, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
@@ -92,6 +92,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.login_attempts = {}
     app.state.request_times = {}  # (group, member) -> admission times in the last minute (S8.1)
     canary.init(app)  # scheduled benchmark canaries (S8.6)
+    alerts.init(app)  # alerts for administrators (S8.7); after canary.init, whose regressions it receives
     app.state.reload_tasks = set()  # replacements of lost split deployments in progress (S8.4)
     obs.install_error_counter()
     errors.install(app)
@@ -131,6 +132,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     diagnostics.register(app)
     netprobe.register(app)
     canary.register(app)
+    alerts.register(app)
     replicas.register(app, device_by_token)
     models.register(app)
     ollama.register(app)
@@ -263,6 +265,10 @@ async def _liveness_monitor(app) -> None:
                 await run_in_threadpool(record_predictor_accuracy, app)
             except Exception:  # noqa: BLE001 - metrics must never stop the liveness monitor
                 log.exception("cannot record predictor accuracy", extra={"error_code": "INTERNAL"})
+        try:  # alerts (S8.7), once a minute
+            await run_in_threadpool(alerts.maybe_evaluate, app)
+        except Exception:  # noqa: BLE001 - never let alerts stop the liveness monitor
+            log.exception("cannot check the alert rules", extra={"error_code": "INTERNAL"})
         try:  # scheduled benchmark canaries (S8.6), on their own task
             canary.maybe_run(app)
         except Exception:  # noqa: BLE001 - never let canaries stop the liveness monitor

@@ -49,6 +49,14 @@ class Settings:
     canary_slow_ratio: float = 0.7
     canary_baseline_runs: int = 5
     canary_min_runs: int = 3
+    # Alerts (S8.7): checked every alert_every_s over the last alert_window_min minutes.
+    alert_every_s: float = 60
+    alert_window_min: int = 15
+    alert_error_min: int = 5            # failed or expired requests, and
+    alert_error_rate: float = 0.2       # at least this share of those that finished
+    alert_silent_min: int = 30          # an active node not heard from for this long
+    alert_crash_count: int = 3          # worker down this many times in the window
+    alert_queue_p95_s: float = 60       # 95th percentile queue wait above this
     recovery_wait_s: float = 20
     daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))

@@ -128,7 +128,7 @@ def prune(store: Store, retention_days: int) -> int:
     removed = 0
     with store.tx() as c:
         for table, col in (("idle_samples", "ts"), ("node_events", "ts"), ("telemetry_drops", "at"),
-                           ("node_health", "ts"), ("error_events", "ts"), ("net_edges", "ts"), ("inference_events", "ts"), ("recoveries", "ts"), ("departures", "ts"), ("reloads", "ts"), ("canary_runs", "ts"),
+                           ("node_health", "ts"), ("error_events", "ts"), ("net_edges", "ts"), ("inference_events", "ts"), ("recoveries", "ts"), ("departures", "ts"), ("reloads", "ts"), ("canary_runs", "ts"), ("alerts", "last_ts"),
                            ("predictor_accuracy", "ts")):
             removed += c.execute(f"DELETE FROM {table} WHERE {col} < ?", (cutoff,)).rowcount
     if removed:

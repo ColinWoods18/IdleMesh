@@ -3671,6 +3671,152 @@
         "overrides": []
       },
       "options": {}
+    },
+    {
+      "id": 37,
+      "type": "row",
+      "title": "Alerts (S8.7)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 129,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 38,
+      "type": "table",
+      "title": "Alerts",
+      "description": "Active alerts first, then those resolved in the range. Rules: error_spike, node_silent, crash_loop, queue_wait (checked every minute over 15 minutes) and canary_regression. Acknowledge with POST /api/v1/groups/{group}/alerts/{id}/acknowledge; a node's logs are under its diagnostics and crash-reports endpoints (Look at).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 130,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/alerts",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "state",
+              "text": "State",
+              "type": "string"
+            },
+            {
+              "selector": "severity",
+              "text": "Severity",
+              "type": "string"
+            },
+            {
+              "selector": "kind",
+              "text": "Kind",
+              "type": "string"
+            },
+            {
+              "selector": "message",
+              "text": "Message",
+              "type": "string"
+            },
+            {
+              "selector": "count",
+              "text": "Times",
+              "type": "number"
+            },
+            {
+              "selector": "first_ts",
+              "text": "First",
+              "type": "timestamp"
+            },
+            {
+              "selector": "last_ts",
+              "text": "Last",
+              "type": "timestamp"
+            },
+            {
+              "selector": "resolved_at",
+              "text": "Resolved",
+              "type": "string"
+            },
+            {
+              "selector": "see",
+              "text": "Look at",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Severity"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "warning": {
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
     }
   ],
   "templating": {

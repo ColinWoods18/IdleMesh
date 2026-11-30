@@ -275,6 +275,25 @@ def canary_panels(y: int) -> list[dict]:
     ]
 
 
+def alert_panels(y: int) -> list[dict]:
+    """Alerts (S8.7): what is wrong now, kept on the coordinator for administrators."""
+    return [
+        row("Alerts (S8.7)", y),
+        panel("table", "Alerts", (0, y + 1, 24, 8), [query("/api/v1/metrics/alerts", [
+            ("state", "State", "string"), ("severity", "Severity", "string"), ("kind", "Kind", "string"),
+            ("message", "Message", "string"), ("count", "Times", "number"), ("first_ts", "First", "timestamp"),
+            ("last_ts", "Last", "timestamp"), ("resolved_at", "Resolved", "string"), ("see", "Look at", "string")])],
+            description="Active alerts first, then those resolved in the range. Rules: error_spike, node_silent, "
+                        "crash_loop, queue_wait (checked every minute over 15 minutes) and canary_regression. "
+                        "Acknowledge with POST /api/v1/groups/{group}/alerts/{id}/acknowledge; a node's logs are "
+                        "under its diagnostics and crash-reports endpoints (Look at).",
+            overrides=[{"matcher": {"id": "byName", "options": "Severity"}, "properties": [
+                {"id": "mappings", "value": [{"type": "value", "options": {
+                    "critical": {"color": "red", "index": 0}, "warning": {"color": "orange", "index": 1}}}]},
+                {"id": "custom.cellOptions", "value": {"type": "color-background"}}]}]),
+    ]
+
+
 def build() -> dict:
     hours = [f"{h:02d}" for h in range(24)]
     panels = [
@@ -385,6 +404,7 @@ def build() -> dict:
     panels += request_panels(79)
     panels += recovery_panels(104)
     panels += canary_panels(120)
+    panels += alert_panels(129)
     return {
         "uid": "idlemesh-overview", "title": "IdleMesh overview", "tags": ["idlemesh"], "timezone": "browser",
         "schemaVersion": 39, "version": 1, "editable": False, "graphTooltip": 1, "refresh": "1m",

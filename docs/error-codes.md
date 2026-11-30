@@ -106,6 +106,7 @@ one code can be followed across components and counted in metrics.
 
 | Code | HTTP | Retry | Meaning |
 |---|---|---|---|
+| `ALERT_RAISED` | — | no | An alert for administrators opened (S8.7): error spike, silent node, crash loop, long queue wait or canary regression. See GET /api/v1/groups/{group_id}/alerts. |
 | `CANARY_BUSY` | 409 | yes | A canary pass is already running; try again when it ends. |
 | `CANARY_REGRESSION` | — | no | A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed. |
 | `DEPLOYMENT_BUSY` | 409 | yes | The deployment cannot change while requests are queued or running. |

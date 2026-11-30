@@ -136,3 +136,23 @@ def test_the_schedule_starts_a_pass_when_due(group, served, app):
         time.sleep(0.1)
     assert app.state.store.one("SELECT COUNT(*) AS n FROM canary_runs")["n"] == PROMPTS
     assert app.state.canary["next_run"] > time.monotonic() + 3000  # canary_every_s, an hour by default
+
+
+def test_a_drift_becomes_an_alert_for_the_administrator(group, served, app):
+    alice, gid = group["alice"], served
+    _run(alice, gid)
+    rt = app.state.scheduler.replica_runtime
+    orig = rt.generate_stream
+
+    async def different(*args):
+        async for piece in orig(*args):
+            yield piece.upper()
+    rt.generate_stream = different
+    _run(alice, gid)
+    [a] = alice.get(f"/api/v1/groups/{gid}/alerts").json()["alerts"]
+    assert a["kind"] == "canary_regression" and a["count"] == PROMPTS and "drift" in a["message"]
+    rt.generate_stream = orig  # back to normal: the next pass matches, and the rule check resolves it
+    _run(alice, gid)
+    from idlemesh_coord.api import alerts
+    alerts.evaluate(app)
+    assert alice.get(f"/api/v1/groups/{gid}/alerts").json()["alerts"] == []

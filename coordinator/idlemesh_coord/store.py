@@ -74,6 +74,12 @@ CREATE TABLE IF NOT EXISTS departures (
   model TEXT, route TEXT, kind TEXT NOT NULL, reason TEXT, nodes TEXT, served_s REAL, running INTEGER, yield_ms REAL);
 CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
 -- Split deployments replaced after a loss (S8.4): a standby promoted, or the model re-planned and reloaded.
+-- Alerts for administrators (S8.7): one active row per (group, kind, subject); resolved rows are history.
+CREATE TABLE IF NOT EXISTS alerts (
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, severity TEXT NOT NULL,
+  state TEXT NOT NULL, message TEXT NOT NULL, details TEXT, first_ts TEXT NOT NULL, last_ts TEXT NOT NULL,
+  count INTEGER NOT NULL, acked_by TEXT, acked_at TEXT, resolved_at TEXT, resolution TEXT);
+CREATE INDEX IF NOT EXISTS alerts_active ON alerts (group_id, state, kind, subject);
 -- Scheduled benchmark canaries (S8.6): one row per golden prompt run on a deployment; synthetic prompts only.
 CREATE TABLE IF NOT EXISTS canary_runs (
   id TEXT PRIMARY KEY, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT, model TEXT, route TEXT,

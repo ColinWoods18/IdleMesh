@@ -64,6 +64,16 @@ class Settings:
     fleet_windows: list = field(default_factory=list)  # [{"name", "days", "start", "end", "min/max_active_nodes"}]
     fleet_every_s: float = 15
     fleet_scale_down_s: float = 300
+    # Federation (S8.10; site config section `federation`). Identity: the control certificate and its key.
+    control_key: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_CONTROL_KEY"))
+    federation_name: str = "coordinator"
+    federation_group: str | None = None
+    federation_peers: list = field(default_factory=list)  # [{"name", "url", "fingerprint"}]
+    forward_after_s: float = 20
+    serve_share: float = 0.5
+    federation_summary_s: float = 30
+    federation_stale_s: float = 90
+    federation_allow_http: bool = False  # tests only: never in a deployment
     recovery_wait_s: float = 20
     daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))
@@ -138,6 +148,12 @@ class Settings:
                       "fleet_warm_standbys": site.fleet.warm_standbys,
                       "fleet_windows": [w.model_dump() for w in site.fleet.windows],
                       "fleet_scale_down_s": site.fleet.scale_down_after_s,
+                      "federation_name": site.federation.name, "federation_group": site.federation.group_id,
+                      "federation_peers": [p.model_dump() for p in site.federation.peers],
+                      "forward_after_s": site.federation.forward_after_s,
+                      "serve_share": site.federation.serve_share,
+                      "federation_summary_s": site.federation.summary_every_s,
+                      "federation_stale_s": 3 * site.federation.summary_every_s,
                       "cluster_max_rtt_ms": site.clusters.max_rtt_ms, "cluster_min_mbps": site.clusters.min_mbps,
                       "rtt_refresh_h": site.probes.rtt_refresh_h, "rtt_change_pct": site.probes.rtt_change_pct,
                       "bandwidth_every_h": site.probes.bandwidth_every_h,

@@ -29,7 +29,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, compat, fleet, diagnostics, errors, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, compat, federation, fleet, diagnostics, errors, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
@@ -59,6 +59,8 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     async def lifespan(app: FastAPI):
         app.state.scheduler = Scheduler(app.state.store, runtime, settings, app.state.replica_runtime)
         app.state.scheduler.start()
+        from ..federation import PeerRuntime
+        app.state.scheduler.peer_runtime = PeerRuntime(app)
         _restore_deployments(app)
         monitor = asyncio.get_running_loop().create_task(_liveness_monitor(app))
         yield
@@ -94,6 +96,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     canary.init(app)  # scheduled benchmark canaries (S8.6)
     alerts.init(app)  # alerts for administrators (S8.7); after canary.init, whose regressions it receives
     fleet.init(app)  # fleet scaling (S8.9)
+    federation.init(app)  # other networks' coordinators (S8.10)
     app.state.reload_tasks = set()  # replacements of lost split deployments in progress (S8.4)
     obs.install_error_counter()
     errors.install(app)
@@ -135,6 +138,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     canary.register(app)
     alerts.register(app)
     fleet.register(app)
+    federation.register(app)
     replicas.register(app, device_by_token)
     models.register(app)
     ollama.register(app)
@@ -267,6 +271,10 @@ async def _liveness_monitor(app) -> None:
                 await run_in_threadpool(record_predictor_accuracy, app)
             except Exception:  # noqa: BLE001 - metrics must never stop the liveness monitor
                 log.exception("cannot record predictor accuracy", extra={"error_code": "INTERNAL"})
+        try:  # federation summaries (S8.10), on their own task
+            federation.maybe_refresh(app)
+        except Exception:  # noqa: BLE001 - never let federation stop the liveness monitor
+            log.exception("cannot start the federation refresh", extra={"error_code": "INTERNAL"})
         try:  # fleet scaling (S8.9), on its own task
             fleet.maybe_scale(app)
         except Exception:  # noqa: BLE001 - never let scaling stop the liveness monitor
@@ -1262,10 +1270,11 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
     store, sched, settings = S(request), request.app.state.scheduler, request.app.state.settings
     g = sched.group(p.group_id)
     model = g.model_of(body.model)
-    serving = g.serving_model(model)
+    # Another network's deployment of the model counts as serving it (S8.10).
+    serving = g.serving_model(model) or [s for s in g.peers.values() if s.model == model]
     if not serving and body.model != DEFAULT_MODEL and body.model not in known_models(request.app, p.group_id):
         raise ApiError(400, "UNKNOWN_MODEL", "Unknown model. Use group-default or a model from /v1/models.")
-    if not g.deployments:
+    if not g.deployments and not g.peers:
         raise ApiError(503, "MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.", True)
     if not serving:
         raise ApiError(503, "MODEL_UNAVAILABLE", "That model has no ready deployment in this group.", True)

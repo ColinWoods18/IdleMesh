@@ -314,6 +314,20 @@ def fleet_panels(y: int) -> list[dict]:
     ]
 
 
+def federation_panels(y: int) -> list[dict]:
+    """Federation (S8.10): requests and tokens exchanged with other campus networks' coordinators."""
+    return [
+        row("Federation (S8.10)", y),
+        panel("table", "Work exchanged with other networks", (0, y + 1, 24, 6), [query("/api/v1/metrics/federation", [
+            ("peer", "Network", "string"), ("forwarded", "Sent there", "number"),
+            ("forwarded_tokens", "Tokens from there", "number"), ("forwarded_failed", "Sent, failed", "number"),
+            ("served", "Served here for it", "number"), ("served_tokens", "Tokens for it", "number")], params=[])],
+            description="Requests this network sent to each peer (busy here, or a model not served here) and "
+                        "requests served here for it, over the last week. A peer's state and fingerprint: "
+                        "GET /api/v1/federation."),
+    ]
+
+
 def build() -> dict:
     hours = [f"{h:02d}" for h in range(24)]
     panels = [
@@ -426,6 +440,7 @@ def build() -> dict:
     panels += canary_panels(120)
     panels += alert_panels(129)
     panels += fleet_panels(138)
+    panels += federation_panels(147)
     return {
         "uid": "idlemesh-overview", "title": "IdleMesh overview", "tags": ["idlemesh"], "timezone": "browser",
         "schemaVersion": 39, "version": 1, "editable": False, "graphTooltip": 1, "refresh": "1m",

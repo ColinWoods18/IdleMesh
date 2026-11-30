@@ -153,6 +153,23 @@ When they are needed (stage engine S15–17, or clusters that must separate room
    each reply above about 20 tokens/s.
 5. **Grafana:** the **Requests (S7)** row (latency percentiles, by model and route, newest requests).
 
+## Sprint 8: federation across two real networks (S8.10)
+
+Needs two coordinators on two subnets, for example the Linux server and the Mac, each with at least one agent.
+
+1. On each coordinator, start it with its control certificate (as `scripts/dev_server.py` does) and read its
+   identity: `GET /api/v1/federation` as an administrator (the fingerprint is 16 groups of four hex digits).
+2. In each site config, set `federation.name`, `federation.group_id` (the group that serves and forwards) and add
+   the other as a peer: its `https://` address and its fingerprint. Restart both.
+3. `GET /api/v1/federation` on each: the peer's `state` should be `ok` within a minute, with its models listed.
+   A wrong fingerprint shows `unreachable` with "does not match the listed fingerprint".
+4. Deploy a model on network B only. From a student on network A, ask for it: the reply streams, the request's
+   `started` event says `forwarded to <B>`, and B's database has no message text for it.
+5. Deploy the model on both, saturate A (more requests than its slots), and check that requests waiting longer
+   than `forward_after_s` run on B, while B's own students are never left waiting for A's (`serve_share`).
+6. Kill B's serving agent mid-reply: the reply finishes on A, nothing repeated.
+7. Grafana's "Federation" row shows the exchange.
+
 ## Results
 
 | Date | Machine | Connection | up Mbps | down Mbps | mbps | Notes |

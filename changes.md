@@ -17,8 +17,8 @@ and why.
 
 ## 2026-11-27 — Sprint 8 (in progress): queue at scale, yield, recovery, standby, canaries, alerts, fleet scaling
 
-Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.7 and S8.9 are done; the
-S8.10 federation design waits for Colin's review. Story status is in [Sprints.md](Sprints.md#sprint-8--campus-scale-queue-yield-recovery-fleet-scaling-and-canaries).
+Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.7, S8.9 and S8.10 (v1)
+are done. Story status is in [Sprints.md](Sprints.md#sprint-8--campus-scale-queue-yield-recovery-fleet-scaling-and-canaries).
 
 ### What changed so far
 
@@ -32,10 +32,12 @@ S8.10 federation design waits for Colin's review. Story status is in [Sprints.md
 | S8.6 | `api/canary.py`: three synthetic golden prompts (`count`, `capital`, `code`) every `IDLEMESH_CANARY_EVERY_S` (3600) on each idle deployment; reference and speed baseline per setup; outcomes `reference`, `ok`, `slow`, `drift`, `failed`, `skipped`. Admin `POST .../canaries/run`, `DELETE .../canaries/references`; metrics `canaries`, `canary-runs`. |
 | S8.7 | `api/alerts.py`: rules `error_spike`, `node_silent`, `crash_loop`, `queue_wait`, `canary_regression` (settings `alert_*`). `GET /api/v1/groups/{id}/alerts`, `POST .../alerts/{id}/acknowledge`, metrics `alerts`. |
 | S8.9 | `api/fleet.py`: `autoscale: true` on a replica deployment; site config `fleet` (now applied) with `windows` and `scale_down_after_s`. `GET /api/v1/groups/{id}/fleet`, `DELETE .../fleet/autoscale/{model}`; metrics `fleet`, `fleet-events`; departures kind `scale_down`. |
+| S8.10 | `federation.py` (identity, signing, peers, `PeerRuntime`) and `api/federation.py`: `GET /federation/v1/summary`, `POST /federation/v1/requests` (signed); `GET /api/v1/federation` (identity and peers), metrics `federation`; site config `federation`. The scheduler keeps peers' deployments apart from the group's own, holds a peer's messages in memory only, and never forwards a request a peer sent. |
 
 Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, `canary_runs`, `canary_refs`,
 `alerts`, `autoscale`, `fleet_events`, `fleet_usage`). Error codes `REQUEST_RATE_LIMITED`, `QUOTA_EXCEEDED`,
-`CANARY_REGRESSION`, `CANARY_BUSY`, `ALERT_RAISED`.
+`CANARY_REGRESSION`, `CANARY_BUSY`, `ALERT_RAISED`, `FEDERATION_BUSY`, `FEDERATION_UNAVAILABLE`,
+`FEDERATION_UNTRUSTED`, `FEDERATION_MODEL_MISMATCH`, `FEDERATION_DISABLED`.
 
 ### Decisions
 
@@ -43,6 +45,7 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, 
 |---|---|---|---|
 | D-35 | **Alerts stay on the coordinator for now.** Administrators see them, and the logs and crash reports behind them, after signing in (API and Grafana). Email and chat webhooks come later. | Colin, 2026-11-30: keep alerts local, somewhere an admin signs in to check alerts and logs, and build delivery out later. | Colin |
 | D-36 | **Fleet scaling scales replicas only.** A model deployed with `autoscale: true` must fit one node; a split cannot grow or shrink node by node, and its recovery capacity is a standby split (S8.4). The fleet minimum is shared among autoscaled models, busiest first; a surplus replica is released only when idle and after `scale_down_after_s`. | Adding a node to a split means re-planning and reloading the whole model, which interrupts it; replicas start and stop on their own. | Proposed |
+| D-38 | **Federation v1 (S8.10).** A student's request enters at their own network's coordinator, which keeps the chat. Peers are connected by administrators only: each lists the other's address and control-certificate fingerprint. One institution, on campus only; use from off campus is a possible later goal. Local students first: peers together get at most `serve_share` (half) of a model's slots, and none while local requests wait. A request goes only to a peer that already serves the model (no remote loading), and crosses one network boundary at most. The serving side holds the text in memory only and stores none. | Colin, 2026-11-30, answering the five questions in docs/design/federation.md. | Colin |
 | D-37 | **Canaries run only on an idle deployment, against a reference per setup.** A canary holds one slot and waits up to 30 s for the deployment to be idle, else it is skipped. The reference is per model, route, backend digest and node set, so a deliberate upgrade or a move starts a new reference instead of an alert. | llama.cpp output can change slightly when other sequences share the batch, which would read as drift; a single reference per model would alert on every legitimate change. | Proposed |
 
 ### Verified so far
@@ -54,8 +57,13 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, 
 - Live, one real agent: S8.6 canaries match a real llama-server replica's greedy output twice
   (`test_replica_agent.py`).
 - API tests: `test_canary.py`, `test_alerts.py`, `test_fleet.py`.
+- Two coordinators over HTTPS on this PC (`test_federation.py`): a model not served at home runs on the peer
+  and nothing stays there; a busy network forwards after waiting and uses its own node first; a loss on the
+  peer finishes the reply at home with nothing repeated; peers' share; strangers, replays and a wrong
+  fingerprint refused.
 - Not yet: a person at a real node (S8.2), split reloads with real llama.cpp (Mac head), Grafana rendered, the
-  live tests rerun while someone uses the dev PC (to confirm simulated nodes ignore its keyboard and mouse).
+  live tests rerun while someone uses the dev PC (to confirm simulated nodes ignore its keyboard and mouse),
+  federation with real agents behind both coordinators and across two real networks.
 
 ### Fixes found by later test runs
 

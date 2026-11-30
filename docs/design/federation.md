@@ -1,9 +1,9 @@
 # Federation between network coordinators (S8.10)
 
-Status: **design, for Colin's review.** Nothing here is built yet. Decided already: one coordinator per network
-(D-24); work goes to another network when the local cluster is **busy** or **too small for the model**; chats
-stay with the coordinator the student used, never with the network that ran the work (D-26). Five questions for
-Colin are at the end; the design states the recommended answer to each and works with it.
+Status: **built (v1) on branch `sprint-8`**, after Colin's review. Decided: one coordinator per network (D-24);
+work goes to another network when the local cluster is **busy** or **too small for the model**; chats stay with
+the coordinator the student used, never with the network that ran the work (D-26); and Colin's answers to the
+five questions at the end (D-38). "As built" below notes where v1 differs in detail from this design.
 
 ## What federation does
 
@@ -150,12 +150,31 @@ share is used up (`FEDERATION_BUSY`, retryable), and from a coordinator it does 
 3. **Two real networks** when the machines are back (the Linux server and the Mac on different subnets). These go
    in the runbook.
 
-## Questions for Colin
+## As built (v1)
 
-| # | Question | Recommended answer, used in this design |
+- **Identity is the coordinator's HTTPS control certificate**, the one its agents already pin, not a separate
+  federation key. An administrator reads it at `GET /api/v1/federation` (16 groups of four hex digits) and gives
+  it with the address to the other network's administrator. Calls are signed with the control key; the caller
+  checks the peer's certificate against the listed fingerprint and then trusts only it (TLS, pinned). Mutual TLS
+  with client certificates was not needed: the signature identifies the caller exactly.
+- **Summaries are fetched** (`GET /federation/v1/summary`, every `summary_every_s`), not pushed: one call does
+  both the summary and the health check.
+- **"Busy" is the time already waited**, not an estimate: a request may go to a peer once it has waited
+  `forward_after_s` here, or at once when its model has no deployment here. An estimate can come later.
+- **One call per request**: `POST /federation/v1/requests` answers with the event stream; the origin closing it
+  cancels the work. There is no separate events or cancel call.
+- **One network boundary at most**: a request a peer sent here runs on this network's nodes only. If they fail,
+  it fails back to the origin, which recovers it at home or on another peer (S8.3). Found by the tests: without
+  this, the serving side's own recovery sent the request back to the origin as a peer.
+- **Not yet**: a per-peer request rate limit on the serving side (peers are capped by `serve_share` and the
+  queue), and federation with real agents behind both coordinators (the runbook's "Sprint 8" section).
+
+## Questions for Colin (answered, D-38)
+
+| # | Question | Answer |
 |---|---|---|
-| 1 | Where does a student's request enter: their own network's coordinator, or one campus address? | **Their own network's coordinator** for now. Chats then live where the student is (D-26), and nothing new is needed. A campus address can come later as a thin router in front, using the same federation API. |
-| 2 | On a busy network, do another network's students get an equal share, or do local students come first? | **Local first, with a guaranteed share for peers:** peers get at most half of the free slots (`serve_share: 0.5`), and within that share their students are queued fairly with local ones. |
-| 3 | Are peers configured by administrators (address and certificate fingerprint), with no automatic discovery? | **Yes.** It is how nodes are enrolled already, and campus networks rarely change. |
-| 4 | A network that runs a forwarded request sees its text in memory while it runs (it never stores it). Is that acceptable between coordinators of the same institution only? | **Yes, same institution only**, and stated in the privacy notice. Text never goes to disk on the serving side, and logs never contain text. |
-| 5 | "Too small for the model": forward only to a peer that already serves the model, or also ask a peer to load it? | **Only to a peer that already serves it** in v1. Asking a peer to load a model affects that network's owners and needs its administrator's policy; that can be a later story. |
+| 1 | Where does a student's request enter: their own network's coordinator, or one campus address? | **Their own network's coordinator** (Colin: agreed). A campus address can come later as a thin router in front, using the same federation API. |
+| 2 | On a busy network, do another network's students get an equal share, or do local students come first? | **Local first, with a share for peers** (Colin: agreed): peers together get at most half of a model's slots (`serve_share: 0.5`), none while local requests wait, and within that their students are queued fairly with local ones. |
+| 3 | Are peers configured by administrators (address and certificate fingerprint), with no automatic discovery? | **Yes, administrators only** (Colin: "admin only coordinator connections is best"). Each side lists the other once. |
+| 4 | A network that runs a forwarded request sees its text in memory while it runs (it never stores it). Is that acceptable between coordinators of the same institution only? | **Yes: one institution, on campus only** (Colin). Federation joins coordinators on the campus networks and nothing else. Use from off campus is a possible later goal, not part of this. Text never goes to disk on the serving side, and logs never contain text. |
+| 5 | "Too small for the model": forward only to a peer that already serves the model, or also ask a peer to load it? | **Only to a peer that already serves it** (Colin: agreed). Asking a peer to load a model can be a later story. |

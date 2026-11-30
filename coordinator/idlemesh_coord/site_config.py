@@ -163,6 +163,24 @@ class Fleet(_Strict):
         return self
 
 
+class FederationPeer(_Strict):
+    """Another network's coordinator, listed by an administrator: its address and its control certificate's
+    fingerprint, given by that network's administrator (S8.10, D-38)."""
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
+    url: str = Field(pattern=r"^https://")
+    fingerprint: str = Field(min_length=64, max_length=120)
+
+
+class Federation(_Strict):
+    """Federation with other campus networks' coordinators (S8.10). Off while `peers` is empty."""
+    name: str = Field("coordinator", min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
+    group_id: str | None = None          # the group whose deployments serve, and whose requests may be forwarded
+    peers: list[FederationPeer] = []
+    forward_after_s: float = Field(20, ge=0, le=3600)   # forward a request that waited this long here
+    serve_share: float = Field(0.5, gt=0, le=1)          # most of a model's slots that peers together may use
+    summary_every_s: int = Field(30, ge=5, le=600)
+
+
 class Queue(_Strict):
     per_user: int = Field(2, ge=1, le=100)
     total: int = Field(10, ge=1, le=100_000)
@@ -184,6 +202,7 @@ class SiteConfig(_Strict):
     predictor: Predictor = Predictor()
     fleet: Fleet = Fleet()
     queue: Queue = Queue()
+    federation: Federation = Federation()
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."
 

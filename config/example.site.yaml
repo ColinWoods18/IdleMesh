@@ -80,6 +80,17 @@ fleet:                              # S8.9 (D-12): applies to models deployed wi
       end: "07:00"                  # an end before the start runs past midnight
       min_active_nodes: 4
 
+federation:                         # S8.10 (D-24, D-38): other campus networks' coordinators
+  name: engineering-lab             # how this coordinator appears to its peers
+  group_id: null                    # the group that serves peers and may forward; set to enable
+  peers: []                         # added by an administrator, each side listing the other:
+  #  - name: library
+  #    url: https://10.20.0.5:8765
+  #    fingerprint: "3f9a 1c0e ..."  # the peer's GET /api/v1/federation fingerprint, from its administrator
+  forward_after_s: 20               # a request that waited this long here may run on a peer
+  serve_share: 0.5                  # peers together use at most half of a model's slots here
+  summary_every_s: 30
+
 queue:                              # applies now: the student fair queue
   per_user: 2                       # waiting requests per user
   total: 10                         # waiting requests across everyone

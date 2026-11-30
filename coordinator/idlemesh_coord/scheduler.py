@@ -68,6 +68,8 @@ class Channel:
             await signal.wait()
 
 
+FEDERATED_BRANCH = "federated"  # branch of a request run here for another network: nothing stored (S8.10)
+
 @dataclass
 class Served:
     """One ready deployment the scheduler can start requests on."""
@@ -104,6 +106,7 @@ class GroupRuntime:
     lost: set = field(default_factory=set)           # running requests interrupted by device loss
     moving: dict = field(default_factory=dict)       # running request id -> why it is being handed off (S8.2)
     reloading: set = field(default_factory=set)      # models whose lost split is being replaced (S8.4)
+    peers: dict = field(default_factory=dict)        # peer deployment id -> Served: another network's (S8.10)
 
     def default(self) -> Served | None:
         """The group's default deployment: the most recently added."""
@@ -129,12 +132,21 @@ class GroupRuntime:
     def serving_model(self, model: str | None) -> list[Served]:
         return [s for s in self.deployments.values() if s.model == model]
 
-    def candidates(self, model: str | None, exclude: frozenset | set = frozenset()) -> tuple[list[Served], bool]:
+    def candidates(self, model: str | None, exclude: frozenset | set = frozenset(), forward: bool = False,
+                   peers_ok: bool = True) -> tuple[list[Served], bool]:
         """Deployments of `model`, leaving out `exclude`, that can start a request now, and whether any (busy or
-        not) exist. A standby (S8.4) is used only when no primary deployment of the model is left."""
+        not) exist. A standby (S8.4) is used only when no primary deployment of the model is left. Another
+        network's deployment (S8.10) only when no local one is free, and only if the model has no local
+        deployment or `forward` (the request waited long enough here, or is moving after a loss). Never for a
+        request another network sent here (`peers_ok` false): work crosses one network boundary at most."""
         served = [s for s in self.serving_model(model) if s.deployment_id not in exclude]
         primary = [s for s in served if not s.placement.get("standby")]
-        return [s for s in (primary or served) if s.free()], bool(served)
+        free = [s for s in (primary or served) if s.free()]
+        peers = [s for s in self.peers.values() if s.model == model and s.deployment_id not in exclude
+                 and peers_ok]
+        if not free and peers and (forward or not served):
+            free = [s for s in peers if s.free()]
+        return free, bool(served or peers)
 
     def stages(self):
         """Every (deployment, stage) pair the group's ready deployments use."""
@@ -147,6 +159,9 @@ class Scheduler:
     def __init__(self, store: Store, runtime, settings: Settings, replica_runtime=None):
         self.store, self.runtime, self.settings = store, runtime, settings
         self.replica_runtime = replica_runtime   # serves route "replica" deployments (S7.1); None: use runtime
+        self.peer_runtime = None                 # serves route "peer" deployments: another network (S8.10)
+        self.inline: dict[str, list[dict]] = {}  # request id -> messages held in memory only (a peer's, D-26)
+        self.local_only: set[str] = set()        # requests another network sent here: never forwarded again
         self.groups: dict[str, GroupRuntime] = {}
         self.channels: dict[str, Channel] = {}
         self._tasks: set[asyncio.Task] = set()
@@ -177,6 +192,8 @@ class Scheduler:
     def runtime_for(self, placement: dict):
         if placement.get("route") == "replica" and self.replica_runtime is not None:
             return self.replica_runtime
+        if placement.get("route") == "peer" and self.peer_runtime is not None:
+            return self.peer_runtime
         return self.runtime
 
     # --- deployments ------------------------------------------------------------------------
@@ -196,6 +213,16 @@ class Scheduler:
             deployment_id, placement, max(1, int(slots or 1)),
             Ledger({s["device_id"]: s["kv_bytes"] for s in placement["stages"]}))
         self._wake.set()
+
+    def remove_peer(self, group_id: str, deployment_id: str) -> None:
+        """Another network's deployment is gone (S8.10): its requests here move, as after a loss (S8.3)."""
+        g = self.group(group_id)
+        served = g.peers.pop(deployment_id, None)
+        for rid in list(served.running if served else ()):
+            g.lost.add(rid)
+            ev = g.running.get(rid)
+            if ev:
+                ev.set()
 
     def remove_deployment(self, group_id: str, deployment_id: str, lost: bool = True) -> None:
         """Stop starting work on a deployment; its running requests fail (lost) or are cancelled."""
@@ -268,6 +295,8 @@ class Scheduler:
         self._transition(request_id, state, **fields)
         admitted = g.admitted_at.pop(request_id, None)
         g.models.pop(request_id, None)
+        self.inline.pop(request_id, None)
+        self.local_only.discard(request_id)
         code = fields.get("error_code")
         level = logging.INFO if state in (RequestState.COMPLETED, RequestState.CANCELLED) else logging.WARNING
         dep = (perf or {}).get("deployment_id") or g.deployment_id
@@ -343,15 +372,17 @@ class Scheduler:
                          {"code": "WAIT_DEADLINE", "message": "The request waited too long and was not started.",
                           "retryable": True}, error_code="WAIT_DEADLINE")
 
-    @staticmethod
-    def _pick(g: GroupRuntime, model: str | None) -> Served | None:
-        """The least busy ready deployment of `model` with a free slot (oldest first on a tie)."""
-        free, _ = g.candidates(model)
+    def _pick(self, g: GroupRuntime, model: str | None, rid: str | None = None) -> Served | None:
+        """The least busy ready deployment of `model` with a free slot (oldest first on a tie). Another network
+        only after the request has waited `forward_after_s` here, or when its model is not served here."""
+        waited = time.perf_counter() - g.admitted_at.get(rid, time.perf_counter()) if rid else 0.0
+        free, _ = g.candidates(model, forward=waited >= self.settings.forward_after_s,
+                               peers_ok=rid not in self.local_only)
         return min(free, key=lambda s: len(s.running)) if free else None
 
     def _dispatch(self, g: GroupRuntime) -> None:
         for rid in g.queue.service_order():
-            served = self._pick(g, g.models.get(rid))
+            served = self._pick(g, g.models.get(rid), rid)
             if served is None:
                 continue  # nothing free for this model; a later request may want another model
             g.queue.take(rid)
@@ -389,6 +420,8 @@ class Scheduler:
             rows = {r["id"]: r for r in self.store.all(
                 f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
             messages = [{"role": rows[i]["role"], "content": rows[i]["content"]} for i in ids]
+            if rid in self.inline:  # a peer's request (S8.10): its messages were never stored
+                messages = self.inline.pop(rid)
             first = True
             while True:
                 runtime = self.runtime_for(served.placement)
@@ -403,7 +436,8 @@ class Scheduler:
                 except (Cancelled, RuntimeFailure) as e:
                     moved = g.moving.pop(rid, None)
                     lost = rid in g.lost or moved is not None or (
-                        isinstance(e, RuntimeFailure) and e.code in ("WORKER_LOST", "MODEL_UNAVAILABLE"))
+                        isinstance(e, RuntimeFailure) and e.code in ("WORKER_LOST", "MODEL_UNAVAILABLE", "FEDERATION_BUSY",
+                                                     "FEDERATION_UNAVAILABLE"))
                     if not lost:
                         raise
                     g.lost.discard(rid)
@@ -417,9 +451,10 @@ class Scheduler:
                     nxt = None
                     if attempt < self.settings.max_attempts:
                         nxt = await self._recovery_target(g, cancel, model, dead | {served.deployment_id},
-                                                         deadline)
+                                                         deadline, peers_ok=rid not in self.local_only)
                     outcome = "moved" if nxt else "gave_up"
-                    if nxt is None and moved and served.deployment_id in g.deployments:
+                    if nxt is None and moved and (served.deployment_id in g.deployments
+                                                  or served.deployment_id in g.peers):
                         # A handoff with nowhere to go: finish here at the throttled speed rather than fail.
                         nxt, outcome = served, "stayed"
                     self._record_recovery(g, rid, attempt, kind, moved or str(e) or "deployment lost", served, nxt,
@@ -469,7 +504,7 @@ class Scheduler:
 
     def _begin(self, g: GroupRuntime, rid: str, served: Served, attempt: int, first: bool, runtime, ch) -> None:
         """Reserve the request's share of the deployment and announce where it runs."""
-        if served.deployment_id not in g.deployments:
+        if served.deployment_id not in g.deployments and served.deployment_id not in g.peers:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The model is not ready. Try again when it is.")
         try:
             served.ledger.reserve(rid, {d: b // served.slots for d, b in served.placement["reservation_bytes"].items()})
@@ -525,12 +560,12 @@ class Scheduler:
         state["timings"] = result.timings or state["timings"]
 
     async def _recovery_target(self, g: GroupRuntime, cancel: asyncio.Event, model: str, failed: set[str],
-                               deadline: float):
+                               deadline: float, peers_ok: bool = True):
         """Another ready deployment of `model`, not one of `failed`, with a free slot, waiting up to
         `recovery_wait_s` while one exists but is busy. None at once when no other deployment of the model exists."""
         until = min(deadline, time.perf_counter() + self.settings.recovery_wait_s)
         while True:
-            free, others = g.candidates(model, exclude=failed)
+            free, others = g.candidates(model, exclude=failed, forward=True, peers_ok=peers_ok)
             if free:
                 return min(free, key=lambda s: len(s.running))
             if cancel.is_set():
@@ -568,7 +603,7 @@ class Scheduler:
             log.exception("cannot record the recovery", extra={"error_code": "INTERNAL"})
 
     def _save_reply(self, req, parts: list[str], state: str) -> None:
-        if not parts:
+        if not parts or req["branch_id"] == FEDERATED_BRANCH:  # a peer's reply is never stored here (D-26)
             return
         with self.store.tx() as c:
             self.store.add_message(c, new_id("msg"), req["branch_id"], None, "assistant", "".join(parts), state)

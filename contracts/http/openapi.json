@@ -3071,6 +3071,26 @@
         ]
       }
     },
+    "/api/v1/federation": {
+      "get": {
+        "description": "This coordinator's federation identity (to give to a peer's administrator) and each peer's state.\nAdministrators only.",
+        "operationId": "fed_status_api_v1_federation_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Fed Status",
+        "tags": [
+          "federation"
+        ]
+      }
+    },
     "/api/v1/groups": {
       "post": {
         "description": "Local bootstrap only: the coordinator host creates the group (FR 01).",
@@ -5032,6 +5052,48 @@
           }
         },
         "summary": "Metrics Errors",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/federation": {
+      "get": {
+        "description": "Per peer: requests and tokens this network sent there, and served here for it (S8.10).",
+        "operationId": "metrics_federation_api_v1_metrics_federation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Federation",
         "tags": [
           "metrics"
         ]

@@ -4001,6 +4001,95 @@
         "overrides": []
       },
       "options": {}
+    },
+    {
+      "id": 42,
+      "type": "row",
+      "title": "Federation (S8.10)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 147,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 43,
+      "type": "table",
+      "title": "Work exchanged with other networks",
+      "description": "Requests this network sent to each peer (busy here, or a model not served here) and requests served here for it, over the last week. A peer's state and fingerprint: GET /api/v1/federation.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 148,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/federation",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": []
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "peer",
+              "text": "Network",
+              "type": "string"
+            },
+            {
+              "selector": "forwarded",
+              "text": "Sent there",
+              "type": "number"
+            },
+            {
+              "selector": "forwarded_tokens",
+              "text": "Tokens from there",
+              "type": "number"
+            },
+            {
+              "selector": "forwarded_failed",
+              "text": "Sent, failed",
+              "type": "number"
+            },
+            {
+              "selector": "served",
+              "text": "Served here for it",
+              "type": "number"
+            },
+            {
+              "selector": "served_tokens",
+              "text": "Tokens for it",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
     }
   ],
   "templating": {

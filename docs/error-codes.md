@@ -110,6 +110,11 @@ one code can be followed across components and counted in metrics.
 | `CANARY_BUSY` | 409 | yes | A canary pass is already running; try again when it ends. |
 | `CANARY_REGRESSION` | — | no | A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed. |
 | `DEPLOYMENT_BUSY` | 409 | yes | The deployment cannot change while requests are queued or running. |
+| `FEDERATION_BUSY` | 429 | yes | Another network's coordinator has no share left for this network's requests, or its queue is full (S8.10). The request moves or waits here. |
+| `FEDERATION_DISABLED` | 404 | no | Federation is not configured here: no peers, no federation group, or no control certificate (S8.10). |
+| `FEDERATION_MODEL_MISMATCH` | 404 | no | A peer asked for a model this network does not serve, or a different file under the same name (S8.10). |
+| `FEDERATION_UNAVAILABLE` | — | yes | A peer coordinator stopped answering, or its own deployment of the model was lost, mid-request (S8.10). The request moves as after a loss (S8.3). |
+| `FEDERATION_UNTRUSTED` | 401 | no | A federation call was not signed by a coordinator this one lists, its signature or time did not check, it was a replay, or a peer's certificate did not match its listed fingerprint (S8.10). |
 | `LOAD_FAILED` | — | yes | The inference server exited while loading the model. |
 | `LOAD_TIMEOUT` | — | yes | The inference server did not become ready in time. |
 | `NO_PREFETCH` | 404 | no | This node has no partition to download. |

@@ -65,9 +65,14 @@ def test_chat_and_generate_without_streaming(client, deployed, key):
 def test_unsupported_and_unknown_inputs_are_refused(client, deployed, key):
     for body in ({"model": "fixture-small", "messages": [{"role": "user", "content": "x", "images": ["aGk="]}]},
                  {"model": "fixture-small", "messages": [{"role": "user", "content": "x"}], "format": "json"},
-                 {"model": "fixture-small", "messages": [{"role": "user", "content": "x"}], "tools": []}):
+                 {"model": "fixture-small", "messages": [{"role": "user", "content": "x"}],
+                  "tools": [{"type": "function", "function": {"name": "f"}}]}):
         r = client.post("/api/chat", headers=_h(key), json=body)
         assert r.status_code == 400 and r.json()["error"]["code"] == "UNSUPPORTED_FIELD"
+    # Empty values ask for nothing (the official client sends "tools": [] on every chat).
+    assert client.post("/api/chat", headers=_h(key), json={
+        "model": "fixture-small", "stream": False, "messages": [{"role": "user", "content": "x"}], "tools": [],
+        "format": "", "images": None}).status_code == 200
     r = client.post("/api/chat", headers=_h(key), json={"model": "qwen2.5-0.5b-q8",
                                                         "messages": [{"role": "user", "content": "x"}]})
     assert r.status_code == 503 and r.json()["error"]["code"] == "MODEL_UNAVAILABLE"  # known, not deployed

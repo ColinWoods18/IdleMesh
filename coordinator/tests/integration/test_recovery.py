@@ -7,7 +7,7 @@ from test_replicas import MODEL, Tunnels, _beat, _events, _nodes, _serve, own_mo
 
 from idlemesh_coord.api.app import create_app
 from idlemesh_coord.config import Settings
-from idlemesh_coord.runtime.base import Cancelled
+from idlemesh_coord.runtime.base import Cancelled, RuntimeFailure
 from idlemesh_coord.runtime.fake import FakeRuntime
 
 
@@ -138,3 +138,53 @@ def test_a_user_can_still_cancel_while_the_request_waits_to_move(client, group, 
     assert alice.post(f"/api/v1/requests/{rid}/cancel").status_code in (200, 202, 204)
     assert _events(alice, rid)[-1]["type"] == "cancelled"
     assert Cancelled  # imported for the runtime contract
+
+
+def _break(app, broken: set):
+    """Deployments in `broken` fail mid-reply but stay listed: a killed node, before its heartbeat times out."""
+    rt = app.state.scheduler.replica_runtime
+    orig = rt.generate_stream
+
+    async def gen(deployment_id, *args):
+        async for piece in orig(deployment_id, *args):
+            if deployment_id in broken:
+                raise RuntimeFailure("WORKER_LOST", "The node stopped responding.")
+            yield piece
+    rt.generate_stream = gen
+
+
+def _lose_then_hand_off(client, group, app, n):
+    alice, gid = group["alice"], group["group"]["group_id"]
+    nodes = _nodes(client, group, n=n)
+    alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": MODEL, "replicas": n})
+    _serve(client, app, nodes)
+    broken: set = set()
+    _break(app, broken)
+    rid = _ask(alice, tokens=60)
+    _wait_tokens(app, rid, 3)
+    dead = app.state.scheduler.group(gid).serving[rid]
+    broken.add(dead)
+    deadline = time.time() + 5
+    while app.state.scheduler.group(gid).serving.get(rid) in (dead, None) and time.time() < deadline:
+        time.sleep(0.01)
+    _wait_tokens(app, rid, 8)
+    assert app.state.scheduler.handoff(gid, rid, "yielding: test")
+    events = _events(alice, rid)
+    rows = app.state.store.all("SELECT * FROM recoveries WHERE request_id = ? ORDER BY attempt", (rid,))
+    return dead, events, rows
+
+
+def test_a_request_is_never_moved_back_to_a_deployment_it_was_lost_on(client, group, app, own_model, tunnels):
+    dead, events, rows = _lose_then_hand_off(client, group, app, 3)
+    assert events[-1]["type"] == "completed", [e["type"] for e in events]
+    assert [(r["kind"], r["outcome"]) for r in rows] == [("lost", "moved"), ("handoff", "moved")]
+    assert all(r["to_deployment"] != dead for r in rows)
+
+
+def test_a_handoff_with_nowhere_to_go_finishes_where_it_is(client, group, app, own_model, tunnels):
+    dead, events, rows = _lose_then_hand_off(client, group, app, 2)
+    assert events[-1]["type"] == "completed", [e["type"] for e in events]
+    assert [(r["kind"], r["outcome"]) for r in rows] == [("lost", "moved"), ("handoff", "stayed")]
+    assert rows[1]["to_deployment"] == rows[1]["from_deployment"] != dead
+    text = "".join(e["payload"]["text"] for e in events if e["type"] == "token")
+    assert text.count("Simulated answer") == 1, text

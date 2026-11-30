@@ -631,7 +631,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         }
         if Instant::now() >= next_check {
             next_check = Instant::now() + Duration::from_secs(1);
-            let reading = idle::read();
+            let reading = if st.simulate.is_some() { idle::simulated() } else { idle::read() };
             let now = SystemTime::now();
             let current = node_state::classify(&node_state::Inputs {
                 seconds_since_input: reading.seconds_since_input, session_locked: reading.session_locked,

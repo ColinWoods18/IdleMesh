@@ -3286,6 +3286,11 @@
               "type": "number"
             },
             {
+              "selector": "stayed",
+              "text": "Stayed",
+              "type": "number"
+            },
+            {
               "selector": "gave_up",
               "text": "Gave up",
               "type": "number"

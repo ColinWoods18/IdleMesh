@@ -329,7 +329,7 @@ def departures(app, group_id: str, start: str, end: str, bucket_min: int) -> lis
 
 
 def recovery_summary(app, group_id: str, start: str, end: str) -> list[dict]:
-    """Per kind of move (lost, handoff) over the range (S8.5): how many moved or gave up, how long requests
+    """Per kind of move (lost, handoff) over the range (S8.5): how many moved, stayed or gave up, how long requests
     waited for another deployment, how much had been streamed, and the tokens lost with the requests that
     could not move."""
     rows = app.state.store.all("SELECT * FROM recoveries WHERE group_id = ? AND ts >= ? AND ts <= ?"
@@ -338,11 +338,13 @@ def recovery_summary(app, group_id: str, start: str, end: str) -> list[dict]:
     for kind in sorted({r["kind"] for r in rows}):
         rs = [r for r in rows if r["kind"] == kind]
         moved = [r for r in rs if r["outcome"] == "moved"]
-        out.append({"kind": kind, "moves": len(rs), "moved": len(moved), "gave_up": len(rs) - len(moved),
+        out.append({"kind": kind, "moves": len(rs), "moved": len(moved),
+                    "stayed": sum(r["outcome"] == "stayed" for r in rs),
+                    "gave_up": sum(r["outcome"] == "gave_up" for r in rs),
                     "wait_ms_p50": _pct([r["wait_ms"] for r in moved], 50),
                     "wait_ms_p95": _pct([r["wait_ms"] for r in moved], 95),
                     "streamed_tokens_median": _pct([r["streamed_tokens"] for r in rs], 50),
-                    "lost_tokens": sum(r["streamed_tokens"] or 0 for r in rs if r["outcome"] != "moved"),
+                    "lost_tokens": sum(r["streamed_tokens"] or 0 for r in rs if r["outcome"] == "gave_up"),
                     "reruns": sum(1 for r in moved if not r["streamed_tokens"])})
     return out
 

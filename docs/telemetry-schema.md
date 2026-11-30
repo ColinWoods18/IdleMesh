@@ -87,7 +87,7 @@ Only rows where every node named gave diagnostics consent. No request IDs, no te
 |---|---|---|
 | `ts` | UTC time | when the request left its deployment |
 | `kind` | `lost`, `handoff` | its deployment went away mid-reply, or it was moved off a node yielding to its owner |
-| `outcome` | `moved`, `gave_up` | whether another deployment took it over |
+| `outcome` | `moved`, `stayed`, `gave_up` | another deployment took it over; a handoff with nowhere to go finished on its own (yielding) deployment; or the request failed |
 | `model` | string | the model it asked for |
 | `from_nodes`, `to_nodes` | aliases, space-separated | the nodes of the deployment it left and the one that took it |
 | `wait_ms` | ms | until another deployment took it, or it gave up |

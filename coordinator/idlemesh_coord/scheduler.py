@@ -129,10 +129,10 @@ class GroupRuntime:
     def serving_model(self, model: str | None) -> list[Served]:
         return [s for s in self.deployments.values() if s.model == model]
 
-    def candidates(self, model: str | None, exclude: str | None = None) -> tuple[list[Served], bool]:
-        """Deployments of `model` that can start a request now, and whether any (busy or not) exist. A standby
-        (S8.4) is used only when no primary deployment of the model is left."""
-        served = [s for s in self.serving_model(model) if s.deployment_id != exclude]
+    def candidates(self, model: str | None, exclude: frozenset | set = frozenset()) -> tuple[list[Served], bool]:
+        """Deployments of `model`, leaving out `exclude`, that can start a request now, and whether any (busy or
+        not) exist. A standby (S8.4) is used only when no primary deployment of the model is left."""
+        served = [s for s in self.serving_model(model) if s.deployment_id not in exclude]
         primary = [s for s in served if not s.placement.get("standby")]
         return [s for s in (primary or served) if s.free()], bool(served)
 
@@ -381,6 +381,9 @@ class Scheduler:
         state = {"tokens": 0, "finish": None, "timings": None}
         attempt = req["attempt"]
         deadline = time.perf_counter() + self.settings.active_deadline_s
+        # Deployments this request was lost on. A lost node stays listed until its heartbeat times out, so without
+        # this a later move (a handoff, say) could send the request straight back to it.
+        dead: set[str] = set()
         try:
             ids = json.loads(req["context_message_ids"])
             rows = {r["id"]: r for r in self.store.all(
@@ -406,14 +409,21 @@ class Scheduler:
                     g.lost.discard(rid)
                     self._release(g, served, rid)
                     kind = "handoff" if moved else "lost"
+                    if not moved:
+                        dead.add(served.deployment_id)
                     waited = time.perf_counter()
                     cancel = asyncio.Event()  # a fresh event: a user's cancel while it waits must still work
                     g.running[rid] = cancel
                     nxt = None
                     if attempt < self.settings.max_attempts:
-                        nxt = await self._recovery_target(g, cancel, model, served.deployment_id, deadline)
+                        nxt = await self._recovery_target(g, cancel, model, dead | {served.deployment_id},
+                                                         deadline)
+                    outcome = "moved" if nxt else "gave_up"
+                    if nxt is None and moved and served.deployment_id in g.deployments:
+                        # A handoff with nowhere to go: finish here at the throttled speed rather than fail.
+                        nxt, outcome = served, "stayed"
                     self._record_recovery(g, rid, attempt, kind, moved or str(e) or "deployment lost", served, nxt,
-                                          (time.perf_counter() - waited) * 1000, state["tokens"])
+                                          (time.perf_counter() - waited) * 1000, state["tokens"], outcome)
                     if nxt is None:
                         raise RuntimeFailure("WORKER_LOST", "A required device became unavailable and no other "
                                              "deployment could take the request over.") from None
@@ -514,10 +524,10 @@ class Scheduler:
             state["finish"] = result.finish_reason
         state["timings"] = result.timings or state["timings"]
 
-    async def _recovery_target(self, g: GroupRuntime, cancel: asyncio.Event, model: str, failed: str,
+    async def _recovery_target(self, g: GroupRuntime, cancel: asyncio.Event, model: str, failed: set[str],
                                deadline: float):
-        """Another ready deployment of `model` with a free slot, waiting up to `recovery_wait_s` while one exists
-        but is busy. None at once when no other deployment of the model exists."""
+        """Another ready deployment of `model`, not one of `failed`, with a free slot, waiting up to
+        `recovery_wait_s` while one exists but is busy. None at once when no other deployment of the model exists."""
         until = min(deadline, time.perf_counter() + self.settings.recovery_wait_s)
         while True:
             free, others = g.candidates(model, exclude=failed)
@@ -540,9 +550,9 @@ class Scheduler:
         return True
 
     def _record_recovery(self, g: GroupRuntime, rid: str, attempt: int, kind: str, reason: str, frm: Served,
-                         to: Served | None, wait_ms: float, streamed: int) -> None:
+                         to: Served | None, wait_ms: float, streamed: int, outcome: str) -> None:
         """One row per move (S8.5): what happened, where from and to, how long the request waited, how much of the
-        reply had been streamed. No text."""
+        reply had been streamed, and the outcome: moved, stayed (a handoff with nowhere to go) or gave_up. No text."""
         try:
             with self.store.tx() as c:
                 c.execute("INSERT INTO recoveries (request_id, attempt, ts, group_id, kind, reason, model, from_deployment,"
@@ -553,7 +563,7 @@ class Scheduler:
                            frm.deployment_id, to.deployment_id if to else None,
                            json.dumps([s["device_id"] for s in frm.placement.get("stages", [])]),
                            json.dumps([s["device_id"] for s in to.placement.get("stages", [])]) if to else None,
-                           round(wait_ms, 1), streamed, "moved" if to else "gave_up"))
+                           round(wait_ms, 1), streamed, outcome))
         except Exception:  # noqa: BLE001 - a metrics write must never change a request's outcome
             log.exception("cannot record the recovery", extra={"error_code": "INTERNAL"})
 

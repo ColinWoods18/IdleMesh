@@ -52,7 +52,9 @@ def _details(spec) -> dict:
 
 
 def _request(body: dict, messages: list[dict]) -> RequestIn:
-    bad = sorted(set(body) & UNSUPPORTED)
+    # Clients send some of these empty on every request (the official client sends "tools": []); only a value
+    # that asks for the feature is refused.
+    bad = sorted(k for k in set(body) & UNSUPPORTED if body[k])
     if bad:
         raise ApiError(400, "UNSUPPORTED_FIELD", f"Unsupported fields: {', '.join(bad)}.")
     opts = body.get("options") or {}
@@ -73,7 +75,7 @@ def _request(body: dict, messages: list[dict]) -> RequestIn:
             ".".join(str(x) for x in err["loc"]) for err in getattr(e, "errors", lambda: [])()) or "invalid")
 
 
-def _final(app, rid: str, model: str, created: float, final: dict, extra: dict) -> dict:
+def _final(app, rid: str, model: str, started: float, final: dict, extra: dict) -> dict:
     """Ollama's closing object, with durations from the request's performance record (S7.6)."""
     rec = app.state.store.one("SELECT ttft_ms, duration_ms, queue_wait_ms, prompt_tokens, completion_tokens"
                               " FROM inference_events WHERE request_id = ?", (rid,)) or {}
@@ -81,7 +83,7 @@ def _final(app, rid: str, model: str, created: float, final: dict, extra: dict) 
     usage = final["payload"].get("usage", {})
     return {"model": model, "created_at": _ts(), "done": True,
             "done_reason": final["payload"].get("finish_reason") or "stop", **extra,
-            "total_duration": int((time.time() - created) * 1e9), "load_duration": ms("queue_wait_ms"),
+            "total_duration": int((time.perf_counter() - started) * 1e9), "load_duration": ms("queue_wait_ms"),
             "prompt_eval_count": usage.get("prompt_tokens", 0), "prompt_eval_duration": ms("ttft_ms"),
             "eval_count": usage.get("completion_tokens", 0),
             "eval_duration": max(0, ms("duration_ms") - ms("ttft_ms")), "difa_request_id": rid}
@@ -92,7 +94,7 @@ async def _respond(request: Request, p: Principal, req: RequestIn, stream: bool,
     admitted = admit_request(request, p, req)
     rid = admitted["request_id"]
     ch = request.app.state.scheduler.channels[rid]
-    created, model = time.time(), req.model
+    started, model = time.perf_counter(), req.model  # perf_counter: time.time ticks too coarsely on Windows
 
     def piece(text: str) -> dict:
         body = {"message": {"role": "assistant", "content": text}} if chat else {"response": text}
@@ -100,7 +102,7 @@ async def _respond(request: Request, p: Principal, req: RequestIn, stream: bool,
 
     def closing(final: dict) -> dict:
         extra = {"message": {"role": "assistant", "content": ""}} if chat else {"response": ""}
-        return _final(request.app, rid, model, created, final, extra)
+        return _final(request.app, rid, model, started, final, extra)
 
     def error(ev: dict) -> dict:
         pl = ev["payload"]

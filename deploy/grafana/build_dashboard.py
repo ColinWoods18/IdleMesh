@@ -233,7 +233,7 @@ def recovery_panels(y: int) -> list[dict]:
             options={"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}),
         panel("table", "Requests moved", (10, y + 1, 14, 8), [query("/api/v1/metrics/recovery-summary", [
             ("kind", "Kind", "string"), ("moves", "Moves", "number"), ("moved", "Moved", "number"),
-            ("gave_up", "Gave up", "number"), ("wait_ms_p50", "Wait p50 (ms)", "number"),
+            ("stayed", "Stayed", "number"), ("gave_up", "Gave up", "number"), ("wait_ms_p50", "Wait p50 (ms)", "number"),
             ("wait_ms_p95", "Wait p95 (ms)", "number"), ("streamed_tokens_median", "Streamed (median)", "number"),
             ("lost_tokens", "Lost tokens", "number"), ("reruns", "Re-runs", "number")])],
             description="lost: the deployment went away mid-reply (S8.3); handoff: moved off a yielding node (S8.2). "

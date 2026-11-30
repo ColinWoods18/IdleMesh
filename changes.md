@@ -38,6 +38,22 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`).
 - API tests for each story (`test_queue_load.py`, `test_recovery.py`, `test_yield.py`, `test_standby.py`,
   `test_recovery_metrics.py`); recovery with a runtime that continues a prefill and one that echoes it.
 - Live, two real agents: the S8.3 kill mid-reply (`test_recovery_agent.py`).
+
+### Fixes found by later test runs
+
+- **A request could be moved back to a node that had just died.** A killed node's deployment stays listed until
+  its heartbeat times out (a few seconds). In that window a second move (the surviving node yielding to its owner)
+  sent the reply back to the dead deployment, and it failed after three attempts. The scheduler now remembers
+  each deployment a request was lost on and never moves it back there. A handoff with nowhere else to go now
+  finishes on its own (yielding) deployment at the throttled speed instead of failing: outcome `stayed` in
+  `recoveries`, counted on its own in `recovery-summary` and the Grafana table.
+- **Simulated nodes yielded to whoever used the test PC.** A node started with `--simulate` stands in for
+  another machine but read this machine's keyboard and mouse, so the live tests failed while someone worked at
+  the PC. It now reads as a machine left alone (as with the throttle, which already skipped simulated nodes).
+- **Ollama endpoints and the official client** (S7.4): `"tools": []` and other empty unsupported fields are
+  accepted (only a value that asks for the feature is refused), and `total_duration` uses `perf_counter`.
+  `test_ollama_client.py` runs the official Python client in process; it is skipped where the client is not
+  installed (it is not an IdleMesh dependency).
 - Not yet: a person at a real node (S8.2), split reloads with real llama.cpp (Mac head), Grafana rendered.
 
 ---
@@ -90,7 +106,9 @@ Database schema version 7: `requests.model`, `inference_events`, `models`. No ne
 - Live throttle: a real llama-server generating ran at 3.9% of its speed under a 5% duty (1.9 tokens/s),
   then recovered to 44.5 tokens/s.
 - The spec read from Qwen2.5-0.5B's own header matches the catalog's measured entry to 0.01% on every field.
-- Not checked: the official Ollama client (needs an install), the Grafana panels rendered, GPU use under
+- The official Ollama Python client (checked during Sprint 8, see there) works with list, ps, show, chat and
+  generate.
+- Not checked: the Grafana panels rendered, GPU use under
   the throttle, batching on GPU nodes, and replicas across machines. See
   [docs/runbooks/sprint5-hardware-checks.md](docs/runbooks/sprint5-hardware-checks.md), section "Sprint 7".
 

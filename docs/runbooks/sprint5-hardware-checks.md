@@ -138,8 +138,8 @@ When they are needed (stage engine S15–17, or clusters that must separate room
    `python scripts/pilot.py deploy --route replica --replicas 2`, then `pilot.py bench`. Expected: two nodes
    download the model (watch `replica model ready` in their logs), the deployment's stages each hold all
    layers, and requests spread over both (the Grafana **Requests** row shows `· replica`).
-2. **The official Ollama client** (S7.4 acceptance). Needs an install on the dev machine, so ask Colin first:
-   `pip install ollama` in a scratch environment, then
+2. **The official Ollama client across machines** (S7.4 acceptance). Already checked in process on the dev PC
+   (`test_ollama_client.py`, client 0.6.3). Still to do over the network: `pip install ollama`, then
    `ollama.Client(host="https://<coordinator>:8765", headers={"Authorization": "Bearer <key>"}, verify=<cert>)`
    with `.list()`, `.chat(model=..., messages=[...], stream=True)` and `.pull("qwen2.5-0.5b-q8")`. The bare
    Ollama CLI cannot send the key (D-32).

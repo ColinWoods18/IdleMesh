@@ -294,6 +294,26 @@ def alert_panels(y: int) -> list[dict]:
     ]
 
 
+def fleet_panels(y: int) -> list[dict]:
+    """Fleet scaling (S8.9): active node-hours per hour, and each scale-up and scale-down."""
+    return [
+        row("Fleet (S8.9)", y),
+        panel("timeseries", "Active node-hours", (0, y + 1, 12, 8), [query("/api/v1/metrics/fleet", [
+            ("ts", "Time", "timestamp"), ("node_hours", "node-hours", "number"),
+            ("peak_active", "peak active nodes", "number")])],
+            description="Node-hours the fleet cost its owners each hour (nodes serving a deployment), and the most "
+                        "nodes active at once. Autoscaled replicas follow the queue between fleet.min_active_nodes "
+                        "and fleet.max_active_nodes; fleet windows (such as overnight) change the bounds.",
+            defaults={"unit": "short", "min": 0, "custom": {"drawStyle": "bars", "fillOpacity": 60}}),
+        panel("table", "Scale-ups and scale-downs", (12, y + 1, 12, 8), [query("/api/v1/metrics/fleet-events", [
+            ("ts", "Time", "timestamp"), ("action", "Action", "string"), ("model", "Model", "string"),
+            ("node", "Node", "string"), ("demand", "Requests", "number"), ("need", "Replicas needed", "number"),
+            ("active_after", "Active after", "number"), ("window", "Window", "string")])],
+            description="Newest first. A scale-down releases an idle replica only after demand stayed lower for "
+                        "fleet.scale_down_after_s."),
+    ]
+
+
 def build() -> dict:
     hours = [f"{h:02d}" for h in range(24)]
     panels = [
@@ -405,6 +425,7 @@ def build() -> dict:
     panels += recovery_panels(104)
     panels += canary_panels(120)
     panels += alert_panels(129)
+    panels += fleet_panels(138)
     return {
         "uid": "idlemesh-overview", "title": "IdleMesh overview", "tags": ["idlemesh"], "timezone": "browser",
         "schemaVersion": 39, "version": 1, "editable": False, "graphTooltip": 1, "refresh": "1m",

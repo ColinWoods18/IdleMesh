@@ -74,6 +74,17 @@ CREATE TABLE IF NOT EXISTS departures (
   model TEXT, route TEXT, kind TEXT NOT NULL, reason TEXT, nodes TEXT, served_s REAL, running INTEGER, yield_ms REAL);
 CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
 -- Split deployments replaced after a loss (S8.4): a standby promoted, or the model re-planned and reloaded.
+-- Fleet scaling (S8.9): models whose replicas scale with demand, every scale-up and scale-down, and active
+-- node-seconds per hour.
+CREATE TABLE IF NOT EXISTS autoscale (
+  group_id TEXT NOT NULL, model TEXT NOT NULL, slots INTEGER NOT NULL, created_by TEXT, created_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, model));
+CREATE TABLE IF NOT EXISTS fleet_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, model TEXT, action TEXT NOT NULL,
+  deployment_id TEXT, node TEXT, demand INTEGER, need INTEGER, window TEXT, active_after INTEGER);
+CREATE TABLE IF NOT EXISTS fleet_usage (
+  group_id TEXT NOT NULL, hour TEXT NOT NULL, node_seconds REAL NOT NULL, peak_active INTEGER NOT NULL,
+  PRIMARY KEY (group_id, hour));
 -- Alerts for administrators (S8.7): one active row per (group, kind, subject); resolved rows are history.
 CREATE TABLE IF NOT EXISTS alerts (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, severity TEXT NOT NULL,

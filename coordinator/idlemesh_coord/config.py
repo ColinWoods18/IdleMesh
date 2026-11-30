@@ -57,6 +57,13 @@ class Settings:
     alert_silent_min: int = 30          # an active node not heard from for this long
     alert_crash_count: int = 3          # worker down this many times in the window
     alert_queue_p95_s: float = 60       # 95th percentile queue wait above this
+    # Fleet scaling (S8.9; site config section `fleet`).
+    fleet_min_active_nodes: int = 1
+    fleet_max_active_nodes: int = 50
+    fleet_warm_standbys: int = 1
+    fleet_windows: list = field(default_factory=list)  # [{"name", "days", "start", "end", "min/max_active_nodes"}]
+    fleet_every_s: float = 15
+    fleet_scale_down_s: float = 300
     recovery_wait_s: float = 20
     daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))
@@ -126,6 +133,11 @@ class Settings:
                       "ramp_s": site.idle.ramp_s, "yield_level": site.idle.yield_level,
                       "max_cpu_fraction": site.contribution.max_cpu_fraction,
                       "contribution_windows": [w.model_dump() for w in site.contribution.windows],
+                      "fleet_min_active_nodes": site.fleet.min_active_nodes,
+                      "fleet_max_active_nodes": site.fleet.max_active_nodes,
+                      "fleet_warm_standbys": site.fleet.warm_standbys,
+                      "fleet_windows": [w.model_dump() for w in site.fleet.windows],
+                      "fleet_scale_down_s": site.fleet.scale_down_after_s,
                       "cluster_max_rtt_ms": site.clusters.max_rtt_ms, "cluster_min_mbps": site.clusters.min_mbps,
                       "rtt_refresh_h": site.probes.rtt_refresh_h, "rtt_change_pct": site.probes.rtt_change_pct,
                       "bandwidth_every_h": site.probes.bandwidth_every_h,

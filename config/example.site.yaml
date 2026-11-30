@@ -68,10 +68,17 @@ predictor:                          # applies now (S6.1): idle probability by ho
   recompute_every_s: 3600
   accuracy_every_h: 6               # S6.4: score the last 24 h against a fit made without them (Grafana drift panel)
 
-fleet:                              # (planned, S8.9, D-12)
+fleet:                              # S8.9 (D-12): applies to models deployed with autoscale: true (replicas)
   min_active_nodes: 1
   max_active_nodes: 50
-  warm_standbys: 1
+  warm_standbys: 1                  # replicas kept ready beyond what the queue needs, for recovery
+  scale_down_after_s: 300           # demand must stay lower this long before a replica is released
+  windows:                          # other bounds at times of the week (coordinator local time)
+    - name: overnight
+      days: [mon, tue, wed, thu, fri, sat, sun]
+      start: "20:00"
+      end: "07:00"                  # an end before the start runs past midnight
+      min_active_nodes: 4
 
 queue:                              # applies now: the student fair queue
   per_user: 2                       # waiting requests per user

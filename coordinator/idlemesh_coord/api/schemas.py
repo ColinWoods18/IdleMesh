@@ -345,6 +345,7 @@ class DeploymentIn(Strict):
     slots: int = Field(1, ge=1, le=16)          # requests at once per replica (llama-server -np)
     replace: bool = True                        # retire the group's other deployments first
     standby: bool = False                       # split route: also load a standby split on other nodes (S8.4)
+    autoscale: bool = False                     # replica route: scale replicas with demand (S8.9)
 
 
 class ConversationIn(Strict):

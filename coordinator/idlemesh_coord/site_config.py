@@ -127,10 +127,34 @@ class Predictor(_Strict):
         return self
 
 
+class FleetWindow(_Strict):
+    """A time of the week with other fleet bounds (S8.9), such as more nodes overnight. In the coordinator's local
+    time; an end before the start runs past midnight."""
+    name: str = Field(min_length=1, max_length=60)
+    days: list[str]
+    start: str
+    end: str
+    min_active_nodes: int | None = Field(None, ge=0)
+    max_active_nodes: int | None = Field(None, ge=1)
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[str]) -> list[str]:
+        return Window._days(v)
+
+    @field_validator("start", "end")
+    @classmethod
+    def _hhmm(cls, v: str) -> str:
+        return Window._hhmm(v)
+
+
 class Fleet(_Strict):
+    """Fleet scaling (S8.9): bounds on the nodes serving autoscaled models' replicas at once."""
     min_active_nodes: int = Field(1, ge=0)
     max_active_nodes: int = Field(50, ge=1)
     warm_standbys: int = Field(1, ge=0)
+    windows: list[FleetWindow] = []
+    scale_down_after_s: int = Field(300, ge=0, le=86_400)
 
     @model_validator(mode="after")
     def _bounds(self):

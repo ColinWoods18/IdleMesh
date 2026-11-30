@@ -458,6 +458,11 @@
       "DeploymentIn": {
         "additionalProperties": false,
         "properties": {
+          "autoscale": {
+            "default": false,
+            "title": "Autoscale",
+            "type": "boolean"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -3942,6 +3947,97 @@
         ]
       }
     },
+    "/api/v1/groups/{group_id}/fleet": {
+      "get": {
+        "description": "Fleet bounds now (with the window that set them), each autoscaled model's demand, need and replicas,\nthe active nodes, and node-hours today (UTC). Group administrators only.",
+        "operationId": "fleet_status_api_v1_groups__group_id__fleet_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fleet Status",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/fleet/autoscale/{model}": {
+      "delete": {
+        "description": "Stop scaling a model: its replicas stay as they are.",
+        "operationId": "autoscale_off_api_v1_groups__group_id__fleet_autoscale__model__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autoscale Off",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
     "/api/v1/groups/{group_id}/invites": {
       "post": {
         "operationId": "create_invite_api_v1_groups__group_id__invites_post",
@@ -4936,6 +5032,154 @@
           }
         },
         "summary": "Metrics Errors",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/fleet": {
+      "get": {
+        "description": "Active node-hours and the peak number of active nodes, per hour (S8.9).",
+        "operationId": "metrics_fleet_api_v1_metrics_fleet_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Fleet",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/fleet-events": {
+      "get": {
+        "description": "Scale-ups and scale-downs, newest first (S8.9).",
+        "operationId": "metrics_fleet_events_api_v1_metrics_fleet_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Fleet Events",
         "tags": [
           "metrics"
         ]

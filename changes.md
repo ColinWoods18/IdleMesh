@@ -15,10 +15,10 @@ and why.
 
 ---
 
-## 2026-11-27 — Sprint 8 (in progress): queue at scale, yield, recovery, standby, recovery metrics
+## 2026-11-27 — Sprint 8 (in progress): queue at scale, yield, recovery, standby, canaries, alerts, fleet scaling
 
-Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.5 are done; S8.6, S8.7,
-S8.9 and S8.10 are next. Story status is in [Sprints.md](Sprints.md#sprint-8--campus-scale-queue-yield-recovery-fleet-scaling-and-canaries).
+Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.7 and S8.9 are done; the
+S8.10 federation design waits for Colin's review. Story status is in [Sprints.md](Sprints.md#sprint-8--campus-scale-queue-yield-recovery-fleet-scaling-and-canaries).
 
 ### What changed so far
 
@@ -29,15 +29,33 @@ S8.9 and S8.10 are next. Story status is in [Sprints.md](Sprints.md#sprint-8--ca
 | S8.2 | The agent sends a heartbeat at once when it starts yielding. `api/yielding.py`: no new work on a yielding deployment; per running reply, finish at the throttled speed or hand off, whichever is estimated faster; release when drained. `departures` table by kind. |
 | S8.4 | `api/standby.py`: `standby: true` loads a second split on disjoint nodes, promoted on a loss; otherwise re-plan and reload (`split_reload`). `reloads` table. |
 | S8.5 | Metrics `departures`, `recovery-summary`, `recoveries`; Grafana "Recovery and drain" row; research export `recoveries.csv`, `departures.csv`. |
+| S8.6 | `api/canary.py`: three synthetic golden prompts (`count`, `capital`, `code`) every `IDLEMESH_CANARY_EVERY_S` (3600) on each idle deployment; reference and speed baseline per setup; outcomes `reference`, `ok`, `slow`, `drift`, `failed`, `skipped`. Admin `POST .../canaries/run`, `DELETE .../canaries/references`; metrics `canaries`, `canary-runs`. |
+| S8.7 | `api/alerts.py`: rules `error_spike`, `node_silent`, `crash_loop`, `queue_wait`, `canary_regression` (settings `alert_*`). `GET /api/v1/groups/{id}/alerts`, `POST .../alerts/{id}/acknowledge`, metrics `alerts`. |
+| S8.9 | `api/fleet.py`: `autoscale: true` on a replica deployment; site config `fleet` (now applied) with `windows` and `scale_down_after_s`. `GET /api/v1/groups/{id}/fleet`, `DELETE .../fleet/autoscale/{model}`; metrics `fleet`, `fleet-events`; departures kind `scale_down`. |
 
-Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`). Error codes `REQUEST_RATE_LIMITED`,
-`QUOTA_EXCEEDED`.
+Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, `canary_runs`, `canary_refs`,
+`alerts`, `autoscale`, `fleet_events`, `fleet_usage`). Error codes `REQUEST_RATE_LIMITED`, `QUOTA_EXCEEDED`,
+`CANARY_REGRESSION`, `CANARY_BUSY`, `ALERT_RAISED`.
+
+### Decisions
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-35 | **Alerts stay on the coordinator for now.** Administrators see them, and the logs and crash reports behind them, after signing in (API and Grafana). Email and chat webhooks come later. | Colin, 2026-11-30: keep alerts local, somewhere an admin signs in to check alerts and logs, and build delivery out later. | Colin |
+| D-36 | **Fleet scaling scales replicas only.** A model deployed with `autoscale: true` must fit one node; a split cannot grow or shrink node by node, and its recovery capacity is a standby split (S8.4). The fleet minimum is shared among autoscaled models, busiest first; a surplus replica is released only when idle and after `scale_down_after_s`. | Adding a node to a split means re-planning and reloading the whole model, which interrupts it; replicas start and stop on their own. | Proposed |
+| D-37 | **Canaries run only on an idle deployment, against a reference per setup.** A canary holds one slot and waits up to 30 s for the deployment to be idle, else it is skipped. The reference is per model, route, backend digest and node set, so a deliberate upgrade or a move starts a new reference instead of an alert. | llama.cpp output can change slightly when other sequences share the batch, which would read as drift; a single reference per model would alert on every legitimate change. | Proposed |
 
 ### Verified so far
 
 - API tests for each story (`test_queue_load.py`, `test_recovery.py`, `test_yield.py`, `test_standby.py`,
   `test_recovery_metrics.py`); recovery with a runtime that continues a prefill and one that echoes it.
-- Live, two real agents: the S8.3 kill mid-reply (`test_recovery_agent.py`).
+- Live, two real agents: the S8.3 kill mid-reply (`test_recovery_agent.py`); S8.9 scale-up and scale-down
+  (`test_fleet_agent.py`).
+- Live, one real agent: S8.6 canaries match a real llama-server replica's greedy output twice
+  (`test_replica_agent.py`).
+- API tests: `test_canary.py`, `test_alerts.py`, `test_fleet.py`.
+- Not yet: a person at a real node (S8.2), split reloads with real llama.cpp (Mac head), Grafana rendered, the
+  live tests rerun while someone uses the dev PC (to confirm simulated nodes ignore its keyboard and mouse).
 
 ### Fixes found by later test runs
 
@@ -54,7 +72,6 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`).
   accepted (only a value that asks for the feature is refused), and `total_duration` uses `perf_counter`.
   `test_ollama_client.py` runs the official Python client in process; it is skipped where the client is not
   installed (it is not an IdleMesh dependency).
-- Not yet: a person at a real node (S8.2), split reloads with real llama.cpp (Mac head), Grafana rendered.
 
 ---
 

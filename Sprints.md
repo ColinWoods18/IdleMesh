@@ -311,7 +311,7 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 | S8.4 | Standby deployment for split models; prefetch speeds up the reload | Recovery time measured |
 | S8.5 | **Recovery and drain metrics:** departures by type, recovery time, lost tokens, re-runs | These double as the E2 baseline dataset |
 | S8.6 | **Scheduled benchmark canaries:** fixed synthetic "golden" prompts per model on a schedule, recording speed and greedy-output match | A regression alert fires when speed or output drifts beyond a threshold |
-| S8.7 | Alerts: error-rate spikes, nodes silent, crash loops, queue wait above target | Alerts reach the admin (email or chat webhook) |
+| S8.7 | Alerts: error-rate spikes, nodes silent, crash loops, queue wait above target | Alerts reach the admin: for now on the coordinator, where an administrator signs in to see them and the logs behind them (Colin, D-35); email or chat webhook later |
 
 **Demo:** unplug a node mid-reply; the reply finishes and the recovery shows up on the dashboard.
 
@@ -324,10 +324,10 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 | S8.3 | ✅ A lost or handed-off request moves to another deployment of its model, continuing from the streamed text (assistant prefill; repeated output dropped), at most 3 attempts. **Live with two real agents and llama-servers: killing the serving agent after 14 tokens, the reply finished on the other node with nothing repeated** |
 | S8.4 | 🔧 A standby split (`standby: true`) is promoted at once on a loss; without one, the model is re-planned and reloaded on the nodes left; requests in flight continue on the replacement; `reloads` rows with recovery time. API tests; **split reloads with real llama.cpp need the Mac head** |
 | S8.5 | ✅ Metrics `departures`, `recovery-summary`, `recoveries`; Grafana "Recovery and drain" row (not rendered yet); `recoveries.csv` and `departures.csv` in the research export (E2 baseline) |
-| S8.6 | ⏳ Next: scheduled benchmark canaries |
-| S8.7 | ⏳ Next: alerts (webhook) |
-| S8.9 | ⏳ Next: fleet scaling |
-| S8.10 | ⏳ Next: federation design and two coordinators |
+| S8.6 | ✅ Three fixed synthetic prompts hourly on every idle deployment, holding one slot; a reference per setup (model, route, backend digest, nodes); `drift` when the greedy output differs, `slow` below 70% of the usual speed; `CANARY_REGRESSION` and an alert. Admin run-now and reference reset; metrics `canaries`, `canary-runs`; Grafana "Canaries" row. **Live: a real llama-server replica gave the same greedy output twice (39 to 44 tokens/s)** (D-37) |
+| S8.7 | ✅ Rules every minute over 15 minutes: `error_spike`, `node_silent`, `crash_loop`, `queue_wait`, and `canary_regression` from S8.6. One active alert per subject, acknowledged by an administrator, resolved when the condition clears; each names where to look next (crash reports, diagnostics, the metric). `GET /api/v1/groups/{id}/alerts`; Grafana "Alerts" row. Kept on the coordinator (D-35) |
+| S8.9 | ✅ Models deployed with `autoscale: true` (replicas, D-36) follow the queue between `fleet.min_active_nodes` and `fleet.max_active_nodes`, with `warm_standbys`; fleet windows change the bounds (overnight minimum); idle surplus released after `scale_down_after_s`; active node-hours per hour. **Live with two real agents: a second replica was ready 20.8 s after eight requests arrived and released 5.8 s after the queue emptied** |
+| S8.10 | ⏳ Design written ([docs/design/federation.md](docs/design/federation.md)); waiting for Colin's review before building |
 
 ## Sprint 9 · Sign-in, roles and the web chat MVP
 

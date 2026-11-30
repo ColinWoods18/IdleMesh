@@ -106,6 +106,8 @@ one code can be followed across components and counted in metrics.
 
 | Code | HTTP | Retry | Meaning |
 |---|---|---|---|
+| `CANARY_BUSY` | 409 | yes | A canary pass is already running; try again when it ends. |
+| `CANARY_REGRESSION` | — | no | A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed. |
 | `DEPLOYMENT_BUSY` | 409 | yes | The deployment cannot change while requests are queued or running. |
 | `LOAD_FAILED` | — | yes | The inference server exited while loading the model. |
 | `LOAD_TIMEOUT` | — | yes | The inference server did not become ready in time. |

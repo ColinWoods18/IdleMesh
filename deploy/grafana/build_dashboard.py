@@ -248,6 +248,33 @@ def recovery_panels(y: int) -> list[dict]:
     ]
 
 
+def canary_panels(y: int) -> list[dict]:
+    """Scheduled benchmark canaries (S8.6): the newest result per deployment and prompt, and speed over time."""
+    outcome_colors = {"ok": "green", "reference": "blue", "skipped": "#8f8f8f", "slow": "orange", "drift": "red",
+                      "failed": "dark-red"}
+    return [
+        row("Canaries (S8.6)", y),
+        panel("table", "Newest canary per deployment", (0, y + 1, 12, 8), [query("/api/v1/metrics/canaries", [
+            ("model", "Model", "string"), ("route", "Route", "string"), ("nodes", "Nodes", "string"),
+            ("prompt_id", "Prompt", "string"), ("outcome", "Outcome", "string"),
+            ("tokens_per_s", "Tokens/s", "number"), ("baseline_tokens_per_s", "Usual tokens/s", "number"),
+            ("ts", "Time", "timestamp"), ("error", "Error", "string")], params=[])],
+            description="Fixed synthetic prompts run hourly on idle deployments. drift: the greedy output differs "
+                        "from the setup's reference; slow: below 70% of the usual speed; reference: the first run "
+                        "on a new setup (model, route, backend build, nodes).",
+            overrides=[{"matcher": {"id": "byName", "options": "Outcome"}, "properties": [
+                {"id": "mappings", "value": [{"type": "value", "options": {
+                    k: {"color": c, "index": i} for i, (k, c) in enumerate(outcome_colors.items())}}]},
+                {"id": "custom.cellOptions", "value": {"type": "color-background"}}]}]),
+        panel("timeseries", "Canary speed", (12, y + 1, 12, 8), [query("/api/v1/metrics/canary-runs", [
+            ("ts", "Time", "timestamp"), ("model", "model", "string"), ("tokens_per_s", "tokens/s", "number")])],
+            description="Decode speed of each canary run, per model.",
+            transformations=[by_node("model")],
+            defaults={"displayName": "${__field.labels.model}", "unit": "short", "min": 0,
+                      "custom": {"drawStyle": "points", "pointSize": 6}}),
+    ]
+
+
 def build() -> dict:
     hours = [f"{h:02d}" for h in range(24)]
     panels = [
@@ -357,6 +384,7 @@ def build() -> dict:
     panels += predictor_panels(70)
     panels += request_panels(79)
     panels += recovery_panels(104)
+    panels += canary_panels(120)
     return {
         "uid": "idlemesh-overview", "title": "IdleMesh overview", "tags": ["idlemesh"], "timezone": "browser",
         "schemaVersion": 39, "version": 1, "editable": False, "graphTooltip": 1, "refresh": "1m",

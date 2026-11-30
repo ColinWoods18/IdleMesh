@@ -85,6 +85,8 @@
 
     {"code": "REQUEST_RATE_LIMITED", "area": "queue", "http": 429, "retryable": true, "meaning": "This user submitted more requests in the last minute than queue.rate_per_minute allows (S8.1)."},
     {"code": "QUOTA_EXCEEDED", "area": "queue", "http": 429, "retryable": true, "meaning": "This user's output tokens today, with what is already queued, would pass queue.daily_output_tokens (S8.1)."},
+    {"code": "CANARY_REGRESSION", "area": "deploy", "http": null, "retryable": false, "meaning": "A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed."},
+    {"code": "CANARY_BUSY", "area": "deploy", "http": 409, "retryable": true, "meaning": "A canary pass is already running; try again when it ends."},
     {"code": "QUEUE_FULL", "area": "queue", "http": 429, "retryable": true, "meaning": "The caller or the deployment has too many queued requests; retry later."},
     {"code": "CAPACITY", "area": "queue", "http": null, "retryable": true, "meaning": "Not enough reserved memory is available to start the request right now."},
     {"code": "WAIT_DEADLINE", "area": "queue", "http": null, "retryable": true, "meaning": "The request waited in the queue too long and was not started."},

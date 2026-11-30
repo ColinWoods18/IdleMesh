@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS departures (
   model TEXT, route TEXT, kind TEXT NOT NULL, reason TEXT, nodes TEXT, served_s REAL, running INTEGER, yield_ms REAL);
 CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
 -- Split deployments replaced after a loss (S8.4): a standby promoted, or the model re-planned and reloaded.
+-- Scheduled benchmark canaries (S8.6): one row per golden prompt run on a deployment; synthetic prompts only.
+CREATE TABLE IF NOT EXISTS canary_runs (
+  id TEXT PRIMARY KEY, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT, model TEXT, route TEXT,
+  setup TEXT NOT NULL, prompt_id TEXT NOT NULL, nodes TEXT, outcome TEXT NOT NULL, tokens INTEGER, ttft_ms REAL,
+  tokens_per_s REAL, baseline_tokens_per_s REAL, output_hash TEXT, matches INTEGER, output TEXT, error TEXT);
+CREATE INDEX IF NOT EXISTS canary_runs_setup ON canary_runs (group_id, setup, prompt_id, ts);
+-- The reference output of each canary setup (model, route, backend digest, nodes) and prompt.
+CREATE TABLE IF NOT EXISTS canary_refs (
+  group_id TEXT NOT NULL, setup TEXT NOT NULL, prompt_id TEXT NOT NULL, model TEXT, output_hash TEXT NOT NULL,
+  output TEXT, ts TEXT NOT NULL, PRIMARY KEY (group_id, setup, prompt_id));
 CREATE TABLE IF NOT EXISTS reloads (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, model TEXT, lost_deployment TEXT,
   new_deployment TEXT, kind TEXT NOT NULL, outcome TEXT NOT NULL, recovery_ms REAL, reason TEXT, excluded TEXT);

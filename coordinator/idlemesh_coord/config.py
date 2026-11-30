@@ -41,6 +41,14 @@ class Settings:
     max_attempts: int = 3
     # Replace a lost split deployment automatically: promote its standby, or re-plan and reload (S8.4).
     split_reload: bool = True
+    # Scheduled benchmark canaries (S8.6): how often (0: never), how long to wait for an idle deployment, and
+    # when a run counts as slow (below this share of the median of the setup's last good runs).
+    canary_every_s: float = field(default_factory=lambda: _env_float("IDLEMESH_CANARY_EVERY_S", 3600))
+    canary_wait_s: float = 30
+    canary_timeout_s: float = 120
+    canary_slow_ratio: float = 0.7
+    canary_baseline_runs: int = 5
+    canary_min_runs: int = 3
     recovery_wait_s: float = 20
     daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))

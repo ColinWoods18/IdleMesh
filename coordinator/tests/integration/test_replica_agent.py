@@ -62,6 +62,14 @@ def test_a_node_serves_a_replica_and_its_owner_controls_still_apply(tmp_path, mo
             assert ev["route"] == "replica" and ev["ttft_ms"] > 0 and ev["tokens_per_s"] > 0
             assert json.loads(ev["stage_timings"])["predicted_n"] > 0  # llama-server's own timings, recorded
 
+            # Canaries (S8.6): a real llama-server gives the same greedy output twice on an idle deployment.
+            first = c.post(f"/api/v1/groups/{gid}/canaries/run", timeout=300).json()["runs"]
+            second = c.post(f"/api/v1/groups/{gid}/canaries/run", timeout=300).json()["runs"]
+            assert {r["outcome"] for r in first} == {"reference"}, first
+            assert {r["outcome"] for r in second} == {"ok"}, second
+            assert all(r["tokens_per_s"] > 0 for r in second)
+            print("\ncanary speeds (tokens/s):", [r["tokens_per_s"] for r in second])
+
             # The owner pauses the node: the replica stops, and the coordinator drops it.
             assert c.patch(f"/api/v1/devices/{dev['device_id']}/policy", json={"paused": True}).status_code == 200
             until(lambda: not any(d["deployment_id"] == dep for d in _deployments(c, gid)), 30, "replica dropped")

@@ -175,12 +175,19 @@ def parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
 
 
+SYNC_MODES = ("full", "normal")
+
+
 class Store:
-    def __init__(self, path: str):
+    def __init__(self, path: str, sync: str = "full"):
+        if sync not in SYNC_MODES:
+            raise ValueError(f"database sync must be one of {', '.join(SYNC_MODES)}, not {sync!r}")
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.execute("PRAGMA journal_mode = WAL")
+        self._db.execute(f"PRAGMA synchronous = {sync.upper()}")  # checked against SYNC_MODES above
+        self.sync = sync
         self._lock = threading.RLock()
         self._db.executescript(SCHEMA)
         with self.tx() as c:

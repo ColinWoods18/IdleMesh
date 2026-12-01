@@ -19,7 +19,12 @@ agent** directly, not through SSH, so the test measures the real LAN or Wi-Fi pa
   sweep skips the node and `pilot.py network` says so.
 - **Governor:** like the decode probe, the bandwidth test waits until the governor allows contribution for a
   reason other than user activity. Step away from (or lock) each machine for `idle_after_s` (600 s by default).
-  The Linux server is headless and contributes from the start.
+  The Linux server is headless and contributes from the start. On machines someone is working at, start the
+  agent with `run --assume-idle` instead (testing only: real hardware, idle whatever the person does, no idle
+  data recorded). Test the real yield separately, without the flag.
+- **Coordinator on the Linux dev server:** its virtual disk syncs slowly (about 160 ms a sync), so start the
+  coordinator with `IDLEMESH_DB_SYNC=normal` (D-39). With the default, it manages only a request or two a
+  second.
 
 ## 1. S5.2: the bandwidth test on real links
 

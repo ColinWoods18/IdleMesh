@@ -168,6 +168,11 @@ enum Cmd {
         /// Most disk space buffered telemetry may use while the coordinator is unreachable, in MB.
         #[arg(long, default_value_t = 20)]
         telemetry_buffer_mb: u64,
+        /// Testing only: treat this machine as idle whatever its keyboard and mouse do, with its real hardware,
+        /// links and throttle. Its idle samples and state changes are not recorded (they would teach the
+        /// availability predictor a machine that is never used).
+        #[arg(long)]
+        assume_idle: bool,
     },
     /// Run only the mTLS tunnel in front of an already running worker (benchmarks and on-device checks).
     Tunnel {
@@ -342,6 +347,7 @@ fn redacted_config(st: &State, opts: &RunOptions) -> serde_json::Value {
             "bin": w.bin.file_name().map(|n| n.to_string_lossy().into_owned()), "threads": w.threads,
             "port": w.port})),
         "tunnel": opts.tunnel.is_some(), "telemetry_buffer_bytes": opts.telemetry_buffer_bytes,
+        "assume_idle": opts.assume_idle,
     })
 }
 
@@ -378,6 +384,8 @@ struct RunOptions {
     telemetry_interval_s: Option<u64>,
     idle_after_s: Option<u64>,
     telemetry_buffer_bytes: u64,
+    /// Testing only: idle whatever the person at the machine does (see `run --assume-idle`).
+    assume_idle: bool,
     /// Test hook (S4.3 acceptance): panic after this many heartbeats.
     debug_panic_after_beats: Option<u64>,
 }
@@ -579,6 +587,10 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         info!("health and error counts are not sent: the owner has not consented to diagnostics \
                (idlemesh-agent consent --diagnostics true)");
     }
+    if opts.assume_idle {
+        warn!("--assume-idle: testing only. This machine counts as idle whatever its keyboard and mouse do, and \
+               no idle data is recorded");
+    }
     let mut buffer = if st.consent.idle_data || st.consent.diagnostics {
         Some(telemetry::Buffer::open(&telemetry_dir, opts.telemetry_buffer_bytes)
             .map_err(|e| format!("cannot open the telemetry buffer {}: {e}", telemetry_dir.display()))?)
@@ -631,7 +643,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         }
         if Instant::now() >= next_check {
             next_check = Instant::now() + Duration::from_secs(1);
-            let reading = if st.simulate.is_some() { idle::simulated() } else { idle::read() };
+            let reading = if st.simulate.is_some() {
+                idle::simulated()
+            } else if opts.assume_idle {
+                idle::assumed()
+            } else {
+                idle::read()
+            };
             let now = SystemTime::now();
             let current = node_state::classify(&node_state::Inputs {
                 seconds_since_input: reading.seconds_since_input, session_locked: reading.session_locked,
@@ -658,7 +676,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 w.apply_level(level.level);
                 w.set_threads(governor::threads(max_threads, gov_settings.max_cpu_fraction, level.ceiling));
             }
-            let idle_buf = buffer.as_mut().filter(|_| st.consent.idle_data);
+            let idle_buf = buffer.as_mut().filter(|_| st.consent.idle_data && !opts.assume_idle);
             if let Some(b) = idle_buf {
                 for ch in tracker.observe(now, current) {
                     let from = ch.from.map_or("none", |s| s.as_str());
@@ -683,7 +701,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 if let Some(b) = buffer.as_mut() {
                     let ts = logging::rfc3339(now);
                     let gpu = health.gpu();
-                    if st.consent.idle_data {
+                    if st.consent.idle_data && !opts.assume_idle {
                         let p = take_probe_cached(&st.simulate, bandwidth)?;
                         record(b, json!({
                             "kind": "idle", "ts": ts,
@@ -1000,7 +1018,7 @@ fn main() {
         Cmd::Run { state, config: _, debug_panic_after_beats, beats, worker_bin, worker_host, worker_port,
                    worker_threads, decode_probe_bench, decode_probe_model, decode_probe_catalog, tunnel_listen,
                    tunnel_advertise, insecure_plaintext_worker, cache_dir, accept_licenses, telemetry_interval_s,
-                   idle_after_s, telemetry_buffer_mb } => (|| {
+                   idle_after_s, telemetry_buffer_mb, assume_idle } => (|| {
             if let Some(c) = node_cfg.filter(|_| !state.exists()) {
                 let code = c.enrollment_code.clone()
                     .ok_or("the node config has no enrollment_code and this node is not enrolled yet")?;
@@ -1018,7 +1036,7 @@ fn main() {
             run(state, RunOptions { beats, worker, decode_probe, tunnel, insecure_plaintext: insecure_plaintext_worker,
                                     cache_dir, licenses: accept_licenses, telemetry_interval_s, idle_after_s,
                                     telemetry_buffer_bytes: telemetry_buffer_mb * 1_000_000,
-                                    debug_panic_after_beats })
+                                    assume_idle, debug_panic_after_beats })
         })(),
         Cmd::AllocTest { mb } => alloc_test(mb),
         Cmd::LimitTest { cap_mb, alloc_mb } => limit_test(cap_mb, alloc_mb),

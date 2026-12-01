@@ -15,6 +15,10 @@ CONTROL_KEEP_ALIVE_S = 30
 @dataclass
 class Settings:
     db_path: str = field(default_factory=lambda: os.environ.get("IDLEMESH_DB", "idlemesh.sqlite3"))
+    # SQLite `synchronous` (D-39): "full" waits for the disk on every commit (the default); "normal" syncs at
+    # WAL checkpoints, which a slow virtual disk needs (about 160 ms per sync on the Linux dev server). With
+    # "normal" a power cut can lose the last commits, never corrupt the database.
+    db_sync: str = field(default_factory=lambda: os.environ.get("IDLEMESH_DB_SYNC", "full"))
     # Coordinator tunnel key and certificate; defaults to the database's directory.
     tunnel_dir: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_TUNNEL_DIR"))
     # Certificate the control API is served with over HTTPS (set by scripts/dev_server.py). Its fingerprint

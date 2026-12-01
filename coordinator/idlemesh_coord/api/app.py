@@ -76,7 +76,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.settings, app.state.runtime = settings, runtime
     app.state.replica_runtime = replica_runtime
     app.state.site = None  # the parsed site config, when the coordinator was started with one (S1.12)
-    app.state.store = Store(settings.db_path)
+    app.state.store = Store(settings.db_path, settings.db_sync)
     tunnel_dir = settings.tunnel_dir or os.path.dirname(os.path.abspath(settings.db_path))
     app.state.tunnels = TunnelManager(CoordinatorIdentity(tunnel_dir))
     app.state.prefetch = {}  # group_id -> pending partition download before a deployment loads (FR 30)
@@ -1394,5 +1394,6 @@ def app_from_env() -> FastAPI:
     app = create_app(Settings.from_site(site) if site else None)
     app.state.site = site
     obs.log(log, logging.INFO, "coordinator starting", runtime=type(app.state.runtime).__name__,
-            site_config=os.environ.get(site_config.ENV) is not None, telemetry_tier=site.telemetry.tier if site else None)
+            site_config=os.environ.get(site_config.ENV) is not None, telemetry_tier=site.telemetry.tier if site else None,
+            db_sync=app.state.store.sync)
     return app

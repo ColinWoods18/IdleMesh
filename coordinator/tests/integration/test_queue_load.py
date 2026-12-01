@@ -1,8 +1,10 @@
 """The fair queue under load (S8.1): simulated users against a live coordinator.
 
-Two heavy users keep two requests going at all times; six light users send one every 1.5 s. With four slots,
-the heavy users saturate the queue, yet every light request completes and waits no longer than the heavy
-ones, and the two heavy users share evenly. The same tool runs against the real fleet
+Two heavy users keep four requests going at all times; six light users send one every 1.5 s. With four slots,
+the heavy users' eight requests keep a backlog in the queue, yet every light request completes and waits no
+longer than the heavy ones, and the two heavy users share evenly. (With only as many heavy requests as slots
+there is no backlog: a heavy request then lands in the slot its predecessor just freed, and the wait
+comparison measures timing luck. It failed that way on the Linux server, 2026-12-01.) The same tool runs against the real fleet
 (experiments/load/simulate_users.py). Then the per-user limits refuse what they should.
 """
 import asyncio
@@ -43,15 +45,18 @@ def _group(base: str, n_members: int) -> tuple[httpx.Client, str, list[str]]:
 def test_light_users_are_not_starved_by_heavy_ones(tmp_path):
     rt = FakeRuntime(0.02)
     rt.backend_digest = "llama.cpp-v0.9.0"  # what the simulated device reports
-    with coordinator(tmp_path, rt, active_generations=4, group_queue=100, rate_per_minute=1000) as (base, _):
+    # per_member_queue=4: a heavy user's four requests may all be waiting at once without being refused.
+    with coordinator(tmp_path, rt, active_generations=4, group_queue=100, rate_per_minute=1000,
+                     per_member_queue=4) as (base, _):
         c, gid, keys = _group(base, 8)
         with mac_heartbeat(c, base):
             until(lambda: c.get(f"/api/v1/groups/{gid}/devices").json()["devices"][0]["state"] == "ready", 10,
                   "device ready")
             assert c.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small"}).status_code == 200
-            r = asyncio.run(simulate(base, keys, n_heavy=2, seconds=10, heavy_inflight=2, light_every=1.5,
+            r = asyncio.run(simulate(base, keys, n_heavy=2, seconds=10, heavy_inflight=4, light_every=1.5,
                                      tokens=16))
     heavy, light = r["heavy"], r["light"]
+    assert heavy["refused"] == 0 and heavy["failed"] == 0, r
     assert light["failed"] == 0 and light["refused"] == 0 and light["completed"] >= 6 * 5, r
     assert heavy["completed"] > light["completed"] / 2, r       # the heavy users did saturate the slots
     assert light["wait_p50_s"] <= heavy["wait_p50_s"], r        # arriving light users go ahead of the backlog

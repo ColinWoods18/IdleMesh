@@ -45,6 +45,7 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, 
 |---|---|---|---|
 | D-35 | **Alerts stay on the coordinator for now.** Administrators see them, and the logs and crash reports behind them, after signing in (API and Grafana). Email and chat webhooks come later. | Colin, 2026-11-30: keep alerts local, somewhere an admin signs in to check alerts and logs, and build delivery out later. | Colin |
 | D-36 | **Fleet scaling scales replicas only.** A model deployed with `autoscale: true` must fit one node; a split cannot grow or shrink node by node, and its recovery capacity is a standby split (S8.4). The fleet minimum is shared among autoscaled models, busiest first; a surplus replica is released only when idle and after `scale_down_after_s`. | Adding a node to a split means re-planning and reloading the whole model, which interrupts it; replicas start and stop on their own. | Proposed |
+| D-39 | **The coordinator database's disk sync is a setting, `IDLEMESH_DB_SYNC`: `full` (the default, unchanged) or `normal`.** `full` waits for the disk on every commit; `normal` (with the WAL journal already used) syncs at checkpoints, so a power cut can lose the last commits but never corrupts the database. Only the Linux dev coordinator uses `normal` for now; the choice for real deployments is open. | The Linux dev server's virtual disk takes about 160 ms per sync (8 KB/s of synced 4 KB writes, against about 1 ms on an SSD). Each request commits several times, so with `full` that coordinator tops out at roughly 1-2 requests a second and the queue test failed there (2026-12-01). | Colin, 2026-12-01 (dev server only; production default held until he decides) |
 | D-38 | **Federation v1 (S8.10).** A student's request enters at their own network's coordinator, which keeps the chat. Peers are connected by administrators only: each lists the other's address and control-certificate fingerprint. One institution, on campus only; use from off campus is a possible later goal. Local students first: peers together get at most `serve_share` (half) of a model's slots, and none while local requests wait. A request goes only to a peer that already serves the model (no remote loading), and crosses one network boundary at most. The serving side holds the text in memory only and stores none. | Colin, 2026-11-30, answering the five questions in docs/design/federation.md. | Colin |
 | D-37 | **Canaries run only on an idle deployment, against a reference per setup.** A canary holds one slot and waits up to 30 s for the deployment to be idle, else it is skipped. The reference is per model, route, backend digest and node set, so a deliberate upgrade or a move starts a new reference instead of an alert. | llama.cpp output can change slightly when other sequences share the batch, which would read as drift; a single reference per model would alert on every legitimate change. | Proposed |
 
@@ -76,6 +77,18 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, 
 - **Simulated nodes yielded to whoever used the test PC.** A node started with `--simulate` stands in for
   another machine but read this machine's keyboard and mouse, so the live tests failed while someone worked at
   the PC. It now reads as a machine left alone (as with the throttle, which already skipped simulated nodes).
+- **The queue load test compared timing luck** (found on the Linux server, 2026-12-01). Its two heavy users
+  kept exactly as many requests going as there were slots, so no backlog formed: a heavy request landed in the
+  slot its predecessor had just freed, while a light one waited for the next free slot, and "light users wait no
+  longer than heavy ones" failed. The heavy users now keep eight requests going for four slots
+  (`per_member_queue=4`), so the check measures what it claims: light requests go ahead of a real backlog.
+- **The coordinator database waited for the disk on every commit**, which a slow virtual disk turns into a
+  ceiling of a request or two a second (D-39). `IDLEMESH_DB_SYNC=normal` lifts it; the default is unchanged.
+- **`idlemesh-agent run --assume-idle`** (testing only): the machine counts as idle whatever its keyboard and
+  mouse do, but keeps its real hardware, links, throttle and subnet, unlike `--simulate`, which stands in for
+  another machine. It records no idle samples or state changes, so test sessions do not teach the availability
+  predictor a machine that is never used, and it logs a warning at start. For hardware checks on machines people
+  are working at.
 - **Ollama endpoints and the official client** (S7.4): `"tools": []` and other empty unsupported fields are
   accepted (only a value that asks for the feature is refused), and `total_duration` uses `perf_counter`.
   `test_ollama_client.py` runs the official Python client in process; it is skipped where the client is not

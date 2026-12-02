@@ -84,6 +84,14 @@ Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, 
   (`per_member_queue=4`), so the check measures what it claims: light requests go ahead of a real backlog.
 - **The coordinator database waited for the disk on every commit**, which a slow virtual disk turns into a
   ceiling of a request or two a second (D-39). `IDLEMESH_DB_SYNC=normal` lifts it; the default is unchanged.
+- **A node on Wi-Fi could stop reaching the coordinator until restarted** (the MacBook, 2026-12-01). Every
+  heartbeat failed at once, every 5 s, for minutes, while new connections from the same Mac (curl, nc) worked;
+  restarting the agent cleared it. The log said only "error sending request", so the cause is unknown. The
+  agent now logs every cause of a failed heartbeat (`control::error_chain`), replaces its control client after
+  two failures in a row (as the restart did), and uses TCP keep-alive with idle connections dropped after 20 s.
+  `test_agent_reconnect.py` freezes a live agent's connection through a relay and checks it heartbeats again;
+  that case already recovered after one timeout, so it is a regression test, not a reproduction. If the Mac
+  fails again, the log names the cause.
 - **`idlemesh-agent run --assume-idle`** (testing only): the machine counts as idle whatever its keyboard and
   mouse do, but keeps its real hardware, links, throttle and subnet, unlike `--simulate`, which stands in for
   another machine. It records no idle samples or state changes, so test sessions do not teach the availability

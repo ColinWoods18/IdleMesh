@@ -511,9 +511,12 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         .map_err(|e| format!("the state file {} is not valid ({e}); enroll this device again", state_path.display()))?;
     logging::set_node(&st.device_id);
     diagnostics::install(state_dir(&state_path), redacted_config(&st, &opts));
-    let (http, _) = control::client(&st.coordinator, st.coordinator_fingerprint.as_deref(), CONTROL_TIMEOUT,
-                                    CONTROL_TIMEOUT)
-        .map_err(|e| format!("{e} (enroll this device again with the coordinator's https address)"))?;
+    let new_client = || control::client(&st.coordinator, st.coordinator_fingerprint.as_deref(), CONTROL_TIMEOUT,
+                                        CONTROL_TIMEOUT)
+        .map(|(c, _)| c)
+        .map_err(|e| format!("{e} (enroll this device again with the coordinator's https address)"));
+    let mut http = new_client()?;
+    let mut reconnect = control::Reconnect::default();
     let url = format!("{}/api/v1/devices/{}/heartbeat", st.coordinator.trim_end_matches('/'), st.device_id);
     let mut effective = st.owner_policy.clone();
     let mut battery_hold = false;
@@ -780,6 +783,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             let trace_id = logging::new_trace_id();
             match http.post(&url).bearer_auth(&st.device_token).header("X-Trace-Id", &trace_id).json(&body).send() {
                 Ok(resp) if resp.status().is_success() => {
+                    reconnect.ok();
                     let server_ms = control::server_time_ms(
                         resp.headers().get("server-timing").and_then(|v| v.to_str().ok()));
                     last_rtt = rtt_window.push(started.elapsed().as_secs_f64() * 1000.0, server_ms);
@@ -886,8 +890,15 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 }
                 Ok(resp) => warn!(error_code = "HEARTBEAT_REJECTED", trace_id = %trace_id,
                                   "heartbeat rejected: {}", resp.status()),
-                Err(e) => warn!(error_code = "CONTROL_UNREACHABLE", trace_id = %trace_id,
-                                "coordinator unreachable: {e}"),
+                Err(e) => {
+                    warn!(error_code = "CONTROL_UNREACHABLE", trace_id = %trace_id,
+                          "coordinator unreachable: {}", control::error_chain(&e));
+                    if reconnect.failed() {
+                        info!("opening a new connection to the coordinator after {} failed heartbeats",
+                              control::Reconnect::AFTER);
+                        http = new_client()?;
+                    }
+                }
             }
             if assignment.is_some() && !lease.valid(Instant::now()) {
                 warn!(error_code = "LEASE_EXPIRED", "lease expired: releasing assigned work");

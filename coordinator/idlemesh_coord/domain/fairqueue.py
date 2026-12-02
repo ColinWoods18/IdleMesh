@@ -43,6 +43,17 @@ class FairQueue:
             self._by_member[member_id] = items  # move to the back of the round
         return member_id, request_id
 
+    def take(self, request_id: str) -> bool:
+        """Start serving `request_id`, which may not be at the front (S7.3: the front request's model may have no
+        free deployment). Its member moves to the back of the round, as `pop` does, so fairness holds."""
+        member_id = self._owner.get(request_id)
+        if member_id is None or not self.remove(request_id):
+            return False
+        items = self._by_member.pop(member_id, None)
+        if items:
+            self._by_member[member_id] = items
+        return True
+
     def remove(self, request_id: str) -> bool:
         member_id = self._owner.pop(request_id, None)
         if member_id is None:

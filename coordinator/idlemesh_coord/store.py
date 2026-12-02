@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -55,7 +55,62 @@ CREATE TABLE IF NOT EXISTS requests (
   branch_id TEXT NOT NULL, deployment_id TEXT NOT NULL, visibility TEXT NOT NULL, status TEXT NOT NULL,
   context_message_ids TEXT NOT NULL, max_output_tokens INTEGER NOT NULL, temperature REAL, seed INTEGER,
   client_request_id TEXT, payload_fingerprint TEXT, finish_reason TEXT, prompt_tokens INTEGER,
-  completion_tokens INTEGER, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  completion_tokens INTEGER, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, model TEXT);
+-- Models a group added itself (S7.5, D-10): the file, its checks, and who accepted which licence when.
+CREATE TABLE IF NOT EXISTS models (
+  group_id TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, nbytes INTEGER NOT NULL,
+  source TEXT NOT NULL, license TEXT NOT NULL, license_url TEXT, spec TEXT NOT NULL, added_by TEXT NOT NULL,
+  added_at TEXT NOT NULL, removed_at TEXT, PRIMARY KEY (group_id, name));
+-- Requests moved to another deployment mid-reply (S8.3, S8.2), for the recovery metrics (S8.5). No text.
+CREATE TABLE IF NOT EXISTS recoveries (
+  request_id TEXT NOT NULL, attempt INTEGER NOT NULL, ts TEXT NOT NULL, group_id TEXT NOT NULL, kind TEXT NOT NULL,
+  reason TEXT, model TEXT, from_deployment TEXT, to_deployment TEXT, from_nodes TEXT, to_nodes TEXT, wait_ms REAL,
+  streamed_tokens INTEGER, outcome TEXT NOT NULL, PRIMARY KEY (request_id, attempt));
+CREATE INDEX IF NOT EXISTS recoveries_ts ON recoveries(group_id, ts);
+-- Deployments leaving service, by kind (S8.5): lost (node gone), drained (owner pause or worker stop),
+-- cap_kill, stopped (a replica's node stopped serving it), yield (released to a returning owner).
+CREATE TABLE IF NOT EXISTS departures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT NOT NULL,
+  model TEXT, route TEXT, kind TEXT NOT NULL, reason TEXT, nodes TEXT, served_s REAL, running INTEGER, yield_ms REAL);
+CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
+-- Split deployments replaced after a loss (S8.4): a standby promoted, or the model re-planned and reloaded.
+-- Fleet scaling (S8.9): models whose replicas scale with demand, every scale-up and scale-down, and active
+-- node-seconds per hour.
+CREATE TABLE IF NOT EXISTS autoscale (
+  group_id TEXT NOT NULL, model TEXT NOT NULL, slots INTEGER NOT NULL, created_by TEXT, created_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, model));
+CREATE TABLE IF NOT EXISTS fleet_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, model TEXT, action TEXT NOT NULL,
+  deployment_id TEXT, node TEXT, demand INTEGER, need INTEGER, window TEXT, active_after INTEGER);
+CREATE TABLE IF NOT EXISTS fleet_usage (
+  group_id TEXT NOT NULL, hour TEXT NOT NULL, node_seconds REAL NOT NULL, peak_active INTEGER NOT NULL,
+  PRIMARY KEY (group_id, hour));
+-- Alerts for administrators (S8.7): one active row per (group, kind, subject); resolved rows are history.
+CREATE TABLE IF NOT EXISTS alerts (
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, severity TEXT NOT NULL,
+  state TEXT NOT NULL, message TEXT NOT NULL, details TEXT, first_ts TEXT NOT NULL, last_ts TEXT NOT NULL,
+  count INTEGER NOT NULL, acked_by TEXT, acked_at TEXT, resolved_at TEXT, resolution TEXT);
+CREATE INDEX IF NOT EXISTS alerts_active ON alerts (group_id, state, kind, subject);
+-- Scheduled benchmark canaries (S8.6): one row per golden prompt run on a deployment; synthetic prompts only.
+CREATE TABLE IF NOT EXISTS canary_runs (
+  id TEXT PRIMARY KEY, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT, model TEXT, route TEXT,
+  setup TEXT NOT NULL, prompt_id TEXT NOT NULL, nodes TEXT, outcome TEXT NOT NULL, tokens INTEGER, ttft_ms REAL,
+  tokens_per_s REAL, baseline_tokens_per_s REAL, output_hash TEXT, matches INTEGER, output TEXT, error TEXT);
+CREATE INDEX IF NOT EXISTS canary_runs_setup ON canary_runs (group_id, setup, prompt_id, ts);
+-- The reference output of each canary setup (model, route, backend digest, nodes) and prompt.
+CREATE TABLE IF NOT EXISTS canary_refs (
+  group_id TEXT NOT NULL, setup TEXT NOT NULL, prompt_id TEXT NOT NULL, model TEXT, output_hash TEXT NOT NULL,
+  output TEXT, ts TEXT NOT NULL, PRIMARY KEY (group_id, setup, prompt_id));
+CREATE TABLE IF NOT EXISTS reloads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, model TEXT, lost_deployment TEXT,
+  new_deployment TEXT, kind TEXT NOT NULL, outcome TEXT NOT NULL, recovery_ms REAL, reason TEXT, excluded TEXT);
+-- One performance record per finished request (S7.6). No prompt or reply text; nodes are device IDs.
+CREATE TABLE IF NOT EXISTS inference_events (
+  request_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, ts TEXT NOT NULL, model TEXT, route TEXT, route_reason TEXT,
+  deployment_id TEXT, nodes TEXT, attempt INTEGER, outcome TEXT NOT NULL, error_code TEXT, queue_wait_ms REAL,
+  ttft_ms REAL, duration_ms REAL, prompt_tokens INTEGER, completion_tokens INTEGER, tokens_per_s REAL,
+  predicted_ms_per_token REAL, actual_ms_per_token REAL, stage_timings TEXT, backend_digest TEXT, versions TEXT);
+CREATE INDEX IF NOT EXISTS inference_events_ts ON inference_events(group_id, ts);
 CREATE UNIQUE INDEX IF NOT EXISTS requests_idem ON requests(member_id, client_request_id)
   WHERE client_request_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS idle_samples (
@@ -94,6 +149,12 @@ CREATE INDEX IF NOT EXISTS net_edges_ts ON net_edges(ts);
 CREATE TABLE IF NOT EXISTS node_clusters (node TEXT PRIMARY KEY, cluster_id TEXT NOT NULL, since TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS node_networks (node TEXT PRIMARY KEY, subnet TEXT NOT NULL, since TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS telemetry_drops (node TEXT NOT NULL, at TEXT NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS node_availability (
+  node TEXT PRIMARY KEY, counts TEXT NOT NULL, samples INTEGER NOT NULL, window_from TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS predictor_accuracy (
+  ts TEXT NOT NULL, node TEXT NOT NULL, horizon_min INTEGER NOT NULL, n INTEGER NOT NULL, mean_p REAL,
+  observed REAL, brier REAL, brier_node REAL, PRIMARY KEY (ts, node, horizon_min));
 CREATE INDEX IF NOT EXISTS idle_samples_ts ON idle_samples(ts);
 CREATE INDEX IF NOT EXISTS node_events_ts ON node_events(ts);
 CREATE TABLE IF NOT EXISTS audit (
@@ -114,12 +175,19 @@ def parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
 
 
+SYNC_MODES = ("full", "normal")
+
+
 class Store:
-    def __init__(self, path: str):
+    def __init__(self, path: str, sync: str = "full"):
+        if sync not in SYNC_MODES:
+            raise ValueError(f"database sync must be one of {', '.join(SYNC_MODES)}, not {sync!r}")
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.execute("PRAGMA journal_mode = WAL")
+        self._db.execute(f"PRAGMA synchronous = {sync.upper()}")  # checked against SYNC_MODES above
+        self.sync = sync
         self._lock = threading.RLock()
         self._db.executescript(SCHEMA)
         with self.tx() as c:
@@ -144,6 +212,10 @@ class Store:
             add_column("idle_samples", "contribution_level", "REAL")
             add_column("idle_samples", "level_reason", "TEXT")
         # version 5 (S5.4, S5.1): net_edges, node_clusters and node_networks are new tables, from SCHEMA
+        # version 6 (S6.1, S6.4): node_availability and predictor_accuracy are new tables, from SCHEMA
+        if version < 7:  # S7.3: the model each request asked for (inference_events is a new table, from SCHEMA)
+            add_column("requests", "model", "TEXT")
+        add_column("inference_events", "versions", "TEXT")  # S7.6, added after the first version-7 databases
         if version < SCHEMA_VERSION:
             c.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
 
@@ -157,6 +229,10 @@ class Store:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
 
     def one(self, sql: str, args=()) -> sqlite3.Row | None:
         with self._lock:

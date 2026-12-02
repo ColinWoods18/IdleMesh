@@ -2145,6 +2145,1951 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Availability predictor (S6)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Fleet: predicted vs. actual staying idle (60 min)",
+      "description": "Every accuracy run (predictor.accuracy_every_h) scores the last 24 hours against a fit made without them. Predicted: the mean chance the model gave each idle minute of staying idle for the next hour. Actual: how often it did. The lines should stay together.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 71,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/predictor-accuracy",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "mean_p",
+              "text": "Predicted",
+              "type": "number"
+            },
+            {
+              "selector": "observed",
+              "text": "Actual",
+              "type": "number"
+            },
+            {
+              "selector": "node",
+              "text": "node",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterByValue",
+          "options": {
+            "type": "include",
+            "match": "any",
+            "filters": [
+              {
+                "fieldName": "node",
+                "config": {
+                  "id": "equal",
+                  "options": {
+                    "value": "fleet"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Drift by node: predicted minus actual",
+      "description": "Above 0: the model was too hopeful about that node; below 0: too gloomy. A node whose line moves away from 0 and stays there has changed its routine (S6.4).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 71,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/predictor-accuracy",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "node",
+              "text": "node",
+              "type": "string"
+            },
+            {
+              "selector": "gap",
+              "text": "gap",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "node"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": -1,
+          "max": 1,
+          "displayName": "${__field.labels.node}",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Brier score by node",
+      "description": "Mean squared error of the predictions (0 is perfect, 0.25 is a coin toss). Compare with the evaluation notebook, experiments/analysis/predictor-evaluation.ipynb (S6.2).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 71,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/predictor-accuracy",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "node",
+              "text": "node",
+              "type": "string"
+            },
+            {
+              "selector": "brier",
+              "text": "Brier",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "node"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 3,
+          "displayName": "${__field.labels.node}",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Requests (S7)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Time to first token",
+      "description": "From the start of generation to the first token: prompt processing plus one decode step. Solid p50, dashed p95, dotted p99; one colour per model and route (replica or split).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "series",
+              "text": "series",
+              "type": "string"
+            },
+            {
+              "selector": "ttft_p50",
+              "text": "p50",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_p95",
+              "text": "p95",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_p99",
+              "text": "p99",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "displayName": "${__field.labels.series} ${__field.name}",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p50"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "solid"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p99"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Time per output token",
+      "description": "Decode time per token as the client saw it, after the first token.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "series",
+              "text": "series",
+              "type": "string"
+            },
+            {
+              "selector": "token_ms_p50",
+              "text": "p50",
+              "type": "number"
+            },
+            {
+              "selector": "token_ms_p95",
+              "text": "p95",
+              "type": "number"
+            },
+            {
+              "selector": "token_ms_p99",
+              "text": "p99",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "displayName": "${__field.labels.series} ${__field.name}",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p50"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "solid"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p99"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "table",
+      "title": "By model and route",
+      "description": "Over the dashboard's range. The prediction error compares placement's per-token estimate with what requests saw (negative: placement predicted faster than real).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference-summary",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "model",
+              "text": "Model",
+              "type": "string"
+            },
+            {
+              "selector": "route",
+              "text": "Route",
+              "type": "string"
+            },
+            {
+              "selector": "requests",
+              "text": "Requests",
+              "type": "number"
+            },
+            {
+              "selector": "failed",
+              "text": "Failed",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms_p50",
+              "text": "TTFT p50",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms_p95",
+              "text": "TTFT p95",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms_p99",
+              "text": "TTFT p99",
+              "type": "number"
+            },
+            {
+              "selector": "actual_ms_per_token_p50",
+              "text": "ms/token p50",
+              "type": "number"
+            },
+            {
+              "selector": "actual_ms_per_token_p95",
+              "text": "ms/token p95",
+              "type": "number"
+            },
+            {
+              "selector": "queue_wait_ms_p95",
+              "text": "Queue p95 (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "tokens_per_s_p50",
+              "text": "tokens/s p50",
+              "type": "number"
+            },
+            {
+              "selector": "prediction_error_pct_median",
+              "text": "Prediction error % (median)",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Requests and failures",
+      "description": "Requests finished per 15-minute bucket, and how many did not complete.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 88,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "series",
+              "text": "series",
+              "type": "string"
+            },
+            {
+              "selector": "requests",
+              "text": "requests",
+              "type": "number"
+            },
+            {
+              "selector": "failed",
+              "text": "failed",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "displayName": "${__field.labels.series} ${__field.name}",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "Newest requests",
+      "description": "One row per request, newest first, with no prompt or reply text. Search the coordinator and agent logs by Request to see the whole trace (D-11).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 96,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/inference-events",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Finished",
+              "type": "timestamp"
+            },
+            {
+              "selector": "model",
+              "text": "Model",
+              "type": "string"
+            },
+            {
+              "selector": "route",
+              "text": "Route",
+              "type": "string"
+            },
+            {
+              "selector": "nodes",
+              "text": "Nodes",
+              "type": "string"
+            },
+            {
+              "selector": "outcome",
+              "text": "Outcome",
+              "type": "string"
+            },
+            {
+              "selector": "error_code",
+              "text": "Error",
+              "type": "string"
+            },
+            {
+              "selector": "queue_wait_ms",
+              "text": "Queue (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "ttft_ms",
+              "text": "TTFT (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "completion_tokens",
+              "text": "Tokens",
+              "type": "number"
+            },
+            {
+              "selector": "tokens_per_s",
+              "text": "tokens/s",
+              "type": "number"
+            },
+            {
+              "selector": "predicted_ms_per_token",
+              "text": "Predicted ms/token",
+              "type": "number"
+            },
+            {
+              "selector": "actual_ms_per_token",
+              "text": "Actual ms/token",
+              "type": "number"
+            },
+            {
+              "selector": "request_id",
+              "text": "Request",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Recovery and drain (S8)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 104,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Departures by kind",
+      "description": "Deployments leaving service per hour: lost (node gone), drained (owner pause or worker stop), cap_kill, stopped (a node stopped serving its replica), yield (released to a returning owner, S8.2).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 105,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/departures",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "kind",
+              "text": "kind",
+              "type": "string"
+            },
+            {
+              "selector": "count",
+              "text": "count",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "kind"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.kind}",
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "table",
+      "title": "Requests moved",
+      "description": "lost: the deployment went away mid-reply (S8.3); handoff: moved off a yielding node (S8.2). Wait is the time until another deployment took the request. Lost tokens were streamed by requests that could not move. These records are the E2 baseline dataset.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 105,
+        "w": 14,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/recovery-summary",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "kind",
+              "text": "Kind",
+              "type": "string"
+            },
+            {
+              "selector": "moves",
+              "text": "Moves",
+              "type": "number"
+            },
+            {
+              "selector": "moved",
+              "text": "Moved",
+              "type": "number"
+            },
+            {
+              "selector": "stayed",
+              "text": "Stayed",
+              "type": "number"
+            },
+            {
+              "selector": "gave_up",
+              "text": "Gave up",
+              "type": "number"
+            },
+            {
+              "selector": "wait_ms_p50",
+              "text": "Wait p50 (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "wait_ms_p95",
+              "text": "Wait p95 (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "streamed_tokens_median",
+              "text": "Streamed (median)",
+              "type": "number"
+            },
+            {
+              "selector": "lost_tokens",
+              "text": "Lost tokens",
+              "type": "number"
+            },
+            {
+              "selector": "reruns",
+              "text": "Re-runs",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 33,
+      "type": "table",
+      "title": "Newest moves",
+      "description": "Each move of a request between deployments, newest first.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 113,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/recoveries",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "kind",
+              "text": "Kind",
+              "type": "string"
+            },
+            {
+              "selector": "outcome",
+              "text": "Outcome",
+              "type": "string"
+            },
+            {
+              "selector": "from",
+              "text": "From",
+              "type": "string"
+            },
+            {
+              "selector": "to",
+              "text": "To",
+              "type": "string"
+            },
+            {
+              "selector": "wait_ms",
+              "text": "Wait (ms)",
+              "type": "number"
+            },
+            {
+              "selector": "streamed_tokens",
+              "text": "Streamed",
+              "type": "number"
+            },
+            {
+              "selector": "reason",
+              "text": "Reason",
+              "type": "string"
+            },
+            {
+              "selector": "request_id",
+              "text": "Request",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 34,
+      "type": "row",
+      "title": "Canaries (S8.6)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 120,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 35,
+      "type": "table",
+      "title": "Newest canary per deployment",
+      "description": "Fixed synthetic prompts run hourly on idle deployments. drift: the greedy output differs from the setup's reference; slow: below 70% of the usual speed; reference: the first run on a new setup (model, route, backend build, nodes).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 121,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/canaries",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": []
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "model",
+              "text": "Model",
+              "type": "string"
+            },
+            {
+              "selector": "route",
+              "text": "Route",
+              "type": "string"
+            },
+            {
+              "selector": "nodes",
+              "text": "Nodes",
+              "type": "string"
+            },
+            {
+              "selector": "prompt_id",
+              "text": "Prompt",
+              "type": "string"
+            },
+            {
+              "selector": "outcome",
+              "text": "Outcome",
+              "type": "string"
+            },
+            {
+              "selector": "tokens_per_s",
+              "text": "Tokens/s",
+              "type": "number"
+            },
+            {
+              "selector": "baseline_tokens_per_s",
+              "text": "Usual tokens/s",
+              "type": "number"
+            },
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "error",
+              "text": "Error",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Outcome"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "reference": {
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "skipped": {
+                        "color": "#8f8f8f",
+                        "index": 2
+                      },
+                      "slow": {
+                        "color": "orange",
+                        "index": 3
+                      },
+                      "drift": {
+                        "color": "red",
+                        "index": 4
+                      },
+                      "failed": {
+                        "color": "dark-red",
+                        "index": 5
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "Canary speed",
+      "description": "Decode speed of each canary run, per model.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 121,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/canary-runs",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "model",
+              "text": "model",
+              "type": "string"
+            },
+            {
+              "selector": "tokens_per_s",
+              "text": "tokens/s",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.model}",
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "points",
+            "pointSize": 6
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 37,
+      "type": "row",
+      "title": "Alerts (S8.7)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 129,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 38,
+      "type": "table",
+      "title": "Alerts",
+      "description": "Active alerts first, then those resolved in the range. Rules: error_spike, node_silent, crash_loop, queue_wait (checked every minute over 15 minutes) and canary_regression. Acknowledge with POST /api/v1/groups/{group}/alerts/{id}/acknowledge; a node's logs are under its diagnostics and crash-reports endpoints (Look at).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 130,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/alerts",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "state",
+              "text": "State",
+              "type": "string"
+            },
+            {
+              "selector": "severity",
+              "text": "Severity",
+              "type": "string"
+            },
+            {
+              "selector": "kind",
+              "text": "Kind",
+              "type": "string"
+            },
+            {
+              "selector": "message",
+              "text": "Message",
+              "type": "string"
+            },
+            {
+              "selector": "count",
+              "text": "Times",
+              "type": "number"
+            },
+            {
+              "selector": "first_ts",
+              "text": "First",
+              "type": "timestamp"
+            },
+            {
+              "selector": "last_ts",
+              "text": "Last",
+              "type": "timestamp"
+            },
+            {
+              "selector": "resolved_at",
+              "text": "Resolved",
+              "type": "string"
+            },
+            {
+              "selector": "see",
+              "text": "Look at",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Severity"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "warning": {
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "id": 39,
+      "type": "row",
+      "title": "Fleet (S8.9)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 138,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "Active node-hours",
+      "description": "Node-hours the fleet cost its owners each hour (nodes serving a deployment), and the most nodes active at once. Autoscaled replicas follow the queue between fleet.min_active_nodes and fleet.max_active_nodes; fleet windows (such as overnight) change the bounds.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 139,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/fleet",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "node_hours",
+              "text": "node-hours",
+              "type": "number"
+            },
+            {
+              "selector": "peak_active",
+              "text": "peak active nodes",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 41,
+      "type": "table",
+      "title": "Scale-ups and scale-downs",
+      "description": "Newest first. A scale-down releases an idle replica only after demand stayed lower for fleet.scale_down_after_s.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 139,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/fleet-events",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "from_ms",
+                "value": "${__from}"
+              },
+              {
+                "key": "to_ms",
+                "value": "${__to}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "ts",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "action",
+              "text": "Action",
+              "type": "string"
+            },
+            {
+              "selector": "model",
+              "text": "Model",
+              "type": "string"
+            },
+            {
+              "selector": "node",
+              "text": "Node",
+              "type": "string"
+            },
+            {
+              "selector": "demand",
+              "text": "Requests",
+              "type": "number"
+            },
+            {
+              "selector": "need",
+              "text": "Replicas needed",
+              "type": "number"
+            },
+            {
+              "selector": "active_after",
+              "text": "Active after",
+              "type": "number"
+            },
+            {
+              "selector": "window",
+              "text": "Window",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 42,
+      "type": "row",
+      "title": "Federation (S8.10)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 147,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "targets": []
+    },
+    {
+      "id": 43,
+      "type": "table",
+      "title": "Work exchanged with other networks",
+      "description": "Requests this network sent to each peer (busy here, or a model not served here) and requests served here for it, over the last week. A peer's state and fingerprint: GET /api/v1/federation.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "idlemesh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 148,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "idlemesh"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/v1/metrics/federation",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": []
+          },
+          "root_selector": "",
+          "filters": [],
+          "columns": [
+            {
+              "selector": "peer",
+              "text": "Network",
+              "type": "string"
+            },
+            {
+              "selector": "forwarded",
+              "text": "Sent there",
+              "type": "number"
+            },
+            {
+              "selector": "forwarded_tokens",
+              "text": "Tokens from there",
+              "type": "number"
+            },
+            {
+              "selector": "forwarded_failed",
+              "text": "Sent, failed",
+              "type": "number"
+            },
+            {
+              "selector": "served",
+              "text": "Served here for it",
+              "type": "number"
+            },
+            {
+              "selector": "served_tokens",
+              "text": "Tokens for it",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "transformations": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
     }
   ],
   "templating": {

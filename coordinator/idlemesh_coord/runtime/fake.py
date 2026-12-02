@@ -39,6 +39,10 @@ class FakeRuntime:
                               result: Generation):
         if deployment_id not in self._loaded:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The deployment is not loaded.")
+        start = 0
+        if messages and messages[-1]["role"] == "assistant":  # a prefill (S8.3): continue after its words
+            start = len(messages[-1]["content"].split(" "))
+            messages = messages[:-1]
         last = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         stages = ", ".join(f"{n} layers {p['layers'][0]}-{p['layers'][1] - 1}"
                            for n, p in zip(self._loaded[deployment_id]["names"], self.partition_map(deployment_id)))
@@ -46,7 +50,9 @@ class FakeRuntime:
                 f"and {len(messages)} context messages. Placement: {stages}.")
         words = text.split(" ")
         for i, word in enumerate(words):
-            if i >= max_tokens:
+            if i < start:
+                continue
+            if i - start >= max_tokens:
                 result.finish_reason = "length"
                 return
             if cancel.is_set():

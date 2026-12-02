@@ -251,6 +251,17 @@ we can find out why without visiting it.
 
 **Demo:** placement choosing the more-likely-idle node; the predictor accuracy panel.
 
+**Status** (details in [changes.md](changes.md), "Sprint 6"):
+
+| ID | Status |
+|---|---|
+| S6.1 | ✅ `predictor/`: per node, per hour of the week, the chance of staying idle for 30, 60 and 120 minutes, shrunk towards the node's and the fleet's rates; refitted hourly; admin endpoint `GET .../devices/{id}/availability` (D-28). Unit and API tests |
+| S6.2 | 🔧 `predictor/evaluate.py` (Brier, skill, calibration), `experiments/analysis/predictor_eval.py` and `predictor-evaluation.ipynb`. Run on a synthetic fleet only ([results](experiments/analysis/results/predictor-eval-synthetic-seed1.md)): **the real evaluation waits for two weeks of real samples** |
+| S6.3 | ✅ Availability score component, and capacity weighted by contribution level (D-28, D-29); both appear in each score's `components` and `inputs` and in each stage. Unit tests, and an API test where the deployment picks the steadier node |
+| S6.4 | 🔧 Accuracy scored out of sample every 6 h into `predictor_accuracy`; `GET /api/v1/metrics/predictor-accuracy`; Grafana row with predicted vs. actual, drift and Brier by node. API tests; **the panels have not been rendered in Grafana yet** |
+| S6.5 | ✅ `scripts/export_dataset.py` and [docs/telemetry-schema.md](docs/telemetry-schema.md): consent-filtered, seed-aliased, reproducible (D-30). API tests |
+| S6.6 | ⏳ Needs ≥5 nodes on ≥2 OSes and two weeks of idle data: waits for the machines |
+
 ## Sprint 7 · Replica serving, Ollama API and request metrics
 
 **Goal:** a request is answered by a whole model on one idle node through Ollama- and
@@ -268,6 +279,19 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 | S7.8 | **Throttle control in the worker (D-12):** change thread count at run time and pause between decode steps (GPU duty-cycling). Check upstream llama.cpp options first; otherwise use a small patch or wrapper, built in CI with the rest. | At the minimal level GPU use is ≈2–5% while the request still progresses; a measured foreground app stays smooth |
 
 **Demo:** an Ollama client chatting through IdleMesh, with its request visible in the metrics.
+
+**Status** (details in [changes.md](changes.md), "Sprint 7"):
+
+| ID | Status |
+|---|---|
+| S7.1 | ✅ The agent's worker switches from rpc-server to a whole-model `llama-server` (beside the worker binary) on the same port, behind the same tunnel; the model is downloaded once over the pinned channel and checked; the deployment's API key goes in through `LLAMA_API_KEY` ([design](docs/design/replica-serving.md), D-31). Live test with a real agent and llama-server on the dev PC: served through the tunnel, dropped when the owner paused, killed by a 200 MB cap at 647 MB used |
+| S7.2 | ✅ Router v1: `route` auto/replica/split; auto serves replicas when an eligible node holds the whole model and can run llama-server, else splits; `require_all` and `prefetch` mean a split. The route and its reason are in the explanation, each request's `started` event and its inference record |
+| S7.3 | ✅ Many deployments per group (replicas, splits, models side by side with `replace: false`); the scheduler starts the first waiting request, in fair-queue order, whose model has a free slot. API test: two replicas serve two queued requests at once |
+| S7.4 | 🔧 `/api/chat`, `/api/generate`, `/api/tags`, `/api/pull`, plus `/api/show`, `/api/ps`, `/api/version`, in Ollama's wire format, with an application credential. API tests against the wire format, and the official Ollama Python client (0.6.3, `test_ollama_client.py`, skipped where it is not installed): list, ps, show, chat streamed and not, generate, and a 401 as `ResponseError`. It found two bugs, now fixed: `"tools": []`, which the client sends on every chat, was refused, and `total_duration` could be 0 on Windows. Not yet against a coordinator on another machine over HTTPS; the Ollama CLI cannot send a credential (D-32) |
+| S7.5 | ✅ A group's own models (D-10): add from Hugging Face, an https URL or a file on the coordinator; refused without `accept_license`, acceptance audited, file checked, spec from its GGUF header. `/api/pull` refuses what nobody accepted. API tests with a real download from a local server |
+| S7.6 | 🔧 `inference_events`: queue wait, TTFT, duration, tokens, tokens/s, predicted vs. actual ms/token, route, nodes, outcome, llama-server's timings, versions; metrics endpoints; Grafana **Requests** row (p50/p95/p99 by model and route). API and live tests; **panels not rendered in Grafana yet** |
+| S7.7 | ✅ `experiments/batching/`: on the dev PC, 4 slots give 1.9x the throughput (48 to 92 tokens/s) at 26 tokens/s per reply; RPC on loopback costs 5-8%. Recommendation: `slots: 4` for CPU replicas of small models. GPU nodes and larger models wait for the machines |
+| S7.8 | 🔧 The agent throttles the worker at run time: duty cycling below level 0.5 (suspend and resume, at least 2%) and CPU affinity following the level. Dev PC: 4.7% CPU at 5% duty; a real llama-server at 3.9% of its speed, still progressing, then recovered. **GPU use (target 2-5%) and a foreground app's smoothness wait for a GPU node:** `idlemesh-agent throttle` |
 
 ## Sprint 8 · Campus-scale queue, yield, recovery, fleet scaling and canaries
 
@@ -287,9 +311,23 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 | S8.4 | Standby deployment for split models; prefetch speeds up the reload | Recovery time measured |
 | S8.5 | **Recovery and drain metrics:** departures by type, recovery time, lost tokens, re-runs | These double as the E2 baseline dataset |
 | S8.6 | **Scheduled benchmark canaries:** fixed synthetic "golden" prompts per model on a schedule, recording speed and greedy-output match | A regression alert fires when speed or output drifts beyond a threshold |
-| S8.7 | Alerts: error-rate spikes, nodes silent, crash loops, queue wait above target | Alerts reach the admin (email or chat webhook) |
+| S8.7 | Alerts: error-rate spikes, nodes silent, crash loops, queue wait above target | Alerts reach the admin: for now on the coordinator, where an administrator signs in to see them and the logs behind them (Colin, D-35); email or chat webhook later |
 
 **Demo:** unplug a node mid-reply; the reply finishes and the recovery shows up on the dashboard.
+
+**Status** (in progress on branch `sprint-8`; details in [changes.md](changes.md), "Sprint 8"):
+
+| ID | Status |
+|---|---|
+| S8.1 | ✅ `queue.rate_per_minute` and `queue.daily_output_tokens` per user (429 with Retry-After); slots are capacity (a split is planned for `active_generations` sequences and each request holds one share, which fixed a CAPACITY failure on a second concurrent request). `experiments/load/simulate_users.py`; load test: with heavy users saturating four slots, every light request completes, waits no longer than the heavy ones, and the heavy users share evenly (Jain ≥ 0.9) |
+| S8.2 | 🔧 The agent reports at once when its owner returns; a yielding node takes no new work, a reply moves when that beats finishing at the throttled speed, and the deployment is released once drained (`departures` kind `yield` with the time to release). API tests. **"A student touching a busy node sees no lag" needs a person at a real node** |
+| S8.3 | ✅ A lost or handed-off request moves to another deployment of its model, continuing from the streamed text (assistant prefill; repeated output dropped), at most 3 attempts. **Live with two real agents and llama-servers: killing the serving agent after 14 tokens, the reply finished on the other node with nothing repeated** |
+| S8.4 | 🔧 A standby split (`standby: true`) is promoted at once on a loss; without one, the model is re-planned and reloaded on the nodes left; requests in flight continue on the replacement; `reloads` rows with recovery time. API tests; **split reloads with real llama.cpp need the Mac head** |
+| S8.5 | ✅ Metrics `departures`, `recovery-summary`, `recoveries`; Grafana "Recovery and drain" row (not rendered yet); `recoveries.csv` and `departures.csv` in the research export (E2 baseline) |
+| S8.6 | ✅ Three fixed synthetic prompts hourly on every idle deployment, holding one slot; a reference per setup (model, route, backend digest, nodes); `drift` when the greedy output differs, `slow` below 70% of the usual speed; `CANARY_REGRESSION` and an alert. Admin run-now and reference reset; metrics `canaries`, `canary-runs`; Grafana "Canaries" row. **Live: a real llama-server replica gave the same greedy output twice (39 to 44 tokens/s)** (D-37) |
+| S8.7 | ✅ Rules every minute over 15 minutes: `error_spike`, `node_silent`, `crash_loop`, `queue_wait`, and `canary_regression` from S8.6. One active alert per subject, acknowledged by an administrator, resolved when the condition clears; each names where to look next (crash reports, diagnostics, the metric). `GET /api/v1/groups/{id}/alerts`; Grafana "Alerts" row. Kept on the coordinator (D-35) |
+| S8.9 | ✅ Models deployed with `autoscale: true` (replicas, D-36) follow the queue between `fleet.min_active_nodes` and `fleet.max_active_nodes`, with `warm_standbys`; fleet windows change the bounds (overnight minimum); idle surplus released after `scale_down_after_s`; active node-hours per hour. **Live with two real agents: a second replica was ready 20.8 s after eight requests arrived and released 5.8 s after the queue emptied** |
+| S8.10 | ✅ v1 per the reviewed design ([docs/design/federation.md](docs/design/federation.md), D-38): peers listed by administrators with the control certificate's fingerprint; signed calls and pinned TLS; capacity summaries without node details; a request goes to a peer when its model is not served here or after `forward_after_s` waiting; peers get at most `serve_share` of a model's slots and none while local requests wait; the reply streams back through the origin, and the serving side stores no text; a loss on the peer finishes the reply at home (S8.3); one network boundary at most. **Two HTTPS coordinators on this PC**; with real agents behind both, and on two real networks, not yet |
 
 ## Sprint 9 · Sign-in, roles and the web chat MVP
 

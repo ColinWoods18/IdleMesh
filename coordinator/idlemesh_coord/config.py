@@ -15,6 +15,10 @@ CONTROL_KEEP_ALIVE_S = 30
 @dataclass
 class Settings:
     db_path: str = field(default_factory=lambda: os.environ.get("IDLEMESH_DB", "idlemesh.sqlite3"))
+    # SQLite `synchronous` (D-39): "full" waits for the disk on every commit (the default); "normal" syncs at
+    # WAL checkpoints, which a slow virtual disk needs (about 160 ms per sync on the Linux dev server). With
+    # "normal" a power cut can lose the last commits, never corrupt the database.
+    db_sync: str = field(default_factory=lambda: os.environ.get("IDLEMESH_DB_SYNC", "full"))
     # Coordinator tunnel key and certificate; defaults to the database's directory.
     tunnel_dir: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_TUNNEL_DIR"))
     # Certificate the control API is served with over HTTPS (set by scripts/dev_server.py). Its fingerprint
@@ -35,6 +39,47 @@ class Settings:
     per_member_queue: int = 2
     group_queue: int = 10
     active_generations: int = 1
+    # Per-user limits at admission (S8.1): requests per rolling minute, and output tokens per UTC day (0: none).
+    rate_per_minute: int = 30
+    # Recovery (S8.3): attempts per request in all, and how long a moved request waits for another deployment.
+    max_attempts: int = 3
+    # Replace a lost split deployment automatically: promote its standby, or re-plan and reload (S8.4).
+    split_reload: bool = True
+    # Scheduled benchmark canaries (S8.6): how often (0: never), how long to wait for an idle deployment, and
+    # when a run counts as slow (below this share of the median of the setup's last good runs).
+    canary_every_s: float = field(default_factory=lambda: _env_float("IDLEMESH_CANARY_EVERY_S", 3600))
+    canary_wait_s: float = 30
+    canary_timeout_s: float = 120
+    canary_slow_ratio: float = 0.7
+    canary_baseline_runs: int = 5
+    canary_min_runs: int = 3
+    # Alerts (S8.7): checked every alert_every_s over the last alert_window_min minutes.
+    alert_every_s: float = 60
+    alert_window_min: int = 15
+    alert_error_min: int = 5            # failed or expired requests, and
+    alert_error_rate: float = 0.2       # at least this share of those that finished
+    alert_silent_min: int = 30          # an active node not heard from for this long
+    alert_crash_count: int = 3          # worker down this many times in the window
+    alert_queue_p95_s: float = 60       # 95th percentile queue wait above this
+    # Fleet scaling (S8.9; site config section `fleet`).
+    fleet_min_active_nodes: int = 1
+    fleet_max_active_nodes: int = 50
+    fleet_warm_standbys: int = 1
+    fleet_windows: list = field(default_factory=list)  # [{"name", "days", "start", "end", "min/max_active_nodes"}]
+    fleet_every_s: float = 15
+    fleet_scale_down_s: float = 300
+    # Federation (S8.10; site config section `federation`). Identity: the control certificate and its key.
+    control_key: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_CONTROL_KEY"))
+    federation_name: str = "coordinator"
+    federation_group: str | None = None
+    federation_peers: list = field(default_factory=list)  # [{"name", "url", "fingerprint"}]
+    forward_after_s: float = 20
+    serve_share: float = 0.5
+    federation_summary_s: float = 30
+    federation_stale_s: float = 90
+    federation_allow_http: bool = False  # tests only: never in a deployment
+    recovery_wait_s: float = 20
+    daily_output_tokens: int = 0
     wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))
     active_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_ACTIVE_DEADLINE_S", 300))
     # Request limits (spec 9.2)
@@ -46,6 +91,8 @@ class Settings:
     heartbeat_unassign_s: float = 15
     # Partition prefetch (FR 30): devices fetch their ranges from the model's origin URL, or from this
     # coordinator ("coordinator"), which suits a LAN or a test.
+    # Where model files live when the runtime has no model directory of its own (replicas, S7.1).
+    model_dir: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_MODEL_DIR"))
     model_source: str = field(default_factory=lambda: os.environ.get("IDLEMESH_MODEL_SOURCE", "origin"))
     prefetch_timeout_s: float = field(default_factory=lambda: _env_float("IDLEMESH_PREFETCH_TIMEOUT_S", 6 * 3600))
     # Prototype-only knobs
@@ -79,6 +126,13 @@ class Settings:
     cluster_min_mbps: float = 100.0
     cluster_max_age_h: float = 72
     cluster_every_s: int = 300
+    # Availability predictor (S6.1; site config section `predictor`).
+    predictor_window_days: float = 28
+    predictor_horizons_min: tuple = (30, 60, 120)
+    predictor_default_horizon_min: int = 60
+    predictor_prior_strength: float = 10.0
+    predictor_every_s: int = 3600
+    predictor_accuracy_every_h: float = 6
 
     @classmethod
     def from_site(cls, site, **overrides) -> "Settings":
@@ -86,12 +140,24 @@ class Settings:
         q, t = site.queue, site.telemetry
         return cls(**{"org_id": site.site.org_id, "site_id": site.site.site_id, "per_member_queue": q.per_user,
                       "group_queue": q.total, "active_generations": q.active_generations,
+                      "rate_per_minute": q.rate_per_minute, "daily_output_tokens": q.daily_output_tokens,
                       "wait_deadline_s": q.wait_deadline_s, "active_deadline_s": q.active_deadline_s,
                       "telemetry_interval_s": t.interval_s, "telemetry_retention_days": t.retention_days,
                       "pseudonymize_nodes": t.pseudonymize_nodes, "idle_after_s": site.idle.idle_after_s,
                       "ramp_s": site.idle.ramp_s, "yield_level": site.idle.yield_level,
                       "max_cpu_fraction": site.contribution.max_cpu_fraction,
                       "contribution_windows": [w.model_dump() for w in site.contribution.windows],
+                      "fleet_min_active_nodes": site.fleet.min_active_nodes,
+                      "fleet_max_active_nodes": site.fleet.max_active_nodes,
+                      "fleet_warm_standbys": site.fleet.warm_standbys,
+                      "fleet_windows": [w.model_dump() for w in site.fleet.windows],
+                      "fleet_scale_down_s": site.fleet.scale_down_after_s,
+                      "federation_name": site.federation.name, "federation_group": site.federation.group_id,
+                      "federation_peers": [p.model_dump() for p in site.federation.peers],
+                      "forward_after_s": site.federation.forward_after_s,
+                      "serve_share": site.federation.serve_share,
+                      "federation_summary_s": site.federation.summary_every_s,
+                      "federation_stale_s": 3 * site.federation.summary_every_s,
                       "cluster_max_rtt_ms": site.clusters.max_rtt_ms, "cluster_min_mbps": site.clusters.min_mbps,
                       "rtt_refresh_h": site.probes.rtt_refresh_h, "rtt_change_pct": site.probes.rtt_change_pct,
                       "bandwidth_every_h": site.probes.bandwidth_every_h,
@@ -99,4 +165,10 @@ class Settings:
                       "off_hours_start": site.probes.off_hours_start, "off_hours_end": site.probes.off_hours_end,
                       "bandwidth_test_mb": site.probes.bandwidth_test_mb,
                       "cluster_max_age_h": site.clusters.max_age_h, "cluster_every_s": site.clusters.recompute_every_s,
+                      "predictor_window_days": site.predictor.window_days,
+                      "predictor_horizons_min": tuple(site.predictor.horizons_min),
+                      "predictor_default_horizon_min": site.predictor.default_horizon_min,
+                      "predictor_prior_strength": site.predictor.prior_strength,
+                      "predictor_every_s": site.predictor.recompute_every_s,
+                      "predictor_accuracy_every_h": site.predictor.accuracy_every_h,
                       **overrides})

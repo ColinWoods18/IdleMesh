@@ -108,10 +108,53 @@ class Clusters(_Strict):
     recompute_every_s: int = Field(300, ge=10, le=86_400)
 
 
+class Predictor(_Strict):
+    """The availability predictor (S6.1): idle probability per node by hour of the week, in the coordinator's
+    local time."""
+    window_days: float = Field(28, gt=0, le=366)        # samples older than this are not used
+    horizons_min: list[int] = Field([30, 60, 120], min_length=1, max_length=8)
+    default_horizon_min: int = Field(60, ge=1)          # what placement asks for
+    prior_strength: float = Field(10.0, ge=0, le=10_000)  # samples' worth of weight given to the node's own rate
+    recompute_every_s: int = Field(3600, ge=60, le=7 * 86_400)
+    accuracy_every_h: float = Field(6, gt=0, le=24 * 7)  # score the last day against an older fit (S6.4)
+
+    @model_validator(mode="after")
+    def _horizons(self):
+        if any(h < 1 or h > 24 * 60 for h in self.horizons_min):
+            raise ValueError("horizons_min are minutes between 1 and 1440")
+        if self.default_horizon_min not in self.horizons_min:
+            raise ValueError("default_horizon_min must be one of horizons_min")
+        return self
+
+
+class FleetWindow(_Strict):
+    """A time of the week with other fleet bounds (S8.9), such as more nodes overnight. In the coordinator's local
+    time; an end before the start runs past midnight."""
+    name: str = Field(min_length=1, max_length=60)
+    days: list[str]
+    start: str
+    end: str
+    min_active_nodes: int | None = Field(None, ge=0)
+    max_active_nodes: int | None = Field(None, ge=1)
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[str]) -> list[str]:
+        return Window._days(v)
+
+    @field_validator("start", "end")
+    @classmethod
+    def _hhmm(cls, v: str) -> str:
+        return Window._hhmm(v)
+
+
 class Fleet(_Strict):
+    """Fleet scaling (S8.9): bounds on the nodes serving autoscaled models' replicas at once."""
     min_active_nodes: int = Field(1, ge=0)
     max_active_nodes: int = Field(50, ge=1)
     warm_standbys: int = Field(1, ge=0)
+    windows: list[FleetWindow] = []
+    scale_down_after_s: int = Field(300, ge=0, le=86_400)
 
     @model_validator(mode="after")
     def _bounds(self):
@@ -120,10 +163,30 @@ class Fleet(_Strict):
         return self
 
 
+class FederationPeer(_Strict):
+    """Another network's coordinator, listed by an administrator: its address and its control certificate's
+    fingerprint, given by that network's administrator (S8.10, D-38)."""
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
+    url: str = Field(pattern=r"^https://")
+    fingerprint: str = Field(min_length=64, max_length=120)
+
+
+class Federation(_Strict):
+    """Federation with other campus networks' coordinators (S8.10). Off while `peers` is empty."""
+    name: str = Field("coordinator", min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
+    group_id: str | None = None          # the group whose deployments serve, and whose requests may be forwarded
+    peers: list[FederationPeer] = []
+    forward_after_s: float = Field(20, ge=0, le=3600)   # forward a request that waited this long here
+    serve_share: float = Field(0.5, gt=0, le=1)          # most of a model's slots that peers together may use
+    summary_every_s: int = Field(30, ge=5, le=600)
+
+
 class Queue(_Strict):
     per_user: int = Field(2, ge=1, le=100)
     total: int = Field(10, ge=1, le=100_000)
     active_generations: int = Field(1, ge=1, le=10_000)
+    rate_per_minute: int = Field(30, ge=1, le=10_000)       # S8.1: requests a user may submit per minute
+    daily_output_tokens: int = Field(0, ge=0)               # S8.1: output tokens a user may use per UTC day; 0 = none
     wait_deadline_s: float = Field(600, gt=0)
     active_deadline_s: float = Field(300, gt=0)
 
@@ -136,8 +199,10 @@ class SiteConfig(_Strict):
     contribution: Contribution = Contribution()
     probes: Probes = Probes()
     clusters: Clusters = Clusters()
+    predictor: Predictor = Predictor()
     fleet: Fleet = Fleet()
     queue: Queue = Queue()
+    federation: Federation = Federation()
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."
 

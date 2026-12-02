@@ -12,6 +12,7 @@ after which `login` signs in again.
   python scripts/pilot.py policy "Ubuntu VM" --pause      owner controls: --pause, --resume, --cap-gb N,
                                                           --allow-battery (the agent's own limits still apply)
   python scripts/pilot.py deploy                plan, prefetch, and load the test model on all devices
+  python scripts/pilot.py deploy --route replica --replicas 2    whole-model replicas on two nodes (S7.1)
   python scripts/pilot.py status                current deployment, prefetch progress, and stage layout
   python scripts/pilot.py network               subnets, clusters, and each link's RTT and tested bandwidth (S5)
   python scripts/pilot.py bandwidth-test "Ubuntu VM"      test one device's link to the coordinator now (S5.2)
@@ -242,8 +243,12 @@ def cmd_deploy(a) -> None:
     c, gid = client(state), state["group_id"]
     c.timeout = httpx.Timeout(900)
     t0 = time.time()
-    r = c.post(f"/api/v1/groups/{gid}/deployment", json={"model": a.model, "require_all": not a.allow_subset,
-                                                          "prefetch": not a.no_prefetch})
+    body = {"model": a.model, "route": a.route}
+    if a.route == "replica":
+        body["replicas"] = a.replicas
+    else:
+        body |= {"require_all": not a.allow_subset, "prefetch": not a.no_prefetch}
+    r = c.post(f"/api/v1/groups/{gid}/deployment", json=body)
     body = check(r)
     print(f"deployment {body['deployment_id']}: {body['state']}")
     show_stages(body.get("explanation", {}))
@@ -369,6 +374,9 @@ def main() -> None:
     d.add_argument("--no-prefetch", action="store_true")
     d.add_argument("--allow-subset", action="store_true", help="let the planner leave devices out")
     d.add_argument("--timeout", type=float, default=3600)
+    d.add_argument("--route", choices=["split", "replica", "auto"], default="split",
+                   help="split (the pilot's default), whole-model replicas on nodes (S7.1), or let the router choose")
+    d.add_argument("--replicas", type=int, default=1, help="with --route replica: how many nodes get a copy")
     sub.add_parser("status")
     sub.add_parser("network")
     bt = sub.add_parser("bandwidth-test")

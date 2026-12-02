@@ -210,6 +210,7 @@ def test_worker_failure_is_never_reported_as_success(client, group, deployed, ru
 
 
 def test_device_loss_marks_deployment_unavailable(client, group, deployed, runtime, reference_devices):
+    client.app.state.settings.split_reload = False  # the loss alone; test_standby.py covers the replacement (S8.4)
     runtime.token_delay_s = 0.1
     alice, gid = group["alice"], group["group"]["group_id"]
     admitted = alice.post("/api/v1/requests", json=ask("during loss")).json()

@@ -108,7 +108,10 @@ pub type Seen = Arc<Mutex<Option<String>>>;
 /// Returns the client and the slot where the verifier records the full fingerprint it accepted.
 pub fn client(coordinator: &str, fingerprint: Option<&str>, connect: Duration, total: Duration)
               -> Result<(reqwest::blocking::Client, Seen), String> {
-    let builder = reqwest::blocking::Client::builder().connect_timeout(connect).timeout(total);
+    // Keep-alive probes find a connection that died silently (a Wi-Fi drop, a sleeping router); idle
+    // connections are dropped before the coordinator's own keep-alive (30 s) closes them under us.
+    let builder = reqwest::blocking::Client::builder().connect_timeout(connect).timeout(total)
+        .tcp_keepalive(Duration::from_secs(15)).pool_idle_timeout(Duration::from_secs(20));
     if coordinator.starts_with("http://") {
         if !is_loopback_url(coordinator) {
             return Err("refusing plain HTTP to a coordinator on the network: the device token would travel in \
@@ -135,6 +138,50 @@ pub fn client(coordinator: &str, fingerprint: Option<&str>, connect: Duration, t
         .with_no_client_auth();
     let c = builder.use_preconfigured_tls(tls).build().map_err(|e| e.to_string())?;
     Ok((c, seen))
+}
+
+/// An error and every cause under it, "outer: inner: ...". reqwest's own message is only "error sending
+/// request for url (...)"; the cause (refused, timed out, no route to host, a TLS failure) is what diagnoses a
+/// node remotely (D-11). Causes that only repeat the text before them are left out.
+pub fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(c) = cur {
+        let s = c.to_string();
+        if !out.contains(&s) {
+            out.push_str(": ");
+            out.push_str(&s);
+        }
+        cur = c.source();
+    }
+    out
+}
+
+/// When to replace the control client after failed heartbeats. On 2026-12-01 a MacBook on Wi-Fi failed every
+/// heartbeat for minutes while new connections from the same machine worked, until the agent restarted.
+/// A new client (new connection pool, new TLS session) after `AFTER` failures in a row does what that
+/// restart did, without one.
+#[derive(Default)]
+pub struct Reconnect {
+    failures: u32,
+}
+
+impl Reconnect {
+    pub const AFTER: u32 = 2;
+
+    pub fn ok(&mut self) {
+        self.failures = 0;
+    }
+
+    /// Record a failed heartbeat; true when the client should be replaced now.
+    pub fn failed(&mut self) -> bool {
+        self.failures += 1;
+        if self.failures >= Self::AFTER {
+            self.failures = 0;
+            return true;
+        }
+        false
+    }
 }
 
 /// The coordinator's own handling time from a `Server-Timing: app;dur=<ms>` header, or 0 if absent.
@@ -182,6 +229,38 @@ impl RttWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_after_two_failures_in_a_row_only() {
+        let mut r = Reconnect::default();
+        assert!(!r.failed());
+        r.ok(); // a success in between starts the count again
+        assert!(!r.failed());
+        assert!(r.failed());
+        assert!(!r.failed()); // counting starts again with the new client
+        assert!(r.failed());
+    }
+
+    #[derive(Debug)]
+    struct E(&'static str, Option<Box<E>>);
+    impl std::fmt::Display for E {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for E {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|e| e as _)
+        }
+    }
+
+    #[test]
+    fn error_chain_shows_every_cause_once() {
+        let e = E("error sending request", Some(Box::new(E("client error (Connect)", Some(Box::new(
+            E("No route to host (os error 65)", Some(Box::new(E("No route to host (os error 65)", None))))))))));
+        assert_eq!(error_chain(&e),
+                   "error sending request: client error (Connect): No route to host (os error 65)");
+    }
 
     #[test]
     fn heartbeat_rtt_excludes_server_time_and_outliers() {

@@ -160,8 +160,10 @@ class LlamaCppRuntime:
         port, key = _free_port(), secrets.token_urlsafe(24)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / f"{deployment_id}.log"
+        slots = int((placement.get("policy") or {}).get("active_sequences") or 1)  # S8.1: one per planned sequence
+        ctx = int(placement["model"].get("max_context_tokens", 4096))
         args = [str(self.bin / "llama-server"), "-m", str(path), "--host", "127.0.0.1", "--port", str(port),
-                "--api-key", key, "-c", str(placement["model"].get("max_context_tokens", 4096)), "-np", "1",
+                "--api-key", key, "-c", str(ctx * slots), "-np", str(slots),
                 "--no-webui", "-lv", "4", "-fit", "off", "-ngl", "999"]
         if rpc:  # must precede -dev: llama-server registers RPC devices when it parses --rpc
             args += ["--rpc", ",".join(rpc)]
@@ -246,30 +248,43 @@ class LlamaCppRuntime:
         dep = self._deployments.get(deployment_id)
         if not dep or dep["proc"].poll() is not None:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The inference server is not running.")
-        body = {"messages": messages, "max_tokens": max_tokens, "stream": True, "temperature": 0,
-                "cache_prompt": False}
-        if seed is not None:
-            body["seed"] = seed
-        try:
-            async with dep["client"].stream("POST", "/v1/chat/completions", json=body) as resp:
-                if resp.status_code != 200:
-                    raise RuntimeFailure("BACKEND_ERROR", f"Inference server returned {resp.status_code}.")
-                async for line in resp.aiter_lines():
-                    if cancel.is_set():
-                        raise Cancelled()
-                    if not line.startswith("data: ") or line == "data: [DONE]":
-                        continue
-                    chunk = json.loads(line[6:])
-                    for choice in chunk.get("choices", []):
-                        piece = (choice.get("delta") or {}).get("content")
-                        if piece:
-                            result.completion_tokens += 1
-                            yield piece
-                        if choice.get("finish_reason"):
-                            result.finish_reason = "length" if choice["finish_reason"] == "length" else "stop"
-        except (httpx.HTTPError, json.JSONDecodeError):
-            raise RuntimeFailure("WORKER_LOST", "The inference server or a required device stopped responding.")
-        if cancel.is_set():
-            raise Cancelled()
-        if result.finish_reason is None:
-            raise RuntimeFailure("WORKER_LOST", "Generation ended without a finish reason.")
+        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result):
+            yield piece
+
+
+TIMING_KEYS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "predicted_per_token_ms", "cache_n")
+
+
+async def stream_chat(client: httpx.AsyncClient, messages, max_tokens, seed, cancel: asyncio.Event,
+                      result: Generation):
+    """Stream one chat completion from a llama-server (the split head, or a replica on a node, S7.1). Fills
+    `result`, including llama-server's own timings when it sends them (S7.6)."""
+    body = {"messages": messages, "max_tokens": max_tokens, "stream": True, "temperature": 0,
+            "cache_prompt": False, "timings_per_token": False}
+    if seed is not None:
+        body["seed"] = seed
+    try:
+        async with client.stream("POST", "/v1/chat/completions", json=body) as resp:
+            if resp.status_code != 200:
+                raise RuntimeFailure("BACKEND_ERROR", f"Inference server returned {resp.status_code}.")
+            async for line in resp.aiter_lines():
+                if cancel.is_set():
+                    raise Cancelled()
+                if not line.startswith("data: ") or line == "data: [DONE]":
+                    continue
+                chunk = json.loads(line[6:])
+                if isinstance(chunk.get("timings"), dict):
+                    result.timings = {k: chunk["timings"][k] for k in TIMING_KEYS if k in chunk["timings"]}
+                for choice in chunk.get("choices", []):
+                    piece = (choice.get("delta") or {}).get("content")
+                    if piece:
+                        result.completion_tokens += 1
+                        yield piece
+                    if choice.get("finish_reason"):
+                        result.finish_reason = "length" if choice["finish_reason"] == "length" else "stop"
+    except (httpx.HTTPError, json.JSONDecodeError):
+        raise RuntimeFailure("WORKER_LOST", "The inference server or a required device stopped responding.")
+    if cancel.is_set():
+        raise Cancelled()
+    if result.finish_reason is None:
+        raise RuntimeFailure("WORKER_LOST", "Generation ended without a finish reason.")

@@ -4,6 +4,18 @@
       "Capabilities": {
         "additionalProperties": false,
         "properties": {
+          "agent_version": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
           "allocatable_bytes": {
             "minimum": 0.0,
             "title": "Allocatable Bytes",
@@ -446,6 +458,11 @@
       "DeploymentIn": {
         "additionalProperties": false,
         "properties": {
+          "autoscale": {
+            "default": false,
+            "title": "Autoscale",
+            "type": "boolean"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -455,9 +472,43 @@
             "title": "Prefetch",
             "type": "boolean"
           },
+          "replace": {
+            "default": true,
+            "title": "Replace",
+            "type": "boolean"
+          },
+          "replicas": {
+            "default": 1,
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Replicas",
+            "type": "integer"
+          },
           "require_all": {
             "default": false,
             "title": "Require All",
+            "type": "boolean"
+          },
+          "route": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "replica",
+              "split"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "slots": {
+            "default": 1,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Slots",
+            "type": "integer"
+          },
+          "standby": {
+            "default": false,
+            "title": "Standby",
             "type": "boolean"
           }
         },
@@ -938,6 +989,16 @@
               }
             ]
           },
+          "replica": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplicaStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "telemetry": {
             "anyOf": [
               {
@@ -1229,6 +1290,63 @@
           "content"
         ],
         "title": "MessageIn",
+        "type": "object"
+      },
+      "ModelAddIn": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_license": {
+            "default": false,
+            "title": "Accept License",
+            "type": "boolean"
+          },
+          "license": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "license_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Url"
+          },
+          "name": {
+            "maxLength": 64,
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "source": {
+            "maxLength": 500,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "license"
+        ],
+        "title": "ModelAddIn",
         "type": "object"
       },
       "NetEdgeRecord": {
@@ -1618,6 +1736,44 @@
         "title": "RedeemIn",
         "type": "object"
       },
+      "ReplicaStatus": {
+        "additionalProperties": false,
+        "description": "The download of a replica's model (S7.1).",
+        "properties": {
+          "deployment_id": {
+            "maxLength": 64,
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "state": {
+            "enum": [
+              "fetching",
+              "ready",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id",
+          "state"
+        ],
+        "title": "ReplicaStatus",
+        "type": "object"
+      },
       "RequestIn": {
         "additionalProperties": false,
         "properties": {
@@ -1884,10 +2040,27 @@
       "WorkerStatus": {
         "additionalProperties": false,
         "properties": {
+          "can_replica": {
+            "default": false,
+            "title": "Can Replica",
+            "type": "boolean"
+          },
           "cap_kills": {
             "minimum": 0.0,
             "title": "Cap Kills",
             "type": "integer"
+          },
+          "deployment_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
           },
           "endpoint": {
             "maxLength": 100,
@@ -1905,6 +2078,15 @@
               }
             ],
             "title": "Last Stop Reason"
+          },
+          "mode": {
+            "default": "rpc",
+            "enum": [
+              "rpc",
+              "replica"
+            ],
+            "title": "Mode",
+            "type": "string"
           },
           "peak_rss_bytes": {
             "minimum": 0.0,
@@ -1953,6 +2135,123 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/chat": {
+      "post": {
+        "operationId": "chat_api_chat_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Chat",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/generate": {
+      "post": {
+        "operationId": "generate_api_generate_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Generate",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/ps": {
+      "get": {
+        "description": "Models with a ready deployment now (replicas or split).",
+        "operationId": "ps_api_ps_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ps",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/pull": {
+      "post": {
+        "description": "Succeeds for a model the group has; follows an add in progress; refuses anything not accepted (D-10).",
+        "operationId": "pull_api_pull_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pull",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/show": {
+      "post": {
+        "operationId": "show_api_show_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Show",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
+    "/api/tags": {
+      "get": {
+        "description": "Models the group can use: its own (S7.5) and the catalog's real ones.",
+        "operationId": "tags_api_tags_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tags",
+        "tags": [
+          "ollama"
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login_api_v1_auth_login_post",
@@ -2680,6 +2979,47 @@
         ]
       }
     },
+    "/api/v1/devices/{device_id}/replica-model": {
+      "get": {
+        "description": "The whole model file of this device's replica (S7.1), over the pinned channel, to that device only.",
+        "operationId": "replica_model_api_v1_devices__device_id__replica_model_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replica Model",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/v1/devices/{device_id}/telemetry": {
       "post": {
         "description": "Idle samples, state changes, health and error counts from an agent's on-disk buffer (S2.3, S2.4,\nS3.5). Repeats are ignored. Each record kind needs its own consent: idle data or diagnostics.",
@@ -2731,6 +3071,26 @@
         ]
       }
     },
+    "/api/v1/federation": {
+      "get": {
+        "description": "This coordinator's federation identity (to give to a peer's administrator) and each peer's state.\nAdministrators only.",
+        "operationId": "fed_status_api_v1_federation_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Fed Status",
+        "tags": [
+          "federation"
+        ]
+      }
+    },
     "/api/v1/groups": {
       "post": {
         "description": "Local bootstrap only: the coordinator host creates the group (FR 01).",
@@ -2768,6 +3128,215 @@
         "summary": "Create Group",
         "tags": [
           "groups"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/alerts": {
+      "get": {
+        "description": "Alerts, critical first then newest (S8.7). state: active (open or acknowledged, the default), open,\nacknowledged or resolved. Group administrators only.",
+        "operationId": "list_alerts_api_v1_groups__group_id__alerts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Alerts",
+        "tags": [
+          "alerts"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/alerts/{alert_id}/acknowledge": {
+      "post": {
+        "description": "Record that an administrator has seen an alert. It stays listed until its condition clears.",
+        "operationId": "acknowledge_api_v1_groups__group_id__alerts__alert_id__acknowledge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "title": "Alert Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge",
+        "tags": [
+          "alerts"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/canaries/references": {
+      "delete": {
+        "description": "Forget the reference outputs (all, or one model's): the next run of each setup becomes its reference.\nFor after a deliberate change that alters output, such as a new llama.cpp build with the same digest.",
+        "operationId": "canary_reset_api_v1_groups__group_id__canaries_references_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Canary Reset",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/canaries/run": {
+      "post": {
+        "description": "Run the canaries on this group's deployments now and return the results (S8.6). Administrators only.",
+        "operationId": "canary_run_api_v1_groups__group_id__canaries_run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Canary Run",
+        "tags": [
+          "metrics"
         ]
       }
     },
@@ -2895,6 +3464,72 @@
           }
         },
         "summary": "List Devices",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/devices/{device_id}/availability": {
+      "get": {
+        "description": "How likely a device is to stay idle (S6.1): the estimate for now, in its current state, and for each\nhour of the week (Monday 00:00 first, coordinator local time). Group administrators only.",
+        "operationId": "availability_api_v1_groups__group_id__devices__device_id__availability_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "horizon_min",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Horizon Min"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Availability",
         "tags": [
           "devices"
         ]
@@ -3332,6 +3967,97 @@
         ]
       }
     },
+    "/api/v1/groups/{group_id}/fleet": {
+      "get": {
+        "description": "Fleet bounds now (with the window that set them), each autoscaled model's demand, need and replicas,\nthe active nodes, and node-hours today (UTC). Group administrators only.",
+        "operationId": "fleet_status_api_v1_groups__group_id__fleet_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fleet Status",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/fleet/autoscale/{model}": {
+      "delete": {
+        "description": "Stop scaling a model: its replicas stay as they are.",
+        "operationId": "autoscale_off_api_v1_groups__group_id__fleet_autoscale__model__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "title": "Model",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autoscale Off",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
     "/api/v1/groups/{group_id}/invites": {
       "post": {
         "operationId": "create_invite_api_v1_groups__group_id__invites_post",
@@ -3508,6 +4234,188 @@
         "summary": "Remove Member",
         "tags": [
           "groups"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/models": {
+      "get": {
+        "description": "The models this group can deploy: its own (S7.5) and the catalog's, with any add in progress.",
+        "operationId": "list_models_api_v1_groups__group_id__models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Models",
+        "tags": [
+          "models"
+        ]
+      },
+      "post": {
+        "description": "Add a model (D-10). Refused, showing the licence, unless `accept_license` is true.",
+        "operationId": "add_model_api_v1_groups__group_id__models_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelAddIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/models/{name}": {
+      "delete": {
+        "description": "Stop offering a model. Running deployments keep it until they are replaced; the file stays.",
+        "operationId": "remove_model_api_v1_groups__group_id__models__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Model",
+        "tags": [
+          "models"
+        ]
+      },
+      "get": {
+        "operationId": "get_model_api_v1_groups__group_id__models__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Model",
+        "tags": [
+          "models"
         ]
       }
     },
@@ -3713,6 +4621,184 @@
         ]
       }
     },
+    "/api/v1/metrics/alerts": {
+      "get": {
+        "description": "Alerts active now or raised in the range, for the dashboard (S8.7).",
+        "operationId": "metrics_alerts_api_v1_metrics_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Alerts",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/canaries": {
+      "get": {
+        "description": "The newest canary of each prompt on each deployment (S8.6).",
+        "operationId": "metrics_canaries_api_v1_metrics_canaries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Metrics Canaries",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/canary-runs": {
+      "get": {
+        "description": "Canary runs, newest first, with drifted output kept for diagnosis (S8.6).",
+        "operationId": "metrics_canary_runs_api_v1_metrics_canary_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Canary Runs",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
     "/api/v1/metrics/crashes": {
       "get": {
         "description": "Agent and worker crash reports (S4.3) from the group's nodes, newest first.",
@@ -3782,6 +4868,90 @@
           }
         },
         "summary": "Metrics Crashes",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/departures": {
+      "get": {
+        "description": "Deployments leaving service by kind per bucket (S8.5).",
+        "operationId": "metrics_departures_api_v1_metrics_departures_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bucket_min",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "title": "Bucket Min",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Departures",
         "tags": [
           "metrics"
         ]
@@ -3882,6 +5052,196 @@
           }
         },
         "summary": "Metrics Errors",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/federation": {
+      "get": {
+        "description": "Per peer: requests and tokens this network sent there, and served here for it (S8.10).",
+        "operationId": "metrics_federation_api_v1_metrics_federation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Federation",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/fleet": {
+      "get": {
+        "description": "Active node-hours and the peak number of active nodes, per hour (S8.9).",
+        "operationId": "metrics_fleet_api_v1_metrics_fleet_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Fleet",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/fleet-events": {
+      "get": {
+        "description": "Scale-ups and scale-downs, newest first (S8.9).",
+        "operationId": "metrics_fleet_events_api_v1_metrics_fleet_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Fleet Events",
         "tags": [
           "metrics"
         ]
@@ -4046,6 +5406,248 @@
           }
         },
         "summary": "Metrics Idle Heatmap",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/inference": {
+      "get": {
+        "description": "Request latency percentiles per time bucket, model and route (S7.6).",
+        "operationId": "metrics_inference_api_v1_metrics_inference_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "title": "Hours",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bucket_min",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "title": "Bucket Min",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Inference",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/inference-events": {
+      "get": {
+        "description": "The newest per-request performance records (S7.6), with no prompt or reply text.",
+        "operationId": "metrics_inference_events_api_v1_metrics_inference_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "title": "Hours",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Inference Events",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/inference-summary": {
+      "get": {
+        "description": "Per model and route over the range: outcomes, p50/p95/p99, and the prediction error (S7.6).",
+        "operationId": "metrics_inference_summary_api_v1_metrics_inference_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Inference Summary",
         "tags": [
           "metrics"
         ]
@@ -4218,6 +5820,254 @@
           }
         },
         "summary": "Metrics Nodes",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/predictor-accuracy": {
+      "get": {
+        "description": "Predicted against actual staying idle, over time (S6.4); the fleet is the node named \"fleet\".",
+        "operationId": "metrics_predictor_accuracy_api_v1_metrics_predictor_accuracy_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 336,
+              "title": "Hours",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "horizon_min",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Horizon Min"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Predictor Accuracy",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/recoveries": {
+      "get": {
+        "description": "The newest moves of requests between deployments (S8.5).",
+        "operationId": "metrics_recoveries_api_v1_metrics_recoveries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Recoveries",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/recovery-summary": {
+      "get": {
+        "description": "Moves by kind: moved, gave up, wait percentiles, lost tokens, re-runs (S8.5).",
+        "operationId": "metrics_recovery_summary_api_v1_metrics_recovery_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "title": "Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metrics Recovery Summary",
         "tags": [
           "metrics"
         ]
@@ -4454,6 +6304,26 @@
         "summary": "Events",
         "tags": [
           "requests"
+        ]
+      }
+    },
+    "/api/version": {
+      "get": {
+        "description": "Ollama clients ask for this first. It reveals nothing about the group.",
+        "operationId": "version_api_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Version",
+        "tags": [
+          "ollama"
         ]
       }
     },

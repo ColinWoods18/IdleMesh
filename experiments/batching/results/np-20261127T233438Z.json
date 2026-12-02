@@ -1,0 +1,290 @@
+{
+  "meta": {
+    "machine": "dev PC",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "threads": 4,
+    "model": "qwen2.5-0.5b-instruct-q8_0.gguf",
+    "tokens_each": 64,
+    "ctx_per_slot": 1024,
+    "utc": "20261127T233438Z"
+  },
+  "rounds": [
+    {
+      "np": 1,
+      "requests": 1,
+      "tokens_each": 64,
+      "wall_s": 1.329,
+      "aggregate_tokens_per_s": 48.15,
+      "per_request_tokens_per_s_median": 51.02,
+      "ttft_ms_median": 93.1,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 93.1,
+          "seconds": 1.329,
+          "decode_tps": 51.02
+        }
+      ],
+      "mode": "node"
+    },
+    {
+      "np": 2,
+      "requests": 2,
+      "tokens_each": 64,
+      "wall_s": 1.868,
+      "aggregate_tokens_per_s": 68.51,
+      "per_request_tokens_per_s_median": 37.42,
+      "ttft_ms_median": 181.05,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 181.1,
+          "seconds": 1.867,
+          "decode_tps": 37.42
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 181.0,
+          "seconds": 1.867,
+          "decode_tps": 37.43
+        }
+      ],
+      "mode": "node"
+    },
+    {
+      "np": 4,
+      "requests": 4,
+      "tokens_each": 64,
+      "wall_s": 2.78,
+      "aggregate_tokens_per_s": 92.09,
+      "per_request_tokens_per_s_median": 26.02,
+      "ttft_ms_median": 350.25,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 106.5,
+          "seconds": 2.737,
+          "decode_tps": 23.96
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 353.5,
+          "seconds": 2.777,
+          "decode_tps": 26.02
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 350.3,
+          "seconds": 2.774,
+          "decode_tps": 26.03
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 350.2,
+          "seconds": 2.774,
+          "decode_tps": 26.03
+        }
+      ],
+      "mode": "node"
+    },
+    {
+      "np": 8,
+      "requests": 8,
+      "tokens_each": 64,
+      "wall_s": 4.795,
+      "aggregate_tokens_per_s": 106.77,
+      "per_request_tokens_per_s_median": 15.54,
+      "ttft_ms_median": 728.7,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 119.4,
+          "seconds": 4.721,
+          "decode_tps": 13.7
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 733.1,
+          "seconds": 4.791,
+          "decode_tps": 15.54
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 733.0,
+          "seconds": 4.792,
+          "decode_tps": 15.54
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 728.3,
+          "seconds": 4.785,
+          "decode_tps": 15.54
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 730.8,
+          "seconds": 4.789,
+          "decode_tps": 15.55
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 727.1,
+          "seconds": 4.785,
+          "decode_tps": 15.54
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 725.3,
+          "seconds": 4.783,
+          "decode_tps": 15.54
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 729.1,
+          "seconds": 4.787,
+          "decode_tps": 15.55
+        }
+      ],
+      "mode": "node"
+    },
+    {
+      "np": 1,
+      "requests": 1,
+      "tokens_each": 64,
+      "wall_s": 1.443,
+      "aggregate_tokens_per_s": 44.37,
+      "per_request_tokens_per_s_median": 46.97,
+      "ttft_ms_median": 98.5,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 98.5,
+          "seconds": 1.442,
+          "decode_tps": 46.97
+        }
+      ],
+      "mode": "rpc"
+    },
+    {
+      "np": 2,
+      "requests": 2,
+      "tokens_each": 64,
+      "wall_s": 1.945,
+      "aggregate_tokens_per_s": 65.81,
+      "per_request_tokens_per_s_median": 35.88,
+      "ttft_ms_median": 185.39999999999998,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 185.2,
+          "seconds": 1.944,
+          "decode_tps": 35.87
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 185.6,
+          "seconds": 1.944,
+          "decode_tps": 35.89
+        }
+      ],
+      "mode": "rpc"
+    },
+    {
+      "np": 4,
+      "requests": 4,
+      "tokens_each": 64,
+      "wall_s": 2.916,
+      "aggregate_tokens_per_s": 87.79,
+      "per_request_tokens_per_s_median": 24.06,
+      "ttft_ms_median": 271.1,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 169.1,
+          "seconds": 2.876,
+          "decode_tps": 23.29
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 169.3,
+          "seconds": 2.877,
+          "decode_tps": 23.29
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 374.9,
+          "seconds": 2.914,
+          "decode_tps": 24.83
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 372.9,
+          "seconds": 2.912,
+          "decode_tps": 24.83
+        }
+      ],
+      "mode": "rpc"
+    },
+    {
+      "np": 8,
+      "requests": 8,
+      "tokens_each": 64,
+      "wall_s": 5.185,
+      "aggregate_tokens_per_s": 98.75,
+      "per_request_tokens_per_s_median": 14.09,
+      "ttft_ms_median": 702.4,
+      "runs": [
+        {
+          "tokens": 64,
+          "ttft_ms": 275.0,
+          "seconds": 5.125,
+          "decode_tps": 12.99
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 275.1,
+          "seconds": 5.126,
+          "decode_tps": 13.0
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 276.3,
+          "seconds": 5.125,
+          "decode_tps": 13.0
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 705.8,
+          "seconds": 5.18,
+          "decode_tps": 14.1
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 702.4,
+          "seconds": 5.176,
+          "decode_tps": 14.09
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 705.3,
+          "seconds": 5.178,
+          "decode_tps": 14.1
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 702.4,
+          "seconds": 5.175,
+          "decode_tps": 14.09
+        },
+        {
+          "tokens": 64,
+          "ttft_ms": 704.8,
+          "seconds": 5.177,
+          "decode_tps": 14.1
+        }
+      ],
+      "mode": "rpc"
+    }
+  ]
+}

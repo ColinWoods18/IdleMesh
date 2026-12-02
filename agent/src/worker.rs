@@ -54,6 +54,25 @@ impl WorkerConfig {
     }
 }
 
+/// What the worker process is (S7.1, D-31): a llama.cpp RPC stage of a split model, or a whole-model
+/// llama-server replica. Both listen on the same loopback port, behind the same tunnel.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mode {
+    Rpc,
+    Replica(ReplicaRun),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplicaRun {
+    pub deployment_id: String,
+    pub server_bin: PathBuf,
+    pub model: PathBuf,
+    /// Reaches llama-server through LLAMA_API_KEY, never the command line (other local users can read that).
+    pub api_key: String,
+    pub ctx: u32,
+    pub slots: u32,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Decision {
     Start,
@@ -171,6 +190,7 @@ mod win_job {
 
 pub struct Worker {
     cfg: WorkerConfig,
+    mode: Mode,
     child: Option<Child>,
     os_limit: Option<OsLimit>,
     sys: System,
@@ -190,6 +210,9 @@ pub struct Worker {
     crash: Option<(String, Vec<String>)>,
     /// CPU priority currently set on the running worker (S4.9).
     priority: Option<Priority>,
+    /// Duty cycling and the core limit while the worker runs (S7.8); None until enabled.
+    throttle: Option<crate::throttle::Throttle>,
+    cores: Option<usize>,
     /// After a crash, no restart before this time (doubling backoff, so a worker that dies at start does not
     /// restart four times a second and flood the node with crash reports).
     restart_after: Option<std::time::Instant>,
@@ -271,9 +294,9 @@ fn set_priority(pid: u32, current: Option<Priority>, want: Priority) -> Result<P
 
 impl Worker {
     pub fn new(cfg: WorkerConfig) -> Self {
-        Worker { cfg, child: None, os_limit: None, sys: System::new(), rss: 0, peak_rss: 0, cap_kills: 0, restarts: 0, last_stop: None,
+        Worker { cfg, mode: Mode::Rpc, child: None, os_limit: None, sys: System::new(), rss: 0, peak_rss: 0, cap_kills: 0, restarts: 0, last_stop: None,
                  blocked_below: None, tail: Arc::new(Mutex::new(VecDeque::new())), stopping: false, crash: None,
-                 priority: None, restart_after: None, backoff: BACKOFF_MIN, started_at: None }
+                 priority: None, throttle: None, cores: None, restart_after: None, backoff: BACKOFF_MIN, started_at: None }
     }
 
     /// The worker's last unexpected exit, once.
@@ -290,9 +313,50 @@ impl Worker {
         self.cfg.threads
     }
 
-    /// Apply a contribution level to the running worker's CPU priority (S4.9). Returns the priority now in force.
+    /// Switch what the worker runs (S7.1). A running worker of the other mode is stopped now; the next tick
+    /// starts the new one if contribution allows, without waiting out a crash backoff.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if self.mode == mode {
+            return;
+        }
+        let what = match &mode {
+            Mode::Rpc => "rpc-server (split stage)".to_string(),
+            Mode::Replica(r) => format!("llama-server replica of deployment {}", r.deployment_id),
+        };
+        if self.child.is_some() {
+            self.halt(&format!("switching to {what}"));
+        }
+        info!("worker mode: {what}");
+        self.mode = mode;
+        self.restart_after = None;
+        self.backoff = BACKOFF_MIN;
+    }
+
+    /// Throttle the worker at run time from now on (S7.8): duty cycling below `throttle::DUTY_BELOW`, and its CPU
+    /// affinity following the level.
+    pub fn enable_throttle(&mut self) {
+        self.throttle.get_or_insert_with(crate::throttle::Throttle::start);
+    }
+
+    /// Apply a contribution level to the running worker: CPU priority (S4.9), and with the throttle enabled the
+    /// share of time it runs and the cores it may use (S7.8). Returns the priority now in force.
     pub fn apply_level(&mut self, level: f64) -> Option<Priority> {
         let want = Priority::for_level(level);
+        let pid = self.child.as_ref().map(|c| c.id());
+        if let Some(t) = &self.throttle {
+            t.set(pid, crate::throttle::duty_for(level));
+            if let Some(pid) = pid {
+                let total = std::thread::available_parallelism().map_or(1, |n| n.get());
+                let cores = ((total as f64 * level).ceil() as usize).clamp(1, total);
+                if self.cores != Some(cores) {
+                    match crate::throttle::limit_cores(pid, cores) {
+                        Ok(()) => debug!(cores, level, "worker limited to {cores} of {total} cores"),
+                        Err(e) => debug!("cannot limit the worker's cores: {e}"),
+                    }
+                    self.cores = Some(cores);
+                }
+            }
+        }
         let child = self.child.as_ref()?;
         if self.priority == Some(want) {
             return self.priority;
@@ -396,11 +460,11 @@ impl Worker {
     /// Forward the worker's output to the log (tagged with the node, deployment and requests) and keep
     /// the last lines for exit reports. rpc-server handles tensors only, never prompt text.
     fn capture(&self, child: &mut Child) {
-        fn pump(stream: impl Read + Send + 'static, tail: Arc<Mutex<VecDeque<String>>>) {
+        fn pump(stream: impl Read + Send + 'static, tail: Arc<Mutex<VecDeque<String>>>, label: &'static str) {
             std::thread::spawn(move || {
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     let line: String = line.chars().take(500).collect();
-                    debug!(target: "idlemesh_agent::worker_output", source = "rpc-server", "{line}");
+                    debug!(target: "idlemesh_agent::worker_output", source = label, "{line}");
                     if let Ok(mut t) = tail.lock() {
                         if t.len() == TAIL_LINES {
                             t.pop_front();
@@ -413,21 +477,28 @@ impl Worker {
         if let Ok(mut t) = self.tail.lock() {
             t.clear();
         }
+        let label = match self.mode { Mode::Rpc => "rpc-server", Mode::Replica(_) => "llama-server" };
         if let Some(out) = child.stdout.take() {
-            pump(out, self.tail.clone());
+            pump(out, self.tail.clone(), label);
         }
         if let Some(err) = child.stderr.take() {
-            pump(err, self.tail.clone());
+            pump(err, self.tail.clone(), label);
         }
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.cfg.bin);
-        cmd.args(["-H", &self.cfg.host, "-p", &self.cfg.port.to_string(), "-d", "CPU", "-t",
-                  &self.cfg.threads.to_string()]);
-        if let Some(dir) = &self.cfg.cache_dir {
-            cmd.arg("-c").env("LLAMA_CACHE", dir);
-        }
+        let mut cmd = match &self.mode {
+            Mode::Rpc => {
+                let mut cmd = Command::new(&self.cfg.bin);
+                cmd.args(["-H", &self.cfg.host, "-p", &self.cfg.port.to_string(), "-d", "CPU", "-t",
+                          &self.cfg.threads.to_string()]);
+                if let Some(dir) = &self.cfg.cache_dir {
+                    cmd.arg("-c").env("LLAMA_CACHE", dir);
+                }
+                cmd
+            }
+            Mode::Replica(r) => replica_command(r, &self.cfg.host, self.cfg.port, self.cfg.threads),
+        };
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         cmd
     }
@@ -440,14 +511,24 @@ impl Worker {
         }
         self.os_limit = None;
         self.priority = None;
+        self.cores = None;
+        if let Some(t) = &self.throttle {
+            t.set(None, 1.0);
+        }
         self.rss = 0;
         self.last_stop = Some(reason.to_string());
     }
 
     pub fn status(&mut self) -> serde_json::Value {
         let running = self.running();
+        let (mode, deployment) = match &self.mode {
+            Mode::Rpc => ("rpc", None),
+            Mode::Replica(r) => ("replica", Some(r.deployment_id.clone())),
+        };
         serde_json::json!({
             "state": if running { "running" } else { "stopped" },
+            "mode": mode,
+            "deployment_id": deployment,
             "endpoint": self.cfg.advertise,
             "transport": self.cfg.transport,
             "rss_bytes": if running { self.rss } else { 0 },
@@ -456,6 +537,17 @@ impl Worker {
             "last_stop_reason": self.last_stop.as_deref().map(|s| s.chars().take(200).collect::<String>()),
         })
     }
+}
+
+/// llama-server for a whole-model replica: loopback only, the deployment's key from the environment, every layer
+/// offloaded where a GPU backend exists, and no web UI. Default verbosity, so prompts never reach the log.
+pub fn replica_command(r: &ReplicaRun, host: &str, port: u16, threads: u32) -> Command {
+    let mut cmd = Command::new(&r.server_bin);
+    cmd.arg("-m").arg(&r.model)
+        .args(["--host", host, "--port", &port.to_string(), "-c", &r.ctx.to_string(), "-np", &r.slots.to_string(),
+               "-t", &threads.to_string(), "-ngl", "999", "--no-webui"])
+        .env("LLAMA_API_KEY", &r.api_key);
+    cmd
 }
 
 impl Drop for Worker {
@@ -467,6 +559,19 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replica_runs_llama_server_on_loopback_with_the_key_out_of_the_arguments() {
+        let r = ReplicaRun { deployment_id: "dep_1".into(), server_bin: PathBuf::from("llama-server"),
+                             model: PathBuf::from("m.gguf"), api_key: "secret".into(), ctx: 2048, slots: 2 };
+        let cmd = replica_command(&r, "127.0.0.1", 50052, 4);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["-m", "m.gguf", "--host", "127.0.0.1", "--port", "50052", "-c", "2048", "-np", "2", "-t",
+                          "4", "-ngl", "999", "--no-webui"]);
+        assert!(!args.iter().any(|a| a.contains("secret")));
+        let env: Vec<_> = cmd.get_envs().collect();
+        assert_eq!(env, [(std::ffi::OsStr::new("LLAMA_API_KEY"), Some(std::ffi::OsStr::new("secret")))]);
+    }
 
     #[test]
     fn starts_only_when_allowed() {

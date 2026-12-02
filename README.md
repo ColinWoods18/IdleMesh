@@ -42,11 +42,20 @@ The inherited DIFA prototype, restructured and renamed, plus the sprint 1 founda
   [docs/runbooks/sprint5-hardware-checks.md](docs/runbooks/sprint5-hardware-checks.md).
 - **Decode probe on every worker (S5.6):** each worker times real decoding with llama-bench, using a
   reference model it fetches from the coordinator once.
+- **Availability predictor (Sprint 6):** each node's chance of staying idle by hour of the week,
+  used by placement together with the contribution level (`GET /api/v1/groups/{id}/devices/{device}/availability`),
+  its live accuracy in Grafana, and an anonymised dataset export ([docs/telemetry-schema.md](docs/telemetry-schema.md)).
+- **Replica serving and the Ollama API (Sprint 7):** a model that fits one node runs there whole, in a
+  `llama-server` the agent starts behind its tunnel ([design](docs/design/replica-serving.md)); larger models
+  are split as before. A group can run several deployments and models at once. Ollama-compatible endpoints
+  (`/api/chat`, `/api/generate`, `/api/tags`, `/api/pull`) sit beside `/v1`. Groups add their own models with
+  the licence accepted and audited (D-10). Every request leaves a content-free performance record, shown in
+  Grafana, and the agent can throttle its worker while it runs.
 - A llama.cpp RPC adapter. It was tested across macOS (Metal), Windows (CPU) and Linux (CPU), most
   recently on all three at once ([results](experiments/llamacpp-feasibility/results/phase1-findings.md)).
 
-Not built yet: peer probes between nodes, coordinator federation, the availability predictor,
-Ollama endpoints, SSO, the web chat UI, installers, and gRPC. See the plan and [Sprints.md](Sprints.md).
+Not built yet: peer probes between nodes, coordinator federation,
+SSO, the web chat UI, installers, and gRPC. See the plan and [Sprints.md](Sprints.md).
 
 > **llama.cpp RPC is research-grade.** It has no authentication or encryption. Workers must stay on
 > loopback behind the agent's mTLS tunnel (`--tunnel-listen`), and the agent refuses to expose a

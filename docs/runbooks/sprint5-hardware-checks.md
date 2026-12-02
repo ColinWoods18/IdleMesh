@@ -19,7 +19,12 @@ agent** directly, not through SSH, so the test measures the real LAN or Wi-Fi pa
   sweep skips the node and `pilot.py network` says so.
 - **Governor:** like the decode probe, the bandwidth test waits until the governor allows contribution for a
   reason other than user activity. Step away from (or lock) each machine for `idle_after_s` (600 s by default).
-  The Linux server is headless and contributes from the start.
+  The Linux server is headless and contributes from the start. On machines someone is working at, start the
+  agent with `run --assume-idle` instead (testing only: real hardware, idle whatever the person does, no idle
+  data recorded). Test the real yield separately, without the flag.
+- **Coordinator on the Linux dev server:** its virtual disk syncs slowly (about 160 ms a sync), so start the
+  coordinator with `IDLEMESH_DB_SYNC=normal` (D-39). With the default, it manages only a request or two a
+  second.
 
 ## 1. S5.2: the bandwidth test on real links
 
@@ -130,6 +135,45 @@ When they are needed (stage engine S15–17, or clusters that must separate room
    DEVICE_COUNT timing, and uploads `net_edge` records (`method: tunnel_bulk`). The clusterer then prefers them
    over relayed figures, and `clusters.min_mbps` starts to apply.
 4. Off by default, rate-limited, governor-gated like the coordinator's test.
+
+## Sprint 7: replicas, Ollama clients, throttle and batching
+
+1. **Replicas across machines.** On each node, put `llama-server` beside `ggml-rpc-server` (the llama.cpp build
+   in test-fleet.md builds both). Start the coordinator with `IDLEMESH_MODEL_DIR` pointing at its models.
+   `python scripts/pilot.py deploy --route replica --replicas 2`, then `pilot.py bench`. Expected: two nodes
+   download the model (watch `replica model ready` in their logs), the deployment's stages each hold all
+   layers, and requests spread over both (the Grafana **Requests** row shows `· replica`).
+2. **The official Ollama client across machines** (S7.4 acceptance). Already checked in process on the dev PC
+   (`test_ollama_client.py`, client 0.6.3). Still to do over the network: `pip install ollama`, then
+   `ollama.Client(host="https://<coordinator>:8765", headers={"Authorization": "Bearer <key>"}, verify=<cert>)`
+   with `.list()`, `.chat(model=..., messages=[...], stream=True)` and `.pull("qwen2.5-0.5b-q8")`. The bare
+   Ollama CLI cannot send the key (D-32).
+3. **Throttle on a GPU node** (S7.8 acceptance). On the Linux server (A6000) start a replica, keep a request
+   generating, and run `idlemesh-agent throttle --pid <llama-server pid> --duty 0.03 --seconds 60` while
+   `nvidia-smi --query-gpu=utilization.gpu --format=csv -l 1` runs. Target: GPU use 2-5% while tokens keep
+   arriving. On the Mac, watch `sudo powermetrics --samplers gpu_power`. Then sit at a laptop that serves a
+   replica: the governor drops to the yield level within a second, and a video or a scroll should stay smooth.
+4. **Batching on GPU nodes** (S7.7). `python experiments/batching/np_throughput.py --model <gguf> --np 1 2 4 8 16`
+   on the Linux server and the Mac, then on a 7B-class model. Raise the slot default (D-34) if 8 slots keep
+   each reply above about 20 tokens/s.
+5. **Grafana:** the **Requests (S7)** row (latency percentiles, by model and route, newest requests).
+
+## Sprint 8: federation across two real networks (S8.10)
+
+Needs two coordinators on two subnets, for example the Linux server and the Mac, each with at least one agent.
+
+1. On each coordinator, start it with its control certificate (as `scripts/dev_server.py` does) and read its
+   identity: `GET /api/v1/federation` as an administrator (the fingerprint is 16 groups of four hex digits).
+2. In each site config, set `federation.name`, `federation.group_id` (the group that serves and forwards) and add
+   the other as a peer: its `https://` address and its fingerprint. Restart both.
+3. `GET /api/v1/federation` on each: the peer's `state` should be `ok` within a minute, with its models listed.
+   A wrong fingerprint shows `unreachable` with "does not match the listed fingerprint".
+4. Deploy a model on network B only. From a student on network A, ask for it: the reply streams, the request's
+   `started` event says `forwarded to <B>`, and B's database has no message text for it.
+5. Deploy the model on both, saturate A (more requests than its slots), and check that requests waiting longer
+   than `forward_after_s` run on B, while B's own students are never left waiting for A's (`serve_share`).
+6. Kill B's serving agent mid-reply: the reply finishes on A, nothing repeated.
+7. Grafana's "Federation" row shows the exchange.
 
 ## Results
 

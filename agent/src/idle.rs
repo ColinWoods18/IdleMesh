@@ -31,6 +31,18 @@ pub fn read() -> Reading {
     platform::read()
 }
 
+/// A simulated node stands in for another machine, so this machine's keyboard and mouse are not its owner's:
+/// it reads as a machine left alone for a day, contributing fully and never yielding to whoever uses this one.
+pub fn simulated() -> Reading {
+    Reading { seconds_since_input: Some(86_400), session_locked: Some(false), lid_closed: None, source: "simulated" }
+}
+
+/// `run --assume-idle`, for testing on machines people are working at: idle whatever the keyboard and mouse do.
+/// Unlike `simulated`, the machine is otherwise itself (hardware, links, throttle).
+pub fn assumed() -> Reading {
+    Reading { seconds_since_input: Some(86_400), session_locked: Some(false), lid_closed: None, source: "assumed" }
+}
+
 /// CPU use across all cores, 0.0 to 1.0, averaged since the previous call.
 pub struct CpuSampler {
     sys: System,

@@ -46,7 +46,8 @@ def busy_devices(app) -> set[str]:
     """Devices whose link is in use: a current placement, a load in progress, or a prefetch."""
     busy = set(app.state.loading_devices)
     for g in app.state.scheduler.groups.values():
-        busy.update(s["device_id"] for s in (g.placement or {}).get("stages", []))
+        busy.update(st["device_id"] for _, st in g.stages())
+    busy.update(p["device_id"] for p in getattr(app.state, "replica_pending", {}).values())
     for pending in app.state.prefetch.values():
         busy.update(pending["manifests"])
     return busy

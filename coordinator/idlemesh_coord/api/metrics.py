@@ -10,6 +10,7 @@ Time range: `from_ms` and `to_ms` (Grafana's ${__from} and ${__to}), or `hours` 
 figures use the coordinator's local time zone, which for a campus coordinator is the campus's.
 """
 import json
+import math
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -165,6 +166,22 @@ def network_links(app, group_id: str, start: str, end: str, method: str | None) 
              "bandwidth_mbps": r["bandwidth_mbps"]} for r in rows]
 
 
+def predictor_accuracy(app, group_id: str, start: str, end: str, horizon_min: int | None) -> list[dict]:
+    """The predictor's live accuracy over time (S6.4): for each scoring run, the mean predicted chance of staying
+    idle against the observed rate, and the Brier score, for the fleet and each of the group's nodes. `gap` is
+    predicted minus observed: drift shows as a gap moving away from 0."""
+    nodes = _nodes(app, group_id)
+    marks, args = _in(nodes)
+    h = horizon_min or app.state.settings.predictor_default_horizon_min
+    rows = app.state.store.all(
+        f"SELECT * FROM predictor_accuracy WHERE (node = '*' OR node IN ({marks})) AND horizon_min = ?"
+        f" AND ts >= ? AND ts <= ? ORDER BY ts LIMIT {MAX_ROWS}", (*args, h, start, end))
+    return [{"ts": r["ts"], "node": "fleet" if r["node"] == "*" else nodes[r["node"]]["name"],
+             "horizon_min": r["horizon_min"], "n": r["n"], "mean_p": r["mean_p"], "observed": r["observed"],
+             "gap": round(r["mean_p"] - r["observed"], 4), "brier": r["brier"], "brier_node_rate": r["brier_node"]}
+            for r in rows]
+
+
 # One colour per cluster in the network map, largest cluster first; nodes in no cluster are grey.
 CLUSTER_COLORS = ["#3274D9", "#56A64B", "#E0B400", "#A352CC", "#FF780A", "#00A3A3", "#E02F44", "#8AB8FF"]
 
@@ -221,7 +238,180 @@ def network_graph(app, group_id: str, part: str) -> list[dict]:
     return rows
 
 
+def _pct(values: list[float], q: float) -> float | None:
+    """Nearest-rank percentile; None for no values."""
+    v = sorted(x for x in values if x is not None)
+    if not v:
+        return None
+    return round(v[min(len(v) - 1, max(0, math.ceil(q / 100 * len(v)) - 1))], 2)
+
+
+INFERENCE_FIELDS = ("ttft_ms", "actual_ms_per_token", "duration_ms", "queue_wait_ms", "tokens_per_s")
+
+
+def _inference_rows(app, group_id: str, start: str, end: str) -> list:
+    return app.state.store.all(
+        "SELECT ts, model, route, outcome, error_code, queue_wait_ms, ttft_ms, duration_ms, prompt_tokens,"
+        " completion_tokens, tokens_per_s, predicted_ms_per_token, actual_ms_per_token, request_id, nodes, attempt"
+        f" FROM inference_events WHERE group_id = ? AND ts >= ? AND ts <= ? ORDER BY ts LIMIT {MAX_ROWS}",
+        (group_id, start, end))
+
+
+def inference_latency(app, group_id: str, start: str, end: str, bucket_min: int) -> list[dict]:
+    """Per time bucket and per model and route (S7.6): request counts and p50/p95/p99 of time to first token
+    and per-token time, plus p95 queue wait. Completed requests only for the latency figures."""
+    width = bucket_min * 60
+    groups: dict[tuple, list] = defaultdict(list)
+    for r in _inference_rows(app, group_id, start, end):
+        t = datetime.fromisoformat(r["ts"]).timestamp()
+        groups[(datetime.fromtimestamp(t - t % width, timezone.utc), r["model"], r["route"] or "split")].append(r)
+    out = []
+    for (bucket, model, route), rows in sorted(groups.items()):
+        ok = [r for r in rows if r["outcome"] == "completed"]
+        row = {"ts": iso(bucket), "series": f"{model} · {route}", "model": model, "route": route,
+               "requests": len(rows), "failed": sum(r["outcome"] != "completed" for r in rows)}
+        for f, short in (("ttft_ms", "ttft"), ("actual_ms_per_token", "token_ms")):
+            for q in (50, 95, 99):
+                row[f"{short}_p{q}"] = _pct([r[f] for r in ok], q)
+        row["queue_wait_p95"] = _pct([r["queue_wait_ms"] for r in rows], 95)
+        out.append(row)
+    return out
+
+
+def inference_summary(app, group_id: str, start: str, end: str) -> list[dict]:
+    """One row per model and route over the range (S7.6): counts by outcome, percentiles, and how far the
+    placement's per-token prediction was from what requests saw."""
+    groups: dict[tuple, list] = defaultdict(list)
+    for r in _inference_rows(app, group_id, start, end):
+        groups[(r["model"], r["route"] or "split")].append(r)
+    out = []
+    for (model, route), rows in sorted(groups.items()):
+        ok = [r for r in rows if r["outcome"] == "completed"]
+        errs = [(r["predicted_ms_per_token"] - r["actual_ms_per_token"]) / r["actual_ms_per_token"] * 100
+                for r in ok if r["predicted_ms_per_token"] and r["actual_ms_per_token"]]
+        row = {"model": model, "route": route, "requests": len(rows), "completed": len(ok),
+               "failed": sum(r["outcome"] == "failed" for r in rows),
+               "cancelled": sum(r["outcome"] == "cancelled" for r in rows),
+               "expired": sum(r["outcome"] == "expired" for r in rows),
+               "prediction_error_pct_median": _pct(errs, 50)}
+        for f in INFERENCE_FIELDS:
+            for q in (50, 95, 99):
+                row[f"{f}_p{q}"] = _pct([r[f] for r in (rows if f == "queue_wait_ms" else ok)], q)
+        out.append(row)
+    return out
+
+
+def inference_events(app, group_id: str, start: str, end: str, limit: int) -> list[dict]:
+    """The newest performance records (S7.6), newest first. Content-free: no prompt or reply text."""
+    rows = app.state.store.all(
+        "SELECT * FROM inference_events WHERE group_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT ?",
+        (group_id, start, end, limit))
+    names = {d["id"]: d["name"] for d in app.state.store.all("SELECT id, name FROM devices WHERE group_id = ?",
+                                                             (group_id,))}
+    return [{"ts": r["ts"], "request_id": r["request_id"], "model": r["model"], "route": r["route"],
+             "outcome": r["outcome"], "error_code": r["error_code"],
+             "nodes": ", ".join(names.get(n, n) for n in json.loads(r["nodes"] or "[]")),
+             "queue_wait_ms": r["queue_wait_ms"], "ttft_ms": r["ttft_ms"], "duration_ms": r["duration_ms"],
+             "prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"],
+             "tokens_per_s": r["tokens_per_s"], "predicted_ms_per_token": r["predicted_ms_per_token"],
+             "actual_ms_per_token": r["actual_ms_per_token"], "attempt": r["attempt"]} for r in rows]
+
+
+def departures(app, group_id: str, start: str, end: str, bucket_min: int) -> list[dict]:
+    """Deployments leaving service per time bucket and kind (S8.5): lost, drained, cap_kill, stopped, yield."""
+    width = bucket_min * 60
+    counts: dict[tuple, int] = defaultdict(int)
+    for r in app.state.store.all("SELECT ts, kind FROM departures WHERE group_id = ? AND ts >= ? AND ts <= ?"
+                                 f" LIMIT {MAX_ROWS}", (group_id, start, end)):
+        t = datetime.fromisoformat(r["ts"]).timestamp()
+        counts[(datetime.fromtimestamp(t - t % width, timezone.utc), r["kind"])] += 1
+    return [{"ts": iso(b), "kind": k, "count": n} for (b, k), n in sorted(counts.items())]
+
+
+def recovery_summary(app, group_id: str, start: str, end: str) -> list[dict]:
+    """Per kind of move (lost, handoff) over the range (S8.5): how many moved, stayed or gave up, how long requests
+    waited for another deployment, how much had been streamed, and the tokens lost with the requests that
+    could not move."""
+    rows = app.state.store.all("SELECT * FROM recoveries WHERE group_id = ? AND ts >= ? AND ts <= ?"
+                               f" LIMIT {MAX_ROWS}", (group_id, start, end))
+    out = []
+    for kind in sorted({r["kind"] for r in rows}):
+        rs = [r for r in rows if r["kind"] == kind]
+        moved = [r for r in rs if r["outcome"] == "moved"]
+        out.append({"kind": kind, "moves": len(rs), "moved": len(moved),
+                    "stayed": sum(r["outcome"] == "stayed" for r in rs),
+                    "gave_up": sum(r["outcome"] == "gave_up" for r in rs),
+                    "wait_ms_p50": _pct([r["wait_ms"] for r in moved], 50),
+                    "wait_ms_p95": _pct([r["wait_ms"] for r in moved], 95),
+                    "streamed_tokens_median": _pct([r["streamed_tokens"] for r in rs], 50),
+                    "lost_tokens": sum(r["streamed_tokens"] or 0 for r in rs if r["outcome"] == "gave_up"),
+                    "reruns": sum(1 for r in moved if not r["streamed_tokens"])})
+    return out
+
+
+def recoveries(app, group_id: str, start: str, end: str, limit: int) -> list[dict]:
+    """The newest moves, newest first, with node names; no text."""
+    names = {d["id"]: d["name"] for d in app.state.store.all("SELECT id, name FROM devices WHERE group_id = ?",
+                                                             (group_id,))}
+    nm = lambda raw: ", ".join(names.get(n, n) for n in json.loads(raw or "[]"))  # noqa: E731
+    return [{"ts": r["ts"], "kind": r["kind"], "outcome": r["outcome"], "model": r["model"], "reason": r["reason"],
+             "from": nm(r["from_nodes"]), "to": nm(r["to_nodes"]), "wait_ms": r["wait_ms"],
+             "streamed_tokens": r["streamed_tokens"], "request_id": r["request_id"], "attempt": r["attempt"]}
+            for r in app.state.store.all("SELECT * FROM recoveries WHERE group_id = ? AND ts >= ? AND ts <= ?"
+                                         " ORDER BY ts DESC LIMIT ?", (group_id, start, end, limit))]
+
+
 def register(app: FastAPI) -> None:
+    @app.get("/api/v1/metrics/departures", tags=["metrics"])
+    async def metrics_departures(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                 to_ms: int | None = None, hours: float = 24 * 7, bucket_min: int = 60):
+        """Deployments leaving service by kind per bucket (S8.5)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(departures, request.app, p.group_id, start, end, min(max(bucket_min, 1), 1440))
+
+    @app.get("/api/v1/metrics/recovery-summary", tags=["metrics"])
+    async def metrics_recovery_summary(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                       to_ms: int | None = None, hours: float = 24 * 7):
+        """Moves by kind: moved, gave up, wait percentiles, lost tokens, re-runs (S8.5)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(recovery_summary, request.app, p.group_id, start, end)
+
+    @app.get("/api/v1/metrics/recoveries", tags=["metrics"])
+    async def metrics_recoveries(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                 to_ms: int | None = None, hours: float = 24 * 7, limit: int = 200):
+        """The newest moves of requests between deployments (S8.5)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(recoveries, request.app, p.group_id, start, end, min(max(limit, 1), 2000))
+
+    @app.get("/api/v1/metrics/inference", tags=["metrics"])
+    async def metrics_inference(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                to_ms: int | None = None, hours: float = 24, bucket_min: int = 15):
+        """Request latency percentiles per time bucket, model and route (S7.6)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(inference_latency, request.app, p.group_id, start, end,
+                                       min(max(bucket_min, 1), 1440))
+
+    @app.get("/api/v1/metrics/inference-summary", tags=["metrics"])
+    async def metrics_inference_summary(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                        to_ms: int | None = None, hours: float = 24):
+        """Per model and route over the range: outcomes, p50/p95/p99, and the prediction error (S7.6)."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(inference_summary, request.app, p.group_id, start, end)
+
+    @app.get("/api/v1/metrics/inference-events", tags=["metrics"])
+    async def metrics_inference_events(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                       to_ms: int | None = None, hours: float = 24, limit: int = 200):
+        """The newest per-request performance records (S7.6), with no prompt or reply text."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(inference_events, request.app, p.group_id, start, end,
+                                       min(max(limit, 1), 2000))
+
     @app.get("/api/v1/metrics/nodes", tags=["metrics"])
     async def metrics_nodes(request: Request, p: Principal = Depends(current)):
         """Every node in the group with its hardware profile, backends and current state (S3.3, S3.4)."""
@@ -280,6 +470,15 @@ def register(app: FastAPI) -> None:
         require_metrics(p)
         start, end = _range(from_ms, to_ms, hours)
         return await run_in_threadpool(network_links, request.app, p.group_id, start, end, method)
+
+    @app.get("/api/v1/metrics/predictor-accuracy", tags=["metrics"])
+    async def metrics_predictor_accuracy(request: Request, p: Principal = Depends(current), from_ms: int | None = None,
+                                         to_ms: int | None = None, hours: float = 24 * 14,
+                                         horizon_min: int | None = None):
+        """Predicted against actual staying idle, over time (S6.4); the fleet is the node named "fleet"."""
+        require_metrics(p)
+        start, end = _range(from_ms, to_ms, hours)
+        return await run_in_threadpool(predictor_accuracy, request.app, p.group_id, start, end, horizon_min)
 
     @app.get("/api/v1/metrics/network-nodes", tags=["metrics"])
     async def metrics_network_nodes(request: Request, p: Principal = Depends(current)):

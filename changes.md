@@ -15,6 +15,220 @@ and why.
 
 ---
 
+## 2026-11-27 — Sprint 8 (in progress): queue at scale, yield, recovery, standby, canaries, alerts, fleet scaling
+
+Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.7, S8.9 and S8.10 (v1)
+are done. Story status is in [Sprints.md](Sprints.md#sprint-8--campus-scale-queue-yield-recovery-fleet-scaling-and-canaries).
+
+### What changed so far
+
+| Story | Change |
+|---|---|
+| S8.1 | Per-user `queue.rate_per_minute` (default 30) and `queue.daily_output_tokens` (default 0, none), refused with `REQUEST_RATE_LIMITED` or `QUOTA_EXCEEDED` and a Retry-After. A split deployment is planned for `active_generations` sequences (KV for each, llama-server `-np` to match, context per slot kept) and each request reserves one share. `experiments/load/simulate_users.py`. |
+| S8.3 | The scheduler moves a request whose deployment is lost or which is handed off to another deployment of its model: the streamed text goes in as an assistant prefill, and output repeating it is dropped (llama-server v0.9.0 answers a prefill from the beginning). `max_attempts` (3), `recovery_wait_s` (20, only while another deployment exists or a replacement loads). `recovered` event; `recoveries` table. |
+| S8.2 | The agent sends a heartbeat at once when it starts yielding. `api/yielding.py`: no new work on a yielding deployment; per running reply, finish at the throttled speed or hand off, whichever is estimated faster; release when drained. `departures` table by kind. |
+| S8.4 | `api/standby.py`: `standby: true` loads a second split on disjoint nodes, promoted on a loss; otherwise re-plan and reload (`split_reload`). `reloads` table. |
+| S8.5 | Metrics `departures`, `recovery-summary`, `recoveries`; Grafana "Recovery and drain" row; research export `recoveries.csv`, `departures.csv`. |
+| S8.6 | `api/canary.py`: three synthetic golden prompts (`count`, `capital`, `code`) every `IDLEMESH_CANARY_EVERY_S` (3600) on each idle deployment; reference and speed baseline per setup; outcomes `reference`, `ok`, `slow`, `drift`, `failed`, `skipped`. Admin `POST .../canaries/run`, `DELETE .../canaries/references`; metrics `canaries`, `canary-runs`. |
+| S8.7 | `api/alerts.py`: rules `error_spike`, `node_silent`, `crash_loop`, `queue_wait`, `canary_regression` (settings `alert_*`). `GET /api/v1/groups/{id}/alerts`, `POST .../alerts/{id}/acknowledge`, metrics `alerts`. |
+| S8.9 | `api/fleet.py`: `autoscale: true` on a replica deployment; site config `fleet` (now applied) with `windows` and `scale_down_after_s`. `GET /api/v1/groups/{id}/fleet`, `DELETE .../fleet/autoscale/{model}`; metrics `fleet`, `fleet-events`; departures kind `scale_down`. |
+| S8.10 | `federation.py` (identity, signing, peers, `PeerRuntime`) and `api/federation.py`: `GET /federation/v1/summary`, `POST /federation/v1/requests` (signed); `GET /api/v1/federation` (identity and peers), metrics `federation`; site config `federation`. The scheduler keeps peers' deployments apart from the group's own, holds a peer's messages in memory only, and never forwards a request a peer sent. |
+
+Schema version 7 still (new tables only: `recoveries`, `departures`, `reloads`, `canary_runs`, `canary_refs`,
+`alerts`, `autoscale`, `fleet_events`, `fleet_usage`). Error codes `REQUEST_RATE_LIMITED`, `QUOTA_EXCEEDED`,
+`CANARY_REGRESSION`, `CANARY_BUSY`, `ALERT_RAISED`, `FEDERATION_BUSY`, `FEDERATION_UNAVAILABLE`,
+`FEDERATION_UNTRUSTED`, `FEDERATION_MODEL_MISMATCH`, `FEDERATION_DISABLED`.
+
+### Decisions
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-35 | **Alerts stay on the coordinator for now.** Administrators see them, and the logs and crash reports behind them, after signing in (API and Grafana). Email and chat webhooks come later. | Colin, 2026-11-30: keep alerts local, somewhere an admin signs in to check alerts and logs, and build delivery out later. | Colin |
+| D-36 | **Fleet scaling scales replicas only.** A model deployed with `autoscale: true` must fit one node; a split cannot grow or shrink node by node, and its recovery capacity is a standby split (S8.4). The fleet minimum is shared among autoscaled models, busiest first; a surplus replica is released only when idle and after `scale_down_after_s`. | Adding a node to a split means re-planning and reloading the whole model, which interrupts it; replicas start and stop on their own. | Proposed |
+| D-39 | **The coordinator database's disk sync is a setting, `IDLEMESH_DB_SYNC`: `full` (the default, unchanged) or `normal`.** `full` waits for the disk on every commit; `normal` (with the WAL journal already used) syncs at checkpoints, so a power cut can lose the last commits but never corrupts the database. Only the Linux dev coordinator uses `normal` for now; the choice for real deployments is open. | The Linux dev server's virtual disk takes about 160 ms per sync (8 KB/s of synced 4 KB writes, against about 1 ms on an SSD). Each request commits several times, so with `full` that coordinator tops out at roughly 1-2 requests a second and the queue test failed there (2026-12-01). | Colin, 2026-12-01 (dev server only; production default held until he decides) |
+| D-38 | **Federation v1 (S8.10).** A student's request enters at their own network's coordinator, which keeps the chat. Peers are connected by administrators only: each lists the other's address and control-certificate fingerprint. One institution, on campus only; use from off campus is a possible later goal. Local students first: peers together get at most `serve_share` (half) of a model's slots, and none while local requests wait. A request goes only to a peer that already serves the model (no remote loading), and crosses one network boundary at most. The serving side holds the text in memory only and stores none. | Colin, 2026-11-30, answering the five questions in docs/design/federation.md. | Colin |
+| D-37 | **Canaries run only on an idle deployment, against a reference per setup.** A canary holds one slot and waits up to 30 s for the deployment to be idle, else it is skipped. The reference is per model, route, backend digest and node set, so a deliberate upgrade or a move starts a new reference instead of an alert. | llama.cpp output can change slightly when other sequences share the batch, which would read as drift; a single reference per model would alert on every legitimate change. | Proposed |
+
+### Verified so far
+
+- API tests for each story (`test_queue_load.py`, `test_recovery.py`, `test_yield.py`, `test_standby.py`,
+  `test_recovery_metrics.py`); recovery with a runtime that continues a prefill and one that echoes it.
+- Live, two real agents: the S8.3 kill mid-reply (`test_recovery_agent.py`); S8.9 scale-up and scale-down
+  (`test_fleet_agent.py`).
+- Live, one real agent: S8.6 canaries match a real llama-server replica's greedy output twice
+  (`test_replica_agent.py`).
+- API tests: `test_canary.py`, `test_alerts.py`, `test_fleet.py`.
+- Two coordinators over HTTPS on this PC (`test_federation.py`): a model not served at home runs on the peer
+  and nothing stays there; a busy network forwards after waiting and uses its own node first; a loss on the
+  peer finishes the reply at home with nothing repeated; peers' share; strangers, replays and a wrong
+  fingerprint refused.
+- Not yet: a person at a real node (S8.2), split reloads with real llama.cpp (Mac head), Grafana rendered, the
+  live tests rerun while someone uses the dev PC (to confirm simulated nodes ignore its keyboard and mouse),
+  federation with real agents behind both coordinators and across two real networks.
+
+### Fixes found by later test runs
+
+- **A request could be moved back to a node that had just died.** A killed node's deployment stays listed until
+  its heartbeat times out (a few seconds). In that window a second move (the surviving node yielding to its owner)
+  sent the reply back to the dead deployment, and it failed after three attempts. The scheduler now remembers
+  each deployment a request was lost on and never moves it back there. A handoff with nowhere else to go now
+  finishes on its own (yielding) deployment at the throttled speed instead of failing: outcome `stayed` in
+  `recoveries`, counted on its own in `recovery-summary` and the Grafana table.
+- **Simulated nodes yielded to whoever used the test PC.** A node started with `--simulate` stands in for
+  another machine but read this machine's keyboard and mouse, so the live tests failed while someone worked at
+  the PC. It now reads as a machine left alone (as with the throttle, which already skipped simulated nodes).
+- **The queue load test compared timing luck** (found on the Linux server, 2026-12-01). Its two heavy users
+  kept exactly as many requests going as there were slots, so no backlog formed: a heavy request landed in the
+  slot its predecessor had just freed, while a light one waited for the next free slot, and "light users wait no
+  longer than heavy ones" failed. The heavy users now keep eight requests going for four slots
+  (`per_member_queue=4`), so the check measures what it claims: light requests go ahead of a real backlog.
+- **The coordinator database waited for the disk on every commit**, which a slow virtual disk turns into a
+  ceiling of a request or two a second (D-39). `IDLEMESH_DB_SYNC=normal` lifts it; the default is unchanged.
+- **A node on Wi-Fi could stop reaching the coordinator until restarted** (the MacBook, 2026-12-01). Every
+  heartbeat failed at once, every 5 s, for minutes, while new connections from the same Mac (curl, nc) worked;
+  restarting the agent cleared it. The log said only "error sending request", so the cause is unknown. The
+  agent now logs every cause of a failed heartbeat (`control::error_chain`), replaces its control client after
+  two failures in a row (as the restart did), and uses TCP keep-alive with idle connections dropped after 20 s.
+  `test_agent_reconnect.py` freezes a live agent's connection through a relay and checks it heartbeats again;
+  that case already recovered after one timeout, so it is a regression test, not a reproduction. If the Mac
+  fails again, the log names the cause.
+- **`idlemesh-agent run --assume-idle`** (testing only): the machine counts as idle whatever its keyboard and
+  mouse do, but keeps its real hardware, links, throttle and subnet, unlike `--simulate`, which stands in for
+  another machine. It records no idle samples or state changes, so test sessions do not teach the availability
+  predictor a machine that is never used, and it logs a warning at start. For hardware checks on machines people
+  are working at.
+- **Ollama endpoints and the official client** (S7.4): `"tools": []` and other empty unsupported fields are
+  accepted (only a value that asks for the feature is refused), and `total_duration` uses `perf_counter`.
+  `test_ollama_client.py` runs the official Python client in process; it is skipped where the client is not
+  installed (it is not an IdleMesh dependency).
+
+---
+
+## 2026-11-27 — Sprint 7: replica serving, router, many deployments, Ollama API, own models, request metrics
+
+Status: **on branch `sprint-7`** (branched from `sprint-6`, PR #9, not merged yet). Story-by-story status is in
+[Sprints.md](Sprints.md#sprint-7--replica-serving-ollama-api-and-request-metrics).
+
+### What changed
+
+| Story | Change |
+|---|---|
+| S7.1 | Agent: the worker has two modes on one loopback port, behind one tunnel: `rpc` (ggml-rpc-server, a split stage) and `replica` (llama-server with the whole model). A heartbeat assignment with `route: "replica"` names the model file, its SHA-256 and size, a download path and an API key; the agent fetches it once from `GET /api/v1/devices/{id}/replica-model` into `<cache>/models/`, checks it like the probe model, then switches modes. The key reaches llama-server through `LLAMA_API_KEY`. Agents report `can_replica` (llama-server beside the worker), the worker's `mode` and `deployment_id`, and the download's state. |
+| S7.1 | Coordinator: `runtime/replica.py` streams from a node's llama-server through the tunnel's loopback forwarder. Replicas load asynchronously (202, state `loading`); the liveness monitor opens the tunnel and waits for `/health` once the node reports the replica running, and fails it on a reported download error or `prefetch_timeout_s`. A replica whose node stops serving it is dropped alone. Settings: `model_dir` (`IDLEMESH_MODEL_DIR`) for coordinators with no llama.cpp head of their own. |
+| S7.2 | Router v1 in `POST .../deployment`: `route` (auto, replica, split), `replicas`, `slots`, `replace`. Auto chooses replicas when an eligible node other than the coordinator's own holds the whole model (placement's `single_device_fit`) and reports `can_replica`; `require_all` and `prefetch` mean a split. A replica's latency budget has no network term (tokens stream back; no round trip sits on the decode path). |
+| S7.3 | The scheduler keeps several deployments per group, each with its slots (a replica: `slots`, llama-server `-np`; a split: `active_generations`), its ledger and its running requests. Requests carry their model (`requests.model`); `group-default` is the most recently deployed model. Dispatch takes the first waiting request in fair-queue order whose model has a free slot (`FairQueue.take`, which keeps the round-robin). Device loss fails only the requests on that deployment. `/v1/models` lists every served model; `GET .../deployment` lists every live deployment. |
+| S7.4 | `api/ollama.py`: `/api/chat`, `/api/generate`, `/api/tags`, `/api/pull`, `/api/show`, `/api/ps`, `/api/version`. NDJSON streaming by default, done objects with nanosecond durations from the inference record, `:latest` ignored, `options.num_predict`, `temperature` and `seed`; images, tools and JSON format refused. Same admission and credential as `/v1`. |
+| S7.5 | `models.py` and `api/models.py`: `GET/POST /api/v1/groups/{id}/models`, `GET/DELETE .../models/{name}`. Sources `hf.co/<org>/<repo>:<file>.gguf`, https URLs, `local:<file>.gguf`. Refused with `LICENSE_NOT_ACCEPTED`, showing the licence, without `accept_license: true`; `model.license_accepted` and `model.add` audited. The SHA-256 given is checked, or the one produced is pinned; a file that declares another licence is refused; the placement spec comes from the GGUF header (layers, bytes per layer, head, KV per token, context). Error codes `MODEL_EXISTS`, `MODEL_PULL_FAILED`, `MODEL_DIR_UNSET`. |
+| S7.6 | `inference_events`, one row per finished request, no text: queue wait, TTFT, duration, prompt and completion tokens, tokens/s, predicted and actual ms/token, route and reason, nodes, attempt, outcome, error code, llama-server's timings, coordinator, backend and agent versions (agents now report `agent_version`). Pruned with the telemetry. Metrics `inference`, `inference-summary`, `inference-events`; Grafana **Requests** row. The scheduler times with `perf_counter` (Windows' monotonic clock ticks every 15.6 ms). |
+| S7.7 | `experiments/batching/np_throughput.py` and results: throughput against `-np` on one node and over loopback RPC. |
+| S7.8 | Agent `throttle.rs`: duty cycling by suspending and resuming the worker (SuspendThread on Windows, SIGSTOP/SIGCONT on Unix), each pause sized from how long the worker really ran; CPU affinity from the level (Windows, Linux). Hidden command `idlemesh-agent throttle --pid N --duty D [--cores C] --seconds S`. |
+
+Database schema version 7: `requests.model`, `inference_events`, `models`. No new dependencies (one more
+`windows-sys` feature, `Win32_System_Diagnostics_ToolHelp`).
+
+### Decisions
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-31 | **Replicas run in the agent's existing worker slot.** The worker switches between rpc-server and a whole-model llama-server on the same loopback port, so the mTLS tunnel, its pinning, the bandwidth test and every owner control (cap, OS limit, pause, lease, governor) apply unchanged. The node downloads the model from its own coordinator over the pinned channel and verifies it; the coordinator reaches llama-server only through the tunnel, with a per-deployment key that is never stored or shown. A coordinator needs no llama.cpp head to serve replicas. | One network-facing listener per node, no new trust, nothing more to install (D-07), and owners keep the same controls whatever runs. Replicas are the default path for student traffic (D-05). | Proposed |
+| D-32 | **Ollama endpoints require the same application credential as `/v1`.** Ollama libraries and front ends that send headers (the official Python and JavaScript clients, Open WebUI) work; the bare Ollama CLI, which sends no credential, does not. | An unauthenticated endpoint would let anyone on the network use the fleet and bypass the fair queue's per-user limits. | Proposed |
+| D-33 | **Run-time throttling from outside llama.cpp.** Below level 0.5 the agent duty-cycles the worker by suspending and resuming it, never below 2%, and limits its cores by CPU affinity; no llama.cpp patch. | Upstream llama.cpp v0.9.0 reads its thread count only at start and cannot pause between decode steps; a patch would have to be rebuilt and shipped for every backend (D-07). Suspension also stops GPU kernel launches, so one mechanism covers CPU and GPU. | Proposed |
+| D-34 | **Replica slots default to 1; 4 is the recommendation for CPU replicas of small models.** | S7.7: 4 slots nearly double throughput on the dev PC with each reply still at 26 tokens/s, but each slot reserves its own KV cache, so the default stays safe until GPU nodes and larger models are measured. | Proposed |
+
+### How it was verified
+
+- Rust unit tests: replica assignment parsing and switching with a cached model, a failed download keeps rpc
+  mode, the replica command line (key only in the environment), duty and slice rules. By hand
+  (`cargo test --release throttle -- --ignored`): a busy process at 5% duty used 4.7% CPU and resumed fully.
+- API tests: `test_replicas.py` (router, assignment and download, asynchronous loading, two replicas in
+  parallel, a split when the model does not fit, nodes without llama-server, a failed download, a stopped
+  replica, models side by side), `test_models.py` (licence refusal before any download, a real download
+  from a loopback server, wrong hash and declared licence, audit, deploying an own model, a spec from a
+  header), `test_ollama.py` (wire format, streaming and not, refusals, `/api/pull`),
+  `test_inference_metrics.py` (records, percentiles, no text in records).
+- Live, real agent and llama-server on the dev PC (`test_replica_agent.py`): the agent downloaded and
+  verified the 676 MB model, switched modes, and a request through the tunnel completed with
+  llama-server's timings recorded; pausing dropped the replica; a 200 MB cap killed it at 647 MB.
+- Live throttle: a real llama-server generating ran at 3.9% of its speed under a 5% duty (1.9 tokens/s),
+  then recovered to 44.5 tokens/s.
+- The spec read from Qwen2.5-0.5B's own header matches the catalog's measured entry to 0.01% on every field.
+- The official Ollama Python client (checked during Sprint 8, see there) works with list, ps, show, chat and
+  generate.
+- Not checked: the Grafana panels rendered, GPU use under
+  the throttle, batching on GPU nodes, and replicas across machines. See
+  [docs/runbooks/sprint5-hardware-checks.md](docs/runbooks/sprint5-hardware-checks.md), section "Sprint 7".
+
+### Follow-ups
+
+- Recovery across replicas mid-reply is S8.3; yielding with the throttle and handoff is S8.2.
+- A CPU head for the coordinator's own stage (the Mac-only `-dev MTL0` path) is still open.
+- Raise the replica slot default once GPU nodes are measured (D-34).
+
+---
+
+## 2026-11-27 — Sprint 6: availability predictor, placement terms, accuracy metric, dataset export
+
+Status: **on branch `sprint-6`** (branched from `sprint-5`, which is pushed and not merged yet). Story-by-story
+status is in [Sprints.md](Sprints.md#sprint-6--availability-predictor-phase-1-exit).
+
+### What changed
+
+| Story | Change |
+|---|---|
+| S6.1 | New coordinator package `predictor/`. `model.py` turns a node's idle samples into availability runs (a node is available while its state is `idle` or `serving`; a gap longer than three sample intervals counts as unavailable) and counts, for each hour of the week and each horizon, the available samples and how many stayed available for the next N minutes. Samples whose outcome runs past the end of the data are left out. An hour with few samples leans on the node's weekly rate, and that on the fleet's: p = (stayed + s x prior) / (n + s). |
+| S6.1 | `service.py` refits every enrolled, unrevoked node from the last `predictor.window_days` (28) of samples every `predictor.recompute_every_s` (hourly), stores the counts in `node_availability` (a few kB per node) and keeps them in memory. `GET /api/v1/groups/{id}/devices/{device}/availability` (administrators): the estimate now, the placement term in the device's current state, and all 168 hours. Hours of the week use the coordinator's local time, as the off-hours rule does (no `tzdata` on Windows, so no named zones). |
+| S6.3 | Placement gains an **availability** score component (weight 0.2): p_stay when the node is idle now, p_available x p_stay when it is not (D-28). The weights become bandwidth 0.35, latency 0.25, availability 0.2, power 0.1, stability 0.1. **Capacity is weighted by the contribution level** (D-29): the bandwidth score and each stage's `est_compute_ms` use measured bandwidth x level. A node at level 0 is filtered out with the governor's reason. Each score carries `inputs` (level, reason, effective bandwidth, availability basis) and each stage `availability`, `contribution_level` and `effective_bandwidth_gbps`. `GET .../devices` shows `availability` and `contribution_level`. |
+| S6.2 | `predictor/evaluate.py`: fit before a split, score after it. Brier score, skill against the fleet's rate and each node's own rate, calibration in ten bins, per node. `experiments/analysis/predictor_eval.py` (command line) and `predictor-evaluation.ipynb` (calls it; plots calibration if matplotlib is installed). `predictor/synthetic.py` makes a synthetic office, lab, server and laptop fleet for tests and for the notebook until real data exists. |
+| S6.4 | Every `predictor.accuracy_every_h` (6) the coordinator scores the last 24 h against a fit made without them and stores one row per node and horizon, and one for the fleet, in `predictor_accuracy` (pruned with telemetry). `GET /api/v1/metrics/predictor-accuracy`. The Grafana dashboard gains an **Availability predictor (S6)** row: fleet predicted vs. actual, drift by node (predicted minus actual), Brier by node. |
+| S6.5 | `scripts/export_dataset.py`: idle samples, state and lid events, and network figures as CSV with a manifest (row counts, SHA-256). Only nodes whose current consent allows it (D-30); nodes renamed by a private seed; no device IDs, names, node keys, org or site IDs or receive times; reads a copy of the database. Columns in [docs/telemetry-schema.md](docs/telemetry-schema.md). |
+| — | The live tests that put the coordinator's stage on Metal (`needs_metal_head`) are skipped off macOS, and the flaky crashing-worker test is skipped on Windows (see Sprint 5 follow-ups). `Store.close()`. |
+
+Database schema version 6: `node_availability` and `predictor_accuracy`. Site config section `predictor`
+(`window_days`, `horizons_min`, `default_horizon_min`, `prior_strength`, `recompute_every_s`, `accuracy_every_h`).
+No new error codes: a failed refit or accuracy run is logged as `INTERNAL` and never stops the liveness monitor.
+No new dependencies.
+
+### Decisions
+
+| ID | Decision | Rationale | Status |
+|---|---|---|---|
+| D-28 | **Availability predictor v0 and its placement term.** Available means the owner is away (`idle` or `serving`). Per node, per hour of the week (coordinator local time), per horizon (30, 60, 120 min): the chance of staying available, shrunk towards the node's weekly rate and then the fleet's. Placement uses the 60-minute figure: p_stay for a node idle now, p_available x p_stay otherwise, with weight 0.2. | PROJECT_PLAN Phase 1 names the hour-of-week histogram. It needs no training, is explainable per node, and is the baseline E1 compares richer predictors with. A node at the keyboard now can still be planned for, but only as likely as it is to become idle and stay. | Proposed |
+| D-29 | **Placement scales a node's throughput by its contribution level, not its memory.** Effective bandwidth = measured bandwidth x governor level; a node at level 0 is not placed. | D-20: the level sets the worker's threads at its next start, and memory follows the ceiling, not the momentary level. A node held at 0.5 by a time window decodes about half as fast. | Proposed |
+| D-30 | **The research export follows current consent and leaves no identifiers.** Samples only from nodes whose owner's current consent allows them; nodes renamed by a private seed; UTC to the second; reproducible from the same database, seed and range. | An owner who withdraws consent expects their data to stop going out, even if it is still stored for retention. A seed makes exports repeatable for the paper without publishing the coordinator's keys. | Proposed |
+
+### How it was verified
+
+- Unit tests (`test_predictor.py`): hour of the week (Monday 00:00, other zones), runs ending at an unavailable
+  sample, a gap or the end of the data; counts per hour and horizon; censored samples left out; the one-pass
+  count equal to a brute-force definition on 3,000 random samples; shrinkage; the placement term; outcomes
+  equal to counts; the evaluation and the accuracy record on a synthetic three-week fleet.
+- Placement unit tests (`test_domain.py`): the more-likely-idle node is chosen between two equal nodes; a node
+  at level 0.5 is planned at half its bandwidth and loses to a slower node at full level; level 0 is filtered
+  with its reason; without a predictor or a level both terms are neutral.
+- API tests (`test_availability.py`, `test_dataset_export.py`): samples uploaded through telemetry, then the
+  availability endpoint (a steady node above 0.9, a restless one below 0.2), a deployment that picks the
+  steady node, the accuracy metric, admin-only access; the export's consent rules, no identifiers in any file,
+  identical bytes from the same seed, the time range.
+- Offline evaluation on the synthetic fleet (8 nodes, 28 days fitted, 7 scored):
+  [results](experiments/analysis/results/predictor-eval-synthetic-seed1.md). At 60 minutes, Brier 0.049
+  against 0.092 for each node's flat rate (skill 0.47) and 0.116 for the fleet rate. Office desks gain most
+  (skill 0.80); lab machines and the server gain little or slightly lose, as their idle time does not follow
+  the clock. **This is synthetic data and says nothing about real machines.**
+- Not checked: real idle data (none on the dev PC), the Grafana panels rendered, the notebook run in Jupyter
+  (not installed; its code cell was run with plain Python).
+
+### Follow-ups
+
+- **S6.6 Phase 1 exit** needs at least 5 nodes on at least 2 OSes reporting for 2 weeks, so it waits for the
+  machines. Then run the notebook on the real database and compare with the live accuracy panel.
+- The predictor ignores the governor's time windows. A window that caps a node at night makes it "available"
+  at a low level; the contribution term handles the level, but a later predictor could learn levels too.
+- Hour-of-week only: no holidays, no term calendar. E1 compares richer predictors against this baseline.
+- A Grafana time-zone note: the heatmap and the predictor use the coordinator's local time; the dashboard uses
+  the browser's.
+
+---
+
 ## 2026-11-27 — Sprint 5: network graph, clusters by subnet, decode probe, bandwidth test, network view
 
 Status: **on branch `sprint-5`.** Story-by-story status is in

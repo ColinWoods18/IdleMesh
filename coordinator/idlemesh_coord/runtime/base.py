@@ -18,6 +18,7 @@ class Cancelled(Exception):
 class Generation:
     finish_reason: str | None = None   # "stop" or "length"
     completion_tokens: int = 0
+    timings: dict | None = None        # the backend's own timings, when it reports them (S7.6)
 
 
 class RuntimeAdapter(Protocol):

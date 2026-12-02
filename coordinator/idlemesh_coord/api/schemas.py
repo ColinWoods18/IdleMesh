@@ -73,6 +73,16 @@ class WorkerStatus(Strict):
     cap_kills: int = Field(ge=0)
     last_stop_reason: str | None = Field(default=None, max_length=200)
     transport: Literal["plaintext", "mtls"] = "plaintext"
+    mode: Literal["rpc", "replica"] = "rpc"          # S7.1: rpc-server, or a whole-model llama-server
+    can_replica: bool = False                        # llama-server beside the worker, so it can serve replicas
+    deployment_id: str | None = Field(default=None, max_length=64)  # the replica's deployment, in replica mode
+
+
+class ReplicaStatus(Strict):
+    """The download of a replica's model (S7.1)."""
+    deployment_id: str = Field(max_length=64)
+    state: Literal["fetching", "ready", "failed"]
+    error: str | None = Field(default=None, max_length=300)
 
 
 class PrefetchStatus(Strict):
@@ -132,6 +142,7 @@ class Capabilities(Strict):
     decode_probe: DecodeProbe | None = None
     hardware: Hardware | None = None  # absent from simulated nodes and agents older than S3.3
     network: NetworkId | None = None  # absent from simulated nodes and agents older than S5.1
+    agent_version: str | None = Field(default=None, max_length=40)  # S7.6: recorded with each request
 
 
 class Policy(Strict):
@@ -186,6 +197,7 @@ class HeartbeatIn(Strict):
     paused: bool = False  # effective local state after the agent applies owner policy
     worker: WorkerStatus | None = None  # present when the agent supervises an inference worker
     prefetch: PrefetchStatus | None = None  # progress on this device's partition download (FR 30)
+    replica: ReplicaStatus | None = None    # an assigned replica's model download (S7.1)
     consent: Consent | None = None  # absent from agents older than S2.6: the stored record stays
     node_state: NodeState | None = None
     telemetry: TelemetryStatus | None = None
@@ -327,6 +339,13 @@ class DeploymentIn(Strict):
     model: str
     require_all: bool = False
     prefetch: bool = False  # devices download and verify their own weights before loading (FR 30)
+    # Router v1 (S7.2, D-31): "auto" serves replicas when a node holds the whole model, else splits it.
+    route: Literal["auto", "replica", "split"] = "auto"
+    replicas: int = Field(1, ge=1, le=64)       # nodes that each get a whole copy (replica route)
+    slots: int = Field(1, ge=1, le=16)          # requests at once per replica (llama-server -np)
+    replace: bool = True                        # retire the group's other deployments first
+    standby: bool = False                       # split route: also load a standby split on other nodes (S8.4)
+    autoscale: bool = False                     # replica route: scale replicas with demand (S8.9)
 
 
 class ConversationIn(Strict):

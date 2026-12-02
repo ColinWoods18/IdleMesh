@@ -92,9 +92,12 @@ one code can be followed across components and counted in metrics.
 
 | Code | HTTP | Retry | Meaning |
 |---|---|---|---|
-| `LICENSE_NOT_ACCEPTED` | 409 | no | A node's owner has not accepted the model's licence, so it refused to download it (D-10). |
+| `LICENSE_NOT_ACCEPTED` | 409 | no | A model's licence has not been accepted (D-10): by a node's owner, so the node refused to download it; or by a group administrator, so the coordinator refused to add or pull it. |
+| `MODEL_DIR_UNSET` | 409 | no | The coordinator has no model directory to keep models in (set IDLEMESH_MODEL_DIR). |
+| `MODEL_EXISTS` | 409 | no | A model with that name already exists in the group, or is being added (S7.5). |
 | `MODEL_HASH_MISMATCH` | — | no | The model file failed SHA-256 verification. |
 | `MODEL_MISSING` | — | no | The model file is not downloaded on the coordinator. |
+| `MODEL_PULL_FAILED` | 502 | yes | Adding a model failed: the source could not be fetched, the SHA-256 did not match, or the file is not a usable GGUF (S7.5). |
 | `MODEL_UNAVAILABLE` | 503 | yes | The model's deployment is not loaded or not ready yet. |
 | `UNKNOWN_MODEL` | 400 | no | The model is not in the catalog. |
 | `UNSUPPORTED_MODEL` | — | no | The model has no pinned model file for this backend. |
@@ -103,7 +106,15 @@ one code can be followed across components and counted in metrics.
 
 | Code | HTTP | Retry | Meaning |
 |---|---|---|---|
+| `ALERT_RAISED` | — | no | An alert for administrators opened (S8.7): error spike, silent node, crash loop, long queue wait or canary regression. See GET /api/v1/groups/{group_id}/alerts. |
+| `CANARY_BUSY` | 409 | yes | A canary pass is already running; try again when it ends. |
+| `CANARY_REGRESSION` | — | no | A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed. |
 | `DEPLOYMENT_BUSY` | 409 | yes | The deployment cannot change while requests are queued or running. |
+| `FEDERATION_BUSY` | 429 | yes | Another network's coordinator has no share left for this network's requests, or its queue is full (S8.10). The request moves or waits here. |
+| `FEDERATION_DISABLED` | 404 | no | Federation is not configured here: no peers, no federation group, or no control certificate (S8.10). |
+| `FEDERATION_MODEL_MISMATCH` | 404 | no | A peer asked for a model this network does not serve, or a different file under the same name (S8.10). |
+| `FEDERATION_UNAVAILABLE` | — | yes | A peer coordinator stopped answering, or its own deployment of the model was lost, mid-request (S8.10). The request moves as after a loss (S8.3). |
+| `FEDERATION_UNTRUSTED` | 401 | no | A federation call was not signed by a coordinator this one lists, its signature or time did not check, it was a replay, or a peer's certificate did not match its listed fingerprint (S8.10). |
 | `LOAD_FAILED` | — | yes | The inference server exited while loading the model. |
 | `LOAD_TIMEOUT` | — | yes | The inference server did not become ready in time. |
 | `NO_PREFETCH` | 404 | no | This node has no partition to download. |
@@ -128,6 +139,8 @@ one code can be followed across components and counted in metrics.
 | `COORDINATOR_RESTART` | — | yes | The coordinator restarted while the request was queued or running, so the request was ended. |
 | `DEADLINE` | 504 | yes | The request did not finish within its overall deadline. |
 | `QUEUE_FULL` | 429 | yes | The caller or the deployment has too many queued requests; retry later. |
+| `QUOTA_EXCEEDED` | 429 | yes | This user's output tokens today, with what is already queued, would pass queue.daily_output_tokens (S8.1). |
+| `REQUEST_RATE_LIMITED` | 429 | yes | This user submitted more requests in the last minute than queue.rate_per_minute allows (S8.1). |
 | `WAIT_DEADLINE` | — | yes | The request waited in the queue too long and was not started. |
 
 ## Conversations

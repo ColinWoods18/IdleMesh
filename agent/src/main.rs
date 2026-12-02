@@ -19,8 +19,10 @@ mod node_state;
 mod policy;
 mod prefetch;
 mod probe;
+mod replica;
 mod secure_fs;
 mod telemetry;
+mod throttle;
 mod tunnel;
 mod worker;
 
@@ -166,6 +168,11 @@ enum Cmd {
         /// Most disk space buffered telemetry may use while the coordinator is unreachable, in MB.
         #[arg(long, default_value_t = 20)]
         telemetry_buffer_mb: u64,
+        /// Testing only: treat this machine as idle whatever its keyboard and mouse do, with its real hardware,
+        /// links and throttle. Its idle samples and state changes are not recorded (they would teach the
+        /// availability predictor a machine that is never used).
+        #[arg(long)]
+        assume_idle: bool,
     },
     /// Run only the mTLS tunnel in front of an already running worker (benchmarks and on-device checks).
     Tunnel {
@@ -200,6 +207,19 @@ enum Cmd {
         cap_mb: u64,
         #[arg(long)]
         alloc_mb: u64,
+    },
+    /// Check run-time throttling (S7.8) on a running process, for example a worker on a GPU node: run it at
+    /// `--duty` of the time (and on `--cores` cores) for `--seconds`, then resume it.
+    #[command(hide = true)]
+    Throttle {
+        #[arg(long)]
+        pid: u32,
+        #[arg(long)]
+        duty: f64,
+        #[arg(long)]
+        cores: Option<usize>,
+        #[arg(long, default_value_t = 30)]
+        seconds: u64,
     },
 }
 
@@ -327,6 +347,7 @@ fn redacted_config(st: &State, opts: &RunOptions) -> serde_json::Value {
             "bin": w.bin.file_name().map(|n| n.to_string_lossy().into_owned()), "threads": w.threads,
             "port": w.port})),
         "tunnel": opts.tunnel.is_some(), "telemetry_buffer_bytes": opts.telemetry_buffer_bytes,
+        "assume_idle": opts.assume_idle,
     })
 }
 
@@ -363,6 +384,8 @@ struct RunOptions {
     telemetry_interval_s: Option<u64>,
     idle_after_s: Option<u64>,
     telemetry_buffer_bytes: u64,
+    /// Testing only: idle whatever the person at the machine does (see `run --assume-idle`).
+    assume_idle: bool,
     /// Test hook (S4.3 acceptance): panic after this many heartbeats.
     debug_panic_after_beats: Option<u64>,
 }
@@ -374,6 +397,7 @@ fn capabilities(p: &probe::Probe, cap: u64, rtt_ms: f64, digest: &str, hw: Optio
         "allocatable_bytes": allocatable(cap, p.available_bytes),
         "mem_bandwidth_gbps": (p.mem_bandwidth_gbps * 10.0).round() / 10.0,
         "rtt_ms": rtt_ms, "power": p.power.label(), "battery_pct": p.power.pct(),
+        "agent_version": env!("CARGO_PKG_VERSION"),
     });
     if let Some(h) = hw {
         v["hardware"] = json!(h);
@@ -487,9 +511,12 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         .map_err(|e| format!("the state file {} is not valid ({e}); enroll this device again", state_path.display()))?;
     logging::set_node(&st.device_id);
     diagnostics::install(state_dir(&state_path), redacted_config(&st, &opts));
-    let (http, _) = control::client(&st.coordinator, st.coordinator_fingerprint.as_deref(), CONTROL_TIMEOUT,
-                                    CONTROL_TIMEOUT)
-        .map_err(|e| format!("{e} (enroll this device again with the coordinator's https address)"))?;
+    let new_client = || control::client(&st.coordinator, st.coordinator_fingerprint.as_deref(), CONTROL_TIMEOUT,
+                                        CONTROL_TIMEOUT)
+        .map(|(c, _)| c)
+        .map_err(|e| format!("{e} (enroll this device again with the coordinator's https address)"));
+    let mut http = new_client()?;
+    let mut reconnect = control::Reconnect::default();
     let url = format!("{}/api/v1/devices/{}/heartbeat", st.coordinator.trim_end_matches('/'), st.device_id);
     let mut effective = st.owner_policy.clone();
     let mut battery_hold = false;
@@ -514,6 +541,18 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         w.cache_dir = Some(opts.cache_dir.clone());
         Worker::new(w)
     });
+    // Run-time throttling (S7.8). Not for a simulated node, which stands in for another machine: this machine's
+    // keyboard must not slow it down.
+    if st.simulate.is_none() {
+        if let Some(w) = worker.as_mut() {
+            w.enable_throttle();
+        }
+    }
+    // Whole-model replicas (S7.1): llama-server beside the worker binary serves an assigned model.
+    let mut replicas = replica::Replicas::new(
+        opts.worker.as_ref().and_then(|w| decode::tool_beside(&w.bin, "llama-server")), &opts.cache_dir,
+        decode::Source { coordinator: st.coordinator.clone(), device_token: st.device_token.clone(),
+                         fingerprint: st.coordinator_fingerprint.clone() });
     let mut prefetcher = prefetch::Prefetcher::new(opts.cache_dir.clone(), opts.licenses.clone(), prefetch::Source {
         coordinator: st.coordinator.clone(), device_token: st.device_token.clone(),
         fingerprint: st.coordinator_fingerprint.clone() });
@@ -551,6 +590,10 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         info!("health and error counts are not sent: the owner has not consented to diagnostics \
                (idlemesh-agent consent --diagnostics true)");
     }
+    if opts.assume_idle {
+        warn!("--assume-idle: testing only. This machine counts as idle whatever its keyboard and mouse do, and \
+               no idle data is recorded");
+    }
     let mut buffer = if st.consent.idle_data || st.consent.diagnostics {
         Some(telemetry::Buffer::open(&telemetry_dir, opts.telemetry_buffer_bytes)
             .map_err(|e| format!("cannot open the telemetry buffer {}: {e}", telemetry_dir.display()))?)
@@ -586,6 +629,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         }
         // Watchdog: every 250 ms, independent of heartbeats and coordinator reachability.
         if let Some(w) = worker.as_mut() {
+            w.set_mode(replicas.mode()); // rpc-server, or the assigned replica once its model is ready (S7.1)
             let should_run = !paused && lease.valid(Instant::now());
             if w.tick(should_run, effective.memory_cap_bytes) == worker::Change::Killed {
                 next_beat = Instant::now(); // report the capacity change immediately
@@ -602,7 +646,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         }
         if Instant::now() >= next_check {
             next_check = Instant::now() + Duration::from_secs(1);
-            let reading = idle::read();
+            let reading = if st.simulate.is_some() {
+                idle::simulated()
+            } else if opts.assume_idle {
+                idle::assumed()
+            } else {
+                idle::read()
+            };
             let now = SystemTime::now();
             let current = node_state::classify(&node_state::Inputs {
                 seconds_since_input: reading.seconds_since_input, session_locked: reading.session_locked,
@@ -617,12 +667,19 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 info!(level = next.level, reason = next.reason.as_str(), ceiling = next.ceiling,
                       "contribution level {:.2} -> {:.2} ({})", prev.map_or(0.0, |p| p.level), next.level,
                       next.reason.as_str());
+                // Yield, don't leave (S8.2): tell the coordinator now, not at the next 5 s heartbeat, so it stops
+                // giving this node work and can move what it is serving.
+                if next.reason == governor::Reason::UserActivity && assignment.is_some()
+                    && prev.is_none_or(|p| p.reason != governor::Reason::UserActivity) {
+                    info!("yielding to the owner: reporting at once");
+                    next_beat = Instant::now();
+                }
             }
             if let Some(w) = worker.as_mut() {
                 w.apply_level(level.level);
                 w.set_threads(governor::threads(max_threads, gov_settings.max_cpu_fraction, level.ceiling));
             }
-            let idle_buf = buffer.as_mut().filter(|_| st.consent.idle_data);
+            let idle_buf = buffer.as_mut().filter(|_| st.consent.idle_data && !opts.assume_idle);
             if let Some(b) = idle_buf {
                 for ch in tracker.observe(now, current) {
                     let from = ch.from.map_or("none", |s| s.as_str());
@@ -647,7 +704,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 if let Some(b) = buffer.as_mut() {
                     let ts = logging::rfc3339(now);
                     let gpu = health.gpu();
-                    if st.consent.idle_data {
+                    if st.consent.idle_data && !opts.assume_idle {
                         let p = take_probe_cached(&st.simulate, bandwidth)?;
                         record(b, json!({
                             "kind": "idle", "ts": ts,
@@ -714,14 +771,19 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             }
             if let Some(w) = worker.as_mut() {
                 body["worker"] = w.status();
+                body["worker"]["can_replica"] = json!(replicas.capable());
             }
             if let Some(s) = prefetcher.status() {
                 body["prefetch"] = s.json();
+            }
+            if let Some(r) = replicas.status() {
+                body["replica"] = r;
             }
             let started = Instant::now();
             let trace_id = logging::new_trace_id();
             match http.post(&url).bearer_auth(&st.device_token).header("X-Trace-Id", &trace_id).json(&body).send() {
                 Ok(resp) if resp.status().is_success() => {
+                    reconnect.ok();
                     let server_ms = control::server_time_ms(
                         resp.headers().get("server-timing").and_then(|v| v.to_str().ok()));
                     last_rtt = rtt_window.push(started.elapsed().as_secs_f64() * 1000.0, server_ms);
@@ -807,6 +869,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                         info!(trace_id = %trace_id, "assignment: {}",
                               reply.assignment.as_ref().map_or("none".into(), |a| a.to_string()));
                         assignment = reply.assignment;
+                        replicas.assign(replica::spec_of(assignment.as_ref()));
                     }
                     if logging::set_requests(reply.active_request_ids.clone()) {
                         info!(trace_id = %trace_id, "serving requests: {}",
@@ -827,12 +890,20 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                 }
                 Ok(resp) => warn!(error_code = "HEARTBEAT_REJECTED", trace_id = %trace_id,
                                   "heartbeat rejected: {}", resp.status()),
-                Err(e) => warn!(error_code = "CONTROL_UNREACHABLE", trace_id = %trace_id,
-                                "coordinator unreachable: {e}"),
+                Err(e) => {
+                    warn!(error_code = "CONTROL_UNREACHABLE", trace_id = %trace_id,
+                          "coordinator unreachable: {}", control::error_chain(&e));
+                    if reconnect.failed() {
+                        info!("opening a new connection to the coordinator after {} failed heartbeats",
+                              control::Reconnect::AFTER);
+                        http = new_client()?;
+                    }
+                }
             }
             if assignment.is_some() && !lease.valid(Instant::now()) {
                 warn!(error_code = "LEASE_EXPIRED", "lease expired: releasing assigned work");
                 assignment = None;
+                replicas.assign(None);
                 logging::set_deployment(None);
                 logging::set_requests(Vec::new());
             }
@@ -958,7 +1029,7 @@ fn main() {
         Cmd::Run { state, config: _, debug_panic_after_beats, beats, worker_bin, worker_host, worker_port,
                    worker_threads, decode_probe_bench, decode_probe_model, decode_probe_catalog, tunnel_listen,
                    tunnel_advertise, insecure_plaintext_worker, cache_dir, accept_licenses, telemetry_interval_s,
-                   idle_after_s, telemetry_buffer_mb } => (|| {
+                   idle_after_s, telemetry_buffer_mb, assume_idle } => (|| {
             if let Some(c) = node_cfg.filter(|_| !state.exists()) {
                 let code = c.enrollment_code.clone()
                     .ok_or("the node config has no enrollment_code and this node is not enrolled yet")?;
@@ -976,10 +1047,26 @@ fn main() {
             run(state, RunOptions { beats, worker, decode_probe, tunnel, insecure_plaintext: insecure_plaintext_worker,
                                     cache_dir, licenses: accept_licenses, telemetry_interval_s, idle_after_s,
                                     telemetry_buffer_bytes: telemetry_buffer_mb * 1_000_000,
-                                    debug_panic_after_beats })
+                                    assume_idle, debug_panic_after_beats })
         })(),
         Cmd::AllocTest { mb } => alloc_test(mb),
         Cmd::LimitTest { cap_mb, alloc_mb } => limit_test(cap_mb, alloc_mb),
+        Cmd::Throttle { pid, duty, cores, seconds } => (|| {
+            if let Some(n) = cores {
+                throttle::limit_cores(pid, n)?;
+            }
+            let t = throttle::Throttle::start();
+            t.set(Some(pid), duty);
+            info!("throttling process {pid} to {:.0}% for {seconds} s", duty * 100.0);
+            std::thread::sleep(Duration::from_secs(seconds));
+            t.set(None, 1.0);
+            drop(t);
+            if cores.is_some() {
+                throttle::limit_cores(pid, usize::MAX)?;
+            }
+            info!("process {pid} resumed");
+            Ok(())
+        })(),
         Cmd::Tunnel { listen, worker_port, cert, key, peer_cert } => (|| {
             let read = |p: &PathBuf| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
             let identity = tunnel::Identity { cert_pem: read(&cert)?, key_pem: read(&key)? };

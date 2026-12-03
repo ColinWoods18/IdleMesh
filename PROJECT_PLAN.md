@@ -110,7 +110,7 @@ Ownership of this code still needs a written agreement with Michael (Phase 4). T
 
 **Key design principle:** unify the *protocol*, not the platform. Each node runs its native backend. No VMs.
 
-> **Correction from measured data:** with llama.cpp RPC the data path is *hub-and-spoke*, not a chain. One head `llama-server` drives every remote `rpc-server`, at about one round trip per remote stage per token and about 0.6 MB of traffic per remote stage per token (measured on a 0.5B model; mostly graph serialisation, not hidden states). Pure hidden-state exchange between stages would need a custom stage-server engine. See [docs/research/backend-options.md](docs/research/backend-options.md).
+> **Correction from measured data:** with llama.cpp RPC the data path is *hub-and-spoke*, not a chain. One head `llama-server` drives every remote `rpc-server`, at about one round trip per remote stage per token. Traffic is 10–19 KB per remote stage per token (measured on a 0.5B model), plus the logits (`vocab_size × 4` bytes, 607.7 KB for that model) on the stage holding the output layer; the coordinator's own machine holds that layer, so the logits stay off the network (D-41, D-42). A chain of stages that pass hidden states directly would need a custom stage-server engine. See [docs/research/backend-options.md](docs/research/backend-options.md).
 >
 > **Two serving paths:** (1) models that fit one node run as **whole-model replicas** on single idle nodes; this is the default for student traffic. (2) Models too large for any one node are **layer-split** across a cluster.
 

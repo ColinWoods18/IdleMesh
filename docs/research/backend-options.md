@@ -34,8 +34,13 @@ is not established by this repository and must be checked against current upstre
 - **Each token pays every round trip.** A decode step visits the stages in order: send the subgraph
   and inputs, wait, read the outputs back.
   - *Measured:* about 1.02 round trips per remote stage per token.
-  - *Measured:* about **0.62 MB of traffic per remote stage per token** on a 0.5B model. That is
-    mostly graph serialisation. The hidden state alone would be about 2 KB.
+  - *Measured (corrected 2026-12-03, D-41):* the traffic is not the same for every stage. A stage
+    without the output layer moves **about 10–19 KB per token** on a 0.5B model (its hidden state in
+    and out as f32, the graph and small inputs). The stage holding the output layer also returns the
+    **logits, `vocab_size × 4` bytes: 607.7 KB** for Qwen2.5-0.5B. The earlier "0.62 MB per remote
+    stage" was that one stage's figure, applied to all of them.
+  - *Built (D-42):* the output layer stays on the coordinator's own machine, so the logits never cross
+    the network. Measured on the simulated fleet: every remote stage then moves 10–19 KB per token.
 - **The KV cache lives on the workers.** The attention cache for layers i..j sits on the node that
   holds those layers.
 - **The worker set is fixed when the model loads.** The `--rpc` endpoint list is a `llama-server`
@@ -88,8 +93,9 @@ This is the approach of Petals and similar systems, applied to IdleMesh.
 - **Stage servers.** Each node runs a server that loads only its layers, keeps a KV cache per session
   for those layers, takes hidden states in and passes hidden states on.
 - **Only activations travel.** That is roughly `d_model × 2 bytes` per token: about 8 KB for an 8B
-  model and 16 KB for a 70B model. That is one to two orders of magnitude less than the measured RPC
-  traffic.
+  model and 16 KB for a 70B model. With the output layer on the coordinator (D-42), llama.cpp RPC is
+  already in that range (it sends f32, so about twice this), so traffic is no longer what separates
+  the two designs; round trips through the head, recovery and membership are.
 - **A chain, not a hub.** Each token crosses each link once (A→B→C), instead of a round trip from
   the head to every stage.
 - **Mid-request recovery.** The router keeps the inputs it sent to each stage. If a stage dies, it
@@ -124,7 +130,7 @@ This is the approach of Petals and similar systems, applied to IdleMesh.
 | Works today | ✅ On real Mac, Windows and Linux machines, with tests, tunnel, prefetch and a latency model | ❌ Months of work before parity |
 | Model coverage | ✅ Every architecture and quantization llama.cpp supports | ⚠️ One architecture family at a time |
 | Backends | ✅ CUDA, Metal, Vulkan, CPU from one GGUF file | Path B ✅, Path A ⚠️ |
-| Network traffic per token | ❌ About 0.6 MB per stage (measured, small model) | ✅ About 8–16 KB of activations |
+| Network traffic per token | ✅ About 10–19 KB per remote stage with the output layer on the coordinator (D-42); +`vocab_size × 4` bytes on a remote output stage | ✅ About 8–16 KB of activations |
 | Round trips per token | ❌ About 1 per remote stage, through the head | ✅ One pass along the chain |
 | Recovery from failure | ❌ Head aborts. Reload, then re-run the request. | ✅ Replay to a replica and continue mid-request |
 | Graceful departure (C2) | ⚠️ Between requests only | ✅ KV migration or replay with a few seconds' notice |
@@ -238,7 +244,27 @@ it run only part of a model.
 | Someone may have built this already | Review prima.cpp and other llama.cpp pipeline forks first (*verify* status and licence) |
 | Installer impact (D-07) | None. CI already builds and signs llama.cpp, and `idlemesh-stage` is one more binary in the same package. |
 
-### 5.5 Where it lives
+### 5.5 Borrowed from Petals: choosing layers and routes
+
+Petals (Borzunov et al., 2023) is not a dependency (section 2, path A), but its swarm algorithms fit the stage
+engine once nodes can join and leave live. Take these into Sprints 15–17:
+
+- **The output layer and embeddings stay with the client.** Servers only see hidden states. IdleMesh already does
+  this with RPC (D-42): the coordinator's machine, a beefier central machine on each network, holds the output
+  layer. The router in 5.2 keeps it there.
+- **Layer selection.** Each server announces the layers it serves and its measured throughput. A joining server
+  takes the run of layers with the least total throughput across the swarm, and servers move when doing so would
+  raise the swarm's throughput by more than a threshold. For IdleMesh: weight the throughput by the availability
+  predictor (C1), so layers are covered by nodes likely to stay idle.
+- **Route choice per session.** The client picks a chain of servers covering every layer, the fastest by measured
+  latency and throughput (a shortest path over servers). For IdleMesh: prefer chains inside one cluster (D-24),
+  and add availability to the edge cost.
+- **Recovery.** The client keeps each stage's inputs; when a server goes, it picks another chain for the missing
+  layers and replays the inputs to rebuild their cache (section 2). Petals keeps it in the client; for IdleMesh it
+  is the router on the coordinator.
+- **Baseline.** Petals stays a baseline for the experiments (Sprint 18).
+
+### 5.6 Where it lives
 
 - `engine/llama.cpp-patch/`: the patch series against the pinned upstream tag, plus a build script.
 - `engine/stage/`: the `idlemesh-stage` source.

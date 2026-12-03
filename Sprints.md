@@ -375,7 +375,7 @@ every node safely without a visit.
 | 13 | Pilot 1 | 3–5 nodes and a small user group; acceptable-use policy; weekly health review using the dashboards |
 | 14 | Admin and support dashboard | Node map, cluster health, idle analytics, model catalog, request metrics, **error and crash browser, diagnostic bundle viewer, rollout status** |
 | 15 | Stage engine 1 (D-09) | Prior-art review; layer-range patch (Llama family); equivalence test |
-| 16 | Stage engine 2 | `idlemesh-stage` and router; per-stage telemetry from day one |
+| 16 | Stage engine 2 | `idlemesh-stage` and router; per-stage telemetry from day one; Petals-style layer selection and route choice, weighted by availability ([backend-options §5.5](docs/research/backend-options.md#55-borrowed-from-petals-choosing-layers-and-routes)) |
 | 17 | Stage engine 3 | Replay to a replica, KV-state migration **during the yield window** (D-12), E2 notice windows, hard leave vs. yield |
 | 18 | Experiments E1–E5 | Baselines (Petals, Parallax, llama.cpp RPC); cost and energy, using the telemetry already collected |
 | 19 | Building-wide pilot | Manual and push installs; operations runbook; on-call basics |

@@ -1,0 +1,30 @@
+# Site configuration for the simulated fleet (deploy/sim/README.md). Anything not set here keeps the defaults in
+# config/example.site.yaml. The changes make Sprint 5 behaviour show up in minutes instead of days.
+
+site:
+  org_id: idlemesh-sim
+  site_id: docker
+  name: IdleMesh simulated fleet (Docker)
+
+logging:
+  level: info
+  file: ""                          # console only: read it with `sim.py logs coordinator`
+
+idle:
+  idle_after_s: 60                  # for nodes run with assume_idle: false (headless idle path)
+  ramp_s: 60                        # 1800 on campus: nodes reach full contribution within a minute
+
+contribution:
+  windows:                         # full contribution all day, so the governor never holds a node back
+    - name: always
+      days: [mon, tue, wed, thu, fri, sat, sun]
+      start: "00:00"
+      end: "23:59"
+      max_level: 1.0
+
+probes:
+  bandwidth_off_hours_only: false   # refreshes may run any time (first tests and network changes never wait)
+
+clusters:
+  max_rtt_ms: 5.0                   # as on campus; the wifi nodes' netem delay keeps them out
+  recompute_every_s: 60             # 300 on campus

@@ -5,6 +5,11 @@ Everything in Sprint 5 that could run on the Windows dev PC alone is built and t
 left for when the MacBook, the Linux server and the 8 laptops are available again. Do them in order: each one
 uses what the previous one set up.
 
+**Without the machines:** [deploy/sim/](../../deploy/sim/README.md) runs a coordinator and three agents in Docker on
+two subnets with shaped links. Steps 1 to 4 run against it with `python deploy/sim/sim.py pilot ...` in place of
+`python scripts/pilot.py ...`. It checks the logic (clusters, bandwidth figures against known caps, degradation,
+network changes), not real Wi-Fi or real hardware, so the steps here still need the machines for sign-off.
+
 Setup is the same as for Sprint 4: one coordinator on the dev PC, SSH reverse tunnels for the agents' control
 traffic, and worker tunnels from the coordinator to each agent on port 50100
 ([test-fleet.md](test-fleet.md)). The bandwidth test runs over the worker tunnels. Those go **coordinator →

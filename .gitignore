@@ -10,3 +10,4 @@ agent/target/
 logs/
 config/logs/
 deploy/grafana/.env
+deploy/sim/.data/

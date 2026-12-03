@@ -1,0 +1,109 @@
+# Simulated fleet (Docker)
+
+One coordinator and several agents, each in its own container, on several subnets with shaped links. Use it
+for the Sprint 5 checks ([sprint5-hardware-checks.md](../../docs/runbooks/sprint5-hardware-checks.md)) and
+anything else that needs "many machines" while the real ones are unavailable. Everything is real except the
+hardware: the real agent, real `ggml-rpc-server`/`llama-server`/`llama-bench` (llama.cpp v0.9.0, CPU), real
+mTLS tunnels, real enrollment and the real coordinator in llama.cpp mode.
+
+## What it is good for, and what it is not
+
+| Good for | Not for |
+|---|---|
+| S5.1 subnets and clusters (2 subnets by default) | Windows and macOS idle, power, sleep (all nodes are Linux) |
+| S5.2 bandwidth test against known caps (`tc netem rate`) | Absolute speed: every node shares the laptop's CPU |
+| S5.4/S5.5 clustering, `LINK_DEGRADED`, `NET_PROBE_FAILED` | GPU nodes (all CPU) |
+| S5.3/S5.6 prediction error: model vs. measured on shaped links | Real Wi-Fi behaviour (netem is a rough stand-in) |
+| Churn: pause, kill, move between subnets; replicas, recovery | The hardware profiler: containers see the host's CPUs and RAM |
+
+Two simplifications to keep in mind when reading results:
+
+- **netem shapes each node's upload only.** It adds its delay to every round trip, and the bandwidth test keeps
+  the slower direction, so both read as configured. Downloads to a node run at Docker speed.
+- **Nodes run with `--assume-idle`** (containers have no keyboard). Set `assume_idle: false` on a node to use the
+  agent's headless idle path instead (`idle_after_s` is 60 s in [site.yaml](site.yaml)).
+
+## Start
+
+Needs Docker Desktop and the coordinator's Python dependencies on the host (`pip install -e .`).
+
+```bash
+python deploy/sim/sim.py up        # first time: builds llama.cpp and the agent, downloads the 0.5B model
+python deploy/sim/sim.py status    # containers, devices, the network view
+```
+
+`up` builds both images, starts the coordinator on `https://127.0.0.1:18765`, creates a group (passphrase in
+`deploy/sim/.data/owner-passphrase`), writes a `node.yaml` with a fresh enrollment code for each node, and
+starts the nodes. Running `up` again is safe: it enrolls only nodes the coordinator does not know yet.
+
+The fleet is described in [fleet.yaml](fleet.yaml): subnets, and per node its subnet, CPU and memory limits,
+owner memory cap, and `netem` link. Edit it and run `up` again.
+
+Default fleet (kept small; it shares the laptop with other work): `lab-a-1`, `lab-a-2` (fast wired, one
+cluster) and `wifi-1` (6 ms with jitter and loss, 80 Mbit: too slow to join a cluster). One CPU and 1 GB each.
+
+## Running the runbook against it
+
+Use `sim.py pilot ...` wherever the runbook says `python scripts/pilot.py ...`. It signs in for you and points
+pilot at the simulated coordinator.
+
+```bash
+python deploy/sim/sim.py pilot devices                 # wait for worker=running everywhere
+python deploy/sim/sim.py pilot network                 # subnets, clusters, link=NN Mbps (step 1)
+python deploy/sim/sim.py pilot bandwidth-test wifi-1   # expect about 80 Mbps
+python deploy/sim/sim.py pilot deploy --allow-subset   # step 2: placement with measured links
+python deploy/sim/sim.py pilot bench --n 10 --network "lab=docker wifi=netem"
+```
+
+Churn and network events:
+
+```bash
+python deploy/sim/sim.py netem wifi-1 delay 6ms 2ms rate 20mbit   # degrade a link, then bandwidth-test it:
+python deploy/sim/sim.py pilot bandwidth-test wifi-1              #   LINK_DEGRADED (below half the last figure)
+python deploy/sim/sim.py netem wifi-1 off                         # remove the shaping
+python deploy/sim/sim.py pause lab-a-1                            # a frozen machine; unpause to bring it back
+python deploy/sim/sim.py kill lab-a-2                             # a machine powered off mid-reply
+python deploy/sim/sim.py move wifi-1 lab-a                        # step 4.4: new subnet, `network_changed` test
+python deploy/sim/sim.py logs coordinator -f                      # or a node's name
+```
+
+**Grafana** (runbook step 3): in `deploy/grafana/.env` set `IDLEMESH_URL=https://difa-coordinator:18765` and
+`IDLEMESH_CONTROL_CERT` to `deploy/sim/.data/pilot/coordinator-control.crt`, and get a key with
+`sim.py pilot metrics-key`. Then start Grafana as its README says.
+
+## Stop
+
+```bash
+python deploy/sim/sim.py down          # stop; enrollments and the database are kept
+python deploy/sim/sim.py down --wipe   # also delete the database, enrollments and node disks
+```
+
+Nothing starts at boot (D-21). Images (`idlemesh-sim/*`) and the model in `deploy/sim/.data/models` stay
+until you delete them.
+
+## Sizing
+
+The dev laptop has 16 GB of RAM and 24 threads, shared with Windows and VS Code. Cap Docker's WSL VM in
+`%USERPROFILE%\.wslconfig` so a runaway build or fleet hits the VM's limit, not the host's:
+
+```ini
+[wsl2]
+memory=4GB
+processors=8
+swap=2GB
+
+[experimental]
+autoMemoryReclaim=dropcache
+```
+
+then `wsl --shutdown` and start Docker Desktop again. Without it the VM may take half the RAM, and an unbounded
+parallel build (24 compile jobs) once used all of it and took VS Code down. `autoMemoryReclaim` hands memory
+back to Windows once a build finishes; without it `vmmemWSL` keeps the build's page cache for a long time.
+
+- **Build:** `up` compiles with 2 jobs (`--jobs N` to change; each job can use about 1 GB). Under a 4 GB VM
+  that other containers share, use `--jobs 1`.
+- **Fleet:** a split worker of the 0.5B model needs a few hundred MB and a replica about 0.8 GB. The container
+  limits in fleet.yaml are ceilings and add up to about 3 GB; in use the fleet needs about 1.5 GB. If the VM runs
+  short, Docker kills a container (a node "powered off"), not the host.
+- **Disk:** images and build cache live in `%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`, which grows
+  and does not shrink by itself. `docker system df` shows what is in it; `docker builder prune` frees the cache.

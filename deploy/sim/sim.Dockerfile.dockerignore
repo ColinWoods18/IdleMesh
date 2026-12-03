@@ -1,0 +1,13 @@
+.git
+.github
+.vscode
+.venv*
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+agent/target
+logs
+deploy/sim/.data
+deploy/grafana
+experiments
+docs

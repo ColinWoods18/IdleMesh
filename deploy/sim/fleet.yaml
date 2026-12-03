@@ -1,0 +1,28 @@
+# The simulated fleet (deploy/sim/README.md). Edit freely, then: python deploy/sim/sim.py up
+#
+# Cap Docker's VM at about 4 GB on the 16 GB dev laptop (README.md, Sizing). Memory limits are ceilings, not reservations:
+# a split worker of the 0.5B test model uses a few hundred MB, and a whole-model replica about 0.8 GB.
+#
+# subnets:  name -> CIDR. The coordinator gets .2 on each; nodes only see their own subnet (D-24 clusters).
+# nodes:
+#   subnet       which subnet the node is on
+#   cpus         CPU limit (docker --cpus); also the worker's llama.cpp threads, rounded up
+#   memory_gb    container memory limit
+#   cap_gb       the owner's memory cap (node.yaml memory_cap_gb); keep it below memory_gb
+#   netem        tc netem arguments for the node's link, or "" for Docker's own (~0.1 ms, multi-Gbit)
+#   assume_idle  true (default): run --assume-idle, since containers have no keyboard or mouse
+
+coordinator_port: 18765            # published on 127.0.0.1 only
+
+subnets:
+  lab-a: 10.201.1.0/24             # wired lab: one cluster
+  wifi:  10.201.3.0/24             # Wi-Fi: too slow to join anyone (relayed RTT above clusters.max_rtt_ms)
+
+# Minimal fleet (about 3 GB of ceilings, ~1.5 GB in use): two wired nodes that form a cluster, one Wi-Fi node
+# that stays out. Enough for clusters, the bandwidth test, LINK_DEGRADED, churn and subnet moves. Add nodes
+# (e.g. a second wired subnet) only if Docker has the room.
+nodes:
+  - {name: lab-a-1, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.75, netem: "delay 0.3ms rate 1000mbit"}
+  - {name: lab-a-2, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.75, netem: "delay 0.3ms rate 1000mbit"}
+  - {name: wifi-1,  subnet: wifi,  cpus: 1, memory_gb: 1.0, cap_gb: 0.75,
+     netem: "delay 6ms 2ms distribution normal loss 0.2% rate 80mbit"}

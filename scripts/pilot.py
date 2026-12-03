@@ -342,8 +342,10 @@ def cmd_bench(a) -> None:
                if ok else None}
     summary.update(prediction_check(ok, (dep.get("explanation") or {}).get("latency_budget") or {}))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = ROOT / "experiments" / "llamacpp-feasibility" / "results" / f"pilot-3machine-{stamp}.json"
-    path.write_text(json.dumps({"benchmark": "pilot-3machine", "utc": stamp, "network": a.network, "deployment": dep,
+    # The simulated fleet names its runs apart from the real machines' (deploy/sim/sim.py).
+    name = os.environ.get("IDLEMESH_BENCH_NAME", "pilot-3machine")
+    path = ROOT / "experiments" / "llamacpp-feasibility" / "results" / f"{name}-{stamp}.json"
+    path.write_text(json.dumps({"benchmark": name, "utc": stamp, "network": a.network, "deployment": dep,
                                 "summary": summary, "runs": [{k: v for k, v in r.items() if k != "answer"}
                                                               for r in runs]}, indent=2))
     print(json.dumps(summary, indent=2))

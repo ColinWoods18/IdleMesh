@@ -2,17 +2,21 @@
 
 For the Sprint 5 checks (docs/runbooks/sprint5-hardware-checks.md) without the real machines. See README.md.
 
-  python deploy/sim/sim.py up                  build, start the coordinator, enroll and start every node
+  python deploy/sim/sim.py check               up, the runbook's checks (network, bandwidth, deploy, bench), then down
+  python deploy/sim/sim.py up [--hours 2]      build, start the coordinator, enroll and start every node; every
+                                               container stops itself after --hours (0: no limit)
   python deploy/sim/sim.py status              containers, then `pilot devices` and `pilot network`
   python deploy/sim/sim.py pilot network       any scripts/pilot.py command, against the simulated coordinator
   python deploy/sim/sim.py netem wifi-1 delay 20ms rate 10mbit     change a node's link now, both ways ("off" removes it)
   python deploy/sim/sim.py pause lab-a-1       also: unpause, stop, start, restart, kill (churn)
   python deploy/sim/sim.py move wifi-1 lab-a   move a node to another subnet (it restarts, like a laptop)
   python deploy/sim/sim.py logs wifi-1 [-f]    a node's or the coordinator's output
-  python deploy/sim/sim.py down [--wipe]       stop everything; --wipe also deletes enrollments and the database
+  python deploy/sim/sim.py down [--wipe]       stop everything, and Docker Desktop's VM (vmmemWSL) if nothing else
+                                               runs in Docker; --release stops it anyway, --keep-docker never;
+                                               --wipe also deletes enrollments and the database
 
 Everything it generates (compose file, node configs, the owner passphrase, the pilot session, the model) is
-kept in deploy/sim/.data/, which git ignores. Nothing here starts at boot (D-21).
+kept in deploy/sim/.data/, which git ignores. Nothing here starts at boot (D-21), and nothing outlives --hours.
 """
 import argparse
 import hashlib
@@ -86,7 +90,19 @@ def coordinator_ip(cidr: str) -> str:
     return f"{base}.2"
 
 
-def write_compose(fleet: dict) -> None:
+# The coordinator image's command (sim.Dockerfile); restated because the lifetime wrapper replaces the entrypoint.
+COORDINATOR_CMD = ["python", "scripts/dev_server.py", "--llamacpp", "--model-source", "coordinator",
+                   "--host", "0.0.0.0", "--port", "8765", "--site-config", "/sim/site.yaml"]
+AGENT_ENTRYPOINT = "/usr/local/bin/agent-entrypoint.sh"
+
+
+def lifetime(hours: float) -> list[str]:
+    """Run a container's process under `timeout`: after `hours` it gets SIGTERM (a clean stop), then SIGKILL 30 s
+    later, and the container exits (restart: no). A fleet left running cannot keep Docker busy for days."""
+    return ["timeout", "--kill-after=30s", f"{int(hours * 3600)}s"] if hours > 0 else []
+
+
+def write_compose(fleet: dict, hours: float) -> None:
     networks = {s: {"name": f"{PROJECT}-{s}", "ipam": {"config": [{"subnet": cidr}]}}
                 for s, cidr in fleet["subnets"].items()}
     services = {"coordinator": {
@@ -98,6 +114,7 @@ def write_compose(fleet: dict) -> None:
         # loopback ("rpc"); without one, every stage is remote.
         "environment": {"IDLEMESH_LLAMACPP_LOCAL_DEVICE": host_name(fleet) or "none",
                         "IDLEMESH_LLAMACPP_LOCAL_BACKEND": "rpc"},
+        "entrypoint": lifetime(hours) + COORDINATOR_CMD,
         "restart": "no",
     }}
     volumes = {"coord-data": {}}
@@ -107,6 +124,7 @@ def write_compose(fleet: dict) -> None:
         mem = f"{int(n['memory_gb'] * 1024)}m"
         services[n["name"]] = {
             "image": IMAGES["agent"],
+            "entrypoint": lifetime(hours) + [AGENT_ENTRYPOINT],
             "hostname": n["name"],
             "cap_add": ["NET_ADMIN"],                     # tc netem and an ifb device on its own interface
             "cpus": n["cpus"],
@@ -322,7 +340,7 @@ def enroll_new_nodes(fleet: dict, state: dict) -> None:
 def cmd_up(a) -> None:
     fleet = load_fleet(Path(a.fleet))
     ensure_model()
-    write_compose(fleet)
+    write_compose(fleet, a.hours)
     if not a.no_build:
         build(native=not a.portable, jobs=a.jobs)
     compose("up", "-d", "coordinator")
@@ -334,18 +352,23 @@ def cmd_up(a) -> None:
     compose("up", "-d", "--remove-orphans")
     host = f" plus {host_name(fleet)} on the coordinator's machine" if host_name(fleet) else ""
     print(f"\nfleet up: {len(fleet['nodes'])} nodes on {len(fleet['subnets'])} subnets{host}; coordinator {base}")
+    if a.hours > 0:
+        print(f"Every container stops itself after {a.hours:g} h (--hours); `sim.py down` stops it all sooner.")
     print("Wait until every worker is running:  python deploy/sim/sim.py pilot devices")
     print("then follow the runbook with `sim.py pilot ...` in place of `python scripts/pilot.py ...`.")
 
 
-def cmd_pilot(a) -> None:
-    fleet = load_fleet(Path(a.fleet))
+def pilot(fleet: dict, *args: str, capture: bool = False) -> subprocess.CompletedProcess:
     base = base_url(fleet)
     if not sign_in(base):
         sys.exit("No simulated group to sign in to. Run: python deploy/sim/sim.py up")
-    env = dict(os.environ, IDLEMESH_DATA_DIR=str(PILOT_DIR))
-    sys.exit(run(sys.executable, str(ROOT / "scripts" / "pilot.py"), "--base", base, *a.args,
-                 check=False, env=env).returncode)
+    env = dict(os.environ, IDLEMESH_DATA_DIR=str(PILOT_DIR), IDLEMESH_BENCH_NAME="sim-pilot-docker")
+    return run(sys.executable, str(ROOT / "scripts" / "pilot.py"), "--base", base, *args, check=False, env=env,
+               capture_output=capture, text=capture)
+
+
+def cmd_pilot(a) -> None:
+    sys.exit(pilot(load_fleet(Path(a.fleet)), *a.args).returncode)
 
 
 def cmd_status(a) -> None:
@@ -400,25 +423,111 @@ def cmd_logs(a) -> None:
 
 
 def cmd_down(a) -> None:
-    compose("down", *(["-v"] if a.wipe else []), "--remove-orphans")
+    if COMPOSE.exists():
+        compose("down", *(["-v"] if a.wipe else []), "--remove-orphans")
     if a.wipe:
         for p in [session_file(), PASSPHRASE, DATA / "recovery-code"]:
             p.unlink(missing_ok=True)
         for f in NODES_DIR.glob("*/node.yaml"):
             f.unlink()
         print("wiped: the database, enrollments and node disks (the model and images are kept)")
+    if not a.keep_docker:
+        release_docker(force=a.release)
+
+
+def docker_running() -> bool:
+    try:
+        return run("docker", "info", check=False, capture_output=True, timeout=30).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def release_docker(force: bool) -> None:
+    """Stop Docker Desktop's VM (vmmemWSL on Windows) once the fleet is down, so it gives its memory and CPU back.
+    Other projects' containers keep it running unless `force`; they are named either way."""
+    if not docker_running():
+        return
+    others = run("docker", "ps", "--format", "{{.Names}}", check=False, capture_output=True,
+                 text=True).stdout.split()
+    if others and not force:
+        print(f"Docker Desktop keeps running for other containers: {', '.join(others)}. "
+              "`sim.py down --release` stops its VM (vmmemWSL) and them with it.")
+        return
+    if others:
+        print(f"stopping Docker Desktop, and with it: {', '.join(others)}")
+    try:  # the command can stay attached after the VM has stopped; the check below decides
+        run("docker", "desktop", "stop", check=False, timeout=120)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        pass
+    if docker_running():
+        print("Docker Desktop is still running: quit it from its tray icon to stop vmmemWSL.")
+    else:
+        print("Docker Desktop's VM is stopped (vmmemWSL exits). Start Docker Desktop before the next `sim.py up`.")
+
+
+def wait_ready(fleet: dict, timeout_s: float = 600) -> None:
+    want = len(all_nodes(fleet))
+    end = time.time() + timeout_s
+    while time.time() < end:
+        out = pilot(fleet, "devices", capture=True).stdout or ""
+        ready = sum(1 for line in out.splitlines() if " ready " in f" {line} " and "worker=running" in line)
+        if ready >= want:
+            print(f"all {want} workers running")
+            return
+        time.sleep(10)
+    sys.exit(f"workers not all running after {timeout_s:.0f} s:\n{out}")
+
+
+def cmd_check(a) -> None:
+    """The runbook's checks end to end, then down: the fleet (and Docker's VM) never outlive the run."""
+    fleet = load_fleet(Path(a.fleet))
+    steps = [["network"], *[["bandwidth-test", n["name"]] for n in fleet["nodes"]], ["network"],
+             ["deploy"], ["bench", "--n", str(a.n), "--network", "simulated fleet (deploy/sim/fleet.yaml)"]]
+    failed = 0
+    try:
+        cmd_up(a)
+        wait_ready(fleet)
+        for step in steps:
+            print(f"\n== sim.py pilot {' '.join(step)}", flush=True)
+            failed = pilot(fleet, *step).returncode
+            if failed:
+                print(f"== failed (exit {failed}); stopping the checks")
+                break
+    finally:
+        if a.keep:
+            print("\nThe fleet is still running (--keep). Stop it with: python deploy/sim/sim.py down")
+        else:
+            print("\n== sim.py down", flush=True)
+            cmd_down(argparse.Namespace(wipe=False, release=a.release, keep_docker=a.keep_docker))
+    sys.exit(failed)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fleet", default=str(HERE / "fleet.yaml"))
     sub = ap.add_subparsers(dest="cmd", required=True)
+    def up_options(parser):
+        parser.add_argument("--no-build", action="store_true", help="use the images already built")
+        parser.add_argument("--portable", action="store_true", help="build llama.cpp without CPU-specific tuning")
+        parser.add_argument("--jobs", type=int, default=2,
+                            help="parallel compile jobs (default 2; each can use ~1 GB, so mind Docker's memory)")
+        parser.add_argument("--hours", type=float, default=2.0,
+                            help="every container stops itself after this long (default 2; 0: no limit)")
+
+    def down_options(parser):
+        parser.add_argument("--release", action="store_true",
+                            help="stop Docker Desktop's VM even if other containers are running")
+        parser.add_argument("--keep-docker", action="store_true", help="leave Docker Desktop running")
+
     up = sub.add_parser("up", help="build, start, enroll")
-    up.add_argument("--no-build", action="store_true", help="use the images already built")
-    up.add_argument("--portable", action="store_true", help="build llama.cpp without CPU-specific tuning")
-    up.add_argument("--jobs", type=int, default=2,
-                    help="parallel compile jobs (default 2; each can use ~1 GB, so mind Docker's memory)")
+    up_options(up)
     up.set_defaults(fn=cmd_up)
+    ck = sub.add_parser("check", help="up, the runbook checks, then down (always)")
+    up_options(ck)
+    down_options(ck)
+    ck.add_argument("--n", type=int, default=10, help="bench requests (default 10)")
+    ck.add_argument("--keep", action="store_true", help="leave the fleet running afterwards")
+    ck.set_defaults(fn=cmd_check)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     p = sub.add_parser("pilot", help="run scripts/pilot.py against the simulated coordinator")
     p.add_argument("args", nargs=argparse.REMAINDER)
@@ -444,6 +553,7 @@ def main() -> None:
     lg.set_defaults(fn=cmd_logs)
     d = sub.add_parser("down")
     d.add_argument("--wipe", action="store_true", help="also delete the database, enrollments and node disks")
+    down_options(d)
     d.set_defaults(fn=cmd_down)
     a = ap.parse_args()
     a.fn(a)

@@ -29,10 +29,27 @@ Two simplifications to keep in mind when reading results:
 
 Needs Docker Desktop and the coordinator's Python dependencies on the host (`pip install -e .`).
 
+**The usual way: one command that cleans up after itself.**
+
+```bash
+python deploy/sim/sim.py check --no-build   # up, the runbook checks, then down and Docker's VM stopped
+```
+
+`check` starts the fleet, waits for every worker, runs `network`, a bandwidth test per node, `deploy` and `bench`,
+then always runs `down`, even when a step fails or you press Ctrl+C. Docker Desktop's VM (`vmmemWSL`) is stopped
+too, unless other containers are running in Docker: then it names them and leaves Docker running (`--release`
+stops it anyway, `--keep-docker` never). `--keep` leaves the fleet up to look around; `--n` sets the bench size.
+
+**By hand:**
+
 ```bash
 python deploy/sim/sim.py up        # first time: builds llama.cpp and the agent, downloads the 0.5B model
 python deploy/sim/sim.py status    # containers, devices, the network view
 ```
+
+**Nothing outlives its lifetime.** Every container runs under `timeout`: after `--hours` (default 2) it gets a clean
+stop signal, then is killed 30 s later, and it does not restart. A fleet forgotten after `up` stops by itself; a
+container restarted by `pause`/`restart`/`move` starts a fresh lifetime. `--hours 0` means no limit.
 
 `up` builds both images, starts the coordinator on `https://127.0.0.1:18765`, creates a group (passphrase in
 `deploy/sim/.data/owner-passphrase`), writes a `node.yaml` with a fresh enrollment code for each node, and
@@ -84,9 +101,14 @@ python deploy/sim/sim.py logs coordinator -f                      # or a node's 
 ## Stop
 
 ```bash
-python deploy/sim/sim.py down          # stop; enrollments and the database are kept
-python deploy/sim/sim.py down --wipe   # also delete the database, enrollments and node disks
+python deploy/sim/sim.py down             # stop; enrollments and the database are kept; Docker's VM too
+python deploy/sim/sim.py down --release   # stop Docker's VM even if other projects' containers are running
+python deploy/sim/sim.py down --wipe      # also delete the database, enrollments and node disks
 ```
+
+`down` gives the laptop its memory back: once the fleet is down it stops Docker Desktop's VM, so `vmmemWSL`
+exits. Start Docker Desktop again before the next `up`. Containers with a restart policy from other projects start
+again with Docker.
 
 Nothing starts at boot (D-21). Images (`idlemesh-sim/*`) and the model in `deploy/sim/.data/models` stay
 until you delete them.

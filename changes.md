@@ -15,7 +15,7 @@ and why.
 
 ---
 
-## 2026-12-03 — Simulated fleet in Docker; the tensor hash cache moves to the coordinator's data folder
+## 2026-12-03 — Simulated fleet in Docker; tensor hash cache in the data folder; per-stage link traffic
 
 Status: **on branch `sim-fleet`** (from `main`; not pushed). Proposed: needs Michael's approval.
 
@@ -25,6 +25,8 @@ Status: **on branch `sim-fleet`** (from `main`; not pushed). Proposed: needs Mic
 |---|---|
 | `deploy/sim/` | A coordinator and agents in Docker containers on two subnets, with netem-shaped links: the real agent, llama.cpp v0.9.0 (CPU), mTLS tunnels and enrollment. `sim.py` builds, enrolls, runs `pilot` against it and drives churn (pause, kill, move, netem). For the Sprint 5 checks while the machines are away; [README](deploy/sim/README.md). |
 | `partition.py` | Per-tensor hashes of a model file (FR 30 prefetch manifests) are cached in `tensor-hashes/<file sha256>.json` beside the coordinator's database, written atomically. They used to be kept in a `.difa-tensors.json` file beside the model. |
+| `deploy/sim/sim-link.sh` | Links are shaped in both directions: the upload with the node's whole netem line, the download (an `ifb` device) with its rate. |
+| `domain/placement.py` | Per-token traffic is figured per stage (D-41): each remote stage moves its hidden state, and only the stage holding the output layer also returns the logits. Each stage records `traffic_bytes_per_token`. `ModelSpec` gains `embedding_length` and `vocab_size` (from the GGUF header for own models; set for the Qwen catalog entry). |
 
 ### Why
 
@@ -34,23 +36,39 @@ folder is shared or protected. The cache is keyed by the file's hash, so it does
 the data folder is always writable. A failure to write it there is an error again, not skipped: it would mean
 the database's own folder is failing.
 
+The three-node prediction check (runbook step 2) on the simulated fleet read +174%, then +190% with both directions
+shaped. Counting bytes on each node's interface over a 72-token and an 8-token request showed where the 0.62 MB
+per token comes from: 614.5 KB leaves the stage holding the output layer, 607.7 KB of it the logits (151,936
+f32 values); the other stages move 10.5-18.7 KB. The predictor charged 0.62 MB to every remote stage, so a single
+layer behind a 72 Mbps link cost 69 ms a token in the plan and almost nothing in fact.
+
 ### Decisions
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
+| D-41 | **Per-token link traffic is per stage: hidden state for every remote stage, plus logits for the stage holding the output layer.** `stage_overhead_bytes` (8.6 KB) + 2 x 4 x `embedding_length` + 4 x `vocab_size` on the output stage. Placement scores a device as if it held the output layer (the best-ranked does), so the output layer still avoids slow links. Models with unknown sizes, and plans stored earlier, keep the flat 0.62 MB. | Measured on the simulated fleet (above). The flat figure over-charged middle stages about 40-fold. | Proposed |
 | D-40 | **The coordinator keeps derived data about model files in its own data folder, never beside the model.** First case: the tensor hash cache (`tensor-hashes/`). Old `.difa-tensors.json` files beside models are ignored and can be deleted; the first deployment of each model hashes it once again. | A model folder may be read-only or shared by several coordinators; the data folder is the coordinator's own. | Proposed |
 
 ### How it was verified
 
 - `coordinator/tests/unit/test_partition.py` (7 pass): the cache is reused, kept per file hash, rewritten when
-  corrupt, nothing is written beside the model, and a hash that cannot name a file is refused. Whole suite on
-  Windows: 343 passed, 23 skipped (live tests: no agent or llama.cpp build on this PC yet).
-- The simulated fleet: deploy, prefetch and load across three containers with the model folder read-only.
+  corrupt, nothing is written beside the model, and a hash that cannot name a file is refused.
+- `coordinator/tests/unit/test_links.py`: per-stage traffic against the measured figures, a slow middle stage,
+  the output layer kept off a slow link, and stored plans keeping the flat figure; `test_models.py`: sizes read
+  from the GGUF header. Whole suite on Windows: 347 passed, 23 skipped (live tests: no agent or llama.cpp build
+  on this PC yet).
+- The simulated fleet: deploy, prefetch and load across three containers with the model folder read-only; the
+  cache written on the first deployment and reused on the second.
+- Runbook step 2 on the simulated fleet (wifi-1 one layer at 80 Mbit, lab-a-2 one layer, lab-a-1 22 layers and the
+  output): predicted 138.9 ms a token before D-41 and 68.8 ms after, against 47.8-48.8 ms measured (+190% to
+  +40.9%). `experiments/llamacpp-feasibility/results/sim-pilot-docker-20261203T*.json`.
 
 ### Follow-ups
 
-- The simulated links are shaped in one direction only, so the three-node prediction check (runbook step 2) reads
-  +174% there; shaping both directions comes next.
+- The rest of the +40.9% is the compute term: a single node holding the whole model reads +30% on the simulated
+  fleet too. Containers share the laptop's CPU, so check it on the real machines before changing anything.
+- D-41 makes predictions lower, so it does not explain the real three-machine runs' under-prediction (-42.8%,
+  S4.7): rerun step 2 on the machines.
 
 ---
 

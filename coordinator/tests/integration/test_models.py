@@ -174,3 +174,4 @@ def test_spec_from_a_header(tmp_path):
     s = spec_from_gguf("t", meta, tensors, 4096, "rev")
     assert (s.layers, s.bytes_per_layer, s.head_bytes) == (2, 4 * 64 * 64, 4 * 64 * 100)
     assert s.kv_bytes_per_token_per_layer == 2 * 2 * 16 * 2 and s.max_context_tokens == 2048
+    assert (s.embedding_length, s.vocab_size) == (64, 100)  # per-token traffic sizes (D-41)

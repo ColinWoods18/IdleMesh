@@ -64,6 +64,10 @@ class ModelSpec:
     max_context_tokens: int
     synthetic: bool = True       # fixture, not a real model
     head_bytes: int = 0          # output layer; llama.cpp places it on the last device in execution order
+    # Per-token traffic of a split (D-41): the hidden state crosses every stage boundary, and the stage holding the
+    # output layer returns the logits. 0 = unknown (fixtures, models stored before D-41): the flat backend figure.
+    embedding_length: int = 0    # hidden size, values per token (GGUF `<arch>.embedding_length`)
+    vocab_size: int = 0          # logits per token (the output layer's second dimension)
 
     def kv_bytes_per_layer(self, sequences: int = 1) -> int:
         return self.kv_bytes_per_token_per_layer * self.max_context_tokens * sequences
@@ -74,14 +78,21 @@ class BackendCost:
     """Fixed per-token costs of a backend's transport, fitted from measurements (spec 7.2).
 
     Defaults: llama.cpp v0.9.0 RPC, fitted on loopback calibration topologies and checked on held-out
-    topologies within 13 percent (experiments/llamacpp-feasibility/results/phase1-latency-20261105T225814Z.json). The per-token
-    traffic figure was measured for Qwen2.5-0.5B and grows with the model's graph; remeasure per model.
+    topologies within 13 percent (experiments/llamacpp-feasibility/results/phase1-latency-20261105T225814Z.json).
+
+    Per-token traffic of a remote stage (D-41, see stage_traffic_bytes): `stage_overhead_bytes` (the graph and
+    its small inputs) plus the hidden state in and out as f32, plus the logits as f32 on the stage holding the
+    output layer. Measured on the simulated fleet, Qwen2.5-0.5B, 2026-12-03: 614.5 KB per token out of the head
+    stage (607.7 KB of it logits) and 10.5-18.7 KB in and out of the other stages.
+    `bytes_per_token_per_remote` is the earlier flat figure (the Qwen head's logits, charged to every remote
+    stage); it is kept for models whose sizes are unknown and for plans stored before D-41.
     """
     name: str = "llama.cpp-v0.9.0-rpc"
     first_remote_ms: float = 3.58
     extra_remote_ms: float = 0.74
     round_trips_per_token: float = 1.02
     bytes_per_token_per_remote: float = 0.62e6
+    stage_overhead_bytes: float = 8.6e3
 
 
 LLAMACPP_RPC_V090 = BackendCost()
@@ -137,20 +148,33 @@ def _layer_capacity(d: DeviceProfile, m: ModelSpec, p: PlacementPolicy, head: bo
     return max(0, usable // _per_layer_bytes(m, p))
 
 
-def stage_network_ms(rtt_ms: float, link_mbps: float | None, cost: "BackendCost") -> float:
-    """Per-token network time of one remote stage: its round trips, plus its per-token traffic over the link to
-    the head when that link's bandwidth is known (S5.3)."""
-    traffic = cost.bytes_per_token_per_remote * 8 / (link_mbps * 1e6) * 1000 if link_mbps else 0.0
+def stage_traffic_bytes(model: ModelSpec, holds_head: bool, cost: "BackendCost") -> float:
+    """Bytes one remote stage moves per generated token (D-41): the hidden state in and out (f32), the graph, and
+    the logits (f32) if it holds the output layer. With the model's sizes unknown, the flat backend figure."""
+    if not model.embedding_length or not model.vocab_size:
+        return cost.bytes_per_token_per_remote
+    return (cost.stage_overhead_bytes + 2 * 4 * model.embedding_length
+            + (4 * model.vocab_size if holds_head else 0))
+
+
+def stage_network_ms(rtt_ms: float, link_mbps: float | None, cost: "BackendCost",
+                     traffic_bytes: float | None = None) -> float:
+    """Per-token network time of one remote stage: its round trips, plus its per-token traffic (`traffic_bytes`,
+    else the flat backend figure) over its link when that link's bandwidth is known (S5.3)."""
+    nbytes = cost.bytes_per_token_per_remote if traffic_bytes is None else traffic_bytes
+    traffic = nbytes * 8 / (link_mbps * 1e6) * 1000 if link_mbps else 0.0
     return cost.round_trips_per_token * rtt_ms + traffic
 
 
-def _score(d: DeviceProfile, peers: list[DeviceProfile], p: "PlacementPolicy") -> dict:
+def _score(d: DeviceProfile, peers: list[DeviceProfile], p: "PlacementPolicy", model: ModelSpec) -> dict:
     w = p.weights
     max_bw = max(x.effective_bandwidth_gbps for x in peers) or 1.0
+    # A slow link costs every token, as a long round trip does (S5.3). Scored as if the device held the output
+    # layer: the best-ranked device does (plan), and the logits are most of the traffic (D-41).
+    as_head = stage_traffic_bytes(model, True, p.backend_cost)
     parts = {
         "bandwidth": d.effective_bandwidth_gbps / max_bw,  # capacity weighted by contribution level (S6.3)
-        # A slow link costs every token, as a long round trip does (S5.3).
-        "latency": 1.0 / (1.0 + stage_network_ms(d.rtt_ms, d.link_mbps, p.backend_cost) / 50.0),
+        "latency": 1.0 / (1.0 + stage_network_ms(d.rtt_ms, d.link_mbps, p.backend_cost, as_head) / 50.0),
         # Likely to stay idle for the predictor's horizon (S6.3); without a predictor every node counts as 1.
         "availability": 1.0 if d.availability is None else d.availability,
         "power": {"ac": 1.0, "battery": 0.3}.get(d.power, 0.0),
@@ -183,7 +207,7 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
         else:
             eligible.append(d)
 
-    scored = sorted(((d, _score(d, eligible, policy)) for d in eligible),
+    scored = sorted(((d, _score(d, eligible, policy, model)) for d in eligible),
                     key=lambda x: (-x[1]["total"], x[0].device_id))
     explanation["scores"] = [{"device_id": d.device_id, **s} for d, s in scored]
     explanation["single_device_fit"] = [d.device_id for d, _ in scored
@@ -226,6 +250,7 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
             "availability": d.availability, "availability_basis": d.availability_basis,
             "est_compute_ms": round(weights / (d.effective_bandwidth_gbps * GB) * 1000, 2),
             "rtt_ms": d.rtt_ms, "rtt_source": d.rtt_source, "link_mbps": d.link_mbps, "link_source": d.link_source,
+            "traffic_bytes_per_token": round(stage_traffic_bytes(model, holds_head, policy.backend_cost)),
         })
         start += n
     assert start == model.layers and all(s["margin_bytes"] >= 0 for s in stages) and per_layer > 0
@@ -245,12 +270,14 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
 def latency_budget(stages: list[dict], local: str, cost: BackendCost) -> dict:
     """Per-token latency (spec 7.2): compute from weights and effective bandwidth, plus the backend's fixed
     transport overhead, plus round trips and per-token traffic for every remote stage. Sets each stage's
-    `est_network_ms` from its `rtt_ms` and optional `link_mbps`."""
+    `est_network_ms` from its `rtt_ms`, optional `link_mbps` and `traffic_bytes_per_token` (D-41; plans stored
+    before it have none and keep the flat figure)."""
     remote = [s for s in stages if s["name"] != local]
     for s in stages:
         s["est_network_ms"] = 0.0
     for s in remote:
-        s["est_network_ms"] = round(stage_network_ms(s["rtt_ms"], s.get("link_mbps"), cost), 2)
+        s["est_network_ms"] = round(stage_network_ms(s["rtt_ms"], s.get("link_mbps"), cost,
+                                                     s.get("traffic_bytes_per_token")), 2)
     compute_ms = sum(s["est_compute_ms"] for s in stages)
     network_ms = sum(s["est_network_ms"] for s in stages)
     overhead_ms = (cost.first_remote_ms + cost.extra_remote_ms * (len(remote) - 1)) if remote else 0.0
@@ -266,7 +293,8 @@ def latency_budget(stages: list[dict], local: str, cost: BackendCost) -> dict:
         "links_unmeasured": unmeasured,
         "backend_cost": asdict(cost),
         "basis": ("weights/effective bandwidth + fitted backend overhead + round trips and per-token "
-                  "traffic per remote stage; link bandwidth term omitted where unmeasured"),
+                  "traffic per remote stage (hidden state, plus logits on the output stage: D-41); link "
+                  "bandwidth term omitted where unmeasured"),
     }
 
 

@@ -68,7 +68,9 @@ def spec_from_gguf(name: str, meta: dict, tensors: list, max_context_tokens: int
     - output head: `output.weight`, or the token embedding when the model ties them (llama.cpp then keeps a
       copy on the last device);
     - KV cache per token per layer: K and V, f16, `head_count_kv x (embedding_length / head_count)` each;
-    - runtime overhead: 64 MiB or 5% of the weights, whichever is larger (the catalog's measured rule of thumb).
+    - runtime overhead: 64 MiB or 5% of the weights, whichever is larger (the catalog's measured rule of thumb);
+    - per-token traffic sizes (D-41): `<arch>.embedding_length`, and the vocabulary from the output layer's (or the
+      tied token embedding's) second dimension.
     """
     arch = meta.get("general.architecture")
     if not arch:
@@ -78,6 +80,7 @@ def spec_from_gguf(name: str, meta: dict, tensors: list, max_context_tokens: int
         raise SourceError("the GGUF header has no layer count")
     per_block = [0] * layers
     head = embd = 0
+    vocab = 0
     params = 0
     for t in tensors:
         n = 1
@@ -89,8 +92,10 @@ def spec_from_gguf(name: str, meta: dict, tensors: list, max_context_tokens: int
             per_block[int(m.group(1))] += t.nbytes
         elif t.name == "output.weight":
             head = t.nbytes
+            vocab = t.shape[1] if len(t.shape) > 1 else vocab
         elif t.name == "token_embd.weight":
             embd = t.nbytes
+            vocab = vocab or (t.shape[1] if len(t.shape) > 1 else 0)
     if not all(per_block):
         raise SourceError("some layers have no tensors in the GGUF table")
     heads = int(meta.get(f"{arch}.attention.head_count") or 0)
@@ -110,7 +115,7 @@ def spec_from_gguf(name: str, meta: dict, tensors: list, max_context_tokens: int
         layers=layers, bytes_per_layer=round(sum(per_block) / layers), kv_bytes_per_token_per_layer=kv,
         runtime_overhead_bytes=max(64 * MIB, round(0.05 * weights)),
         max_context_tokens=min(max_context_tokens, int(meta.get(f"{arch}.context_length") or max_context_tokens)),
-        synthetic=False, head_bytes=head or embd)
+        synthetic=False, head_bytes=head or embd, embedding_length=width, vocab_size=int(vocab))
 
 
 def declared_license(meta: dict) -> str | None:

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from idlemesh_coord import graph
 from idlemesh_coord.catalog import CATALOG
 from idlemesh_coord.domain.placement import (LLAMACPP_RPC_V090, DeviceProfile, PlacementPolicy, plan,
-                                             reestimate_with_path_rtt, stage_network_ms)
+                                             reestimate_with_path_rtt, stage_network_ms, stage_traffic_bytes)
 from idlemesh_coord.graph import links
 from idlemesh_coord.store import Store, iso, now
 
@@ -133,3 +133,57 @@ def test_a_link_timed_at_load_replaces_the_planned_figure():
     assert (hp["link_mbps"], hp["link_source"], hp["planned_link_mbps"]) == (200.0, "tunnel_test", None)
     assert out["planned_latency_budget"]["per_token_ms"] == before
     assert round(out["latency_budget"]["per_token_ms"] - before, 2) == round(0.62e6 * 8 / 200e6 * 1000, 2)
+
+
+# --- Per-stage traffic (D-41) -------------------------------------------------------------------------------
+QWEN = CATALOG["qwen2.5-0.5b-q8"]
+# Three remote stages, the coordinator holding none (as on the simulated fleet, 2026-12-03).
+REMOTE = PlacementPolicy(backend_digest="fake-runtime-0.1", require_all=True, local_device="coordinator")
+
+
+def test_only_the_output_stage_carries_the_logits():
+    cost = LLAMACPP_RPC_V090
+    hidden = cost.stage_overhead_bytes + 2 * 4 * 896
+    assert stage_traffic_bytes(QWEN, False, cost) == hidden                          # about 15.8 KB
+    assert stage_traffic_bytes(QWEN, True, cost) == hidden + 4 * 151936              # about 623 KB
+    # Measured per token on the simulated fleet: 10.5-18.7 KB through a middle stage, 626 KB through the head.
+    assert 10e3 < stage_traffic_bytes(QWEN, False, cost) < 19e3
+    assert abs(stage_traffic_bytes(QWEN, True, cost) - 626e3) < 10e3
+    # Sizes unknown (fixtures, models stored before D-41): the flat figure for every stage, as before.
+    fixture = CATALOG["fixture-small"]
+    assert stage_traffic_bytes(fixture, False, cost) == stage_traffic_bytes(fixture, True, cost) == 0.62e6
+
+
+def test_a_slow_middle_stage_costs_its_hidden_state_not_the_logits():
+    """The simulated fleet's three-node run: a single layer behind a 72 Mbps link used to cost 69 ms a token."""
+    nodes = [dev("lab-a-1", 1, 11, 0.5, link_mbps=963, stability=1.0), dev("lab-a-2", 0.12, 11, 0.5, link_mbps=950),
+             dev("wifi-1", 0.12, 11, 6.4, link_mbps=72.4)]
+    out = plan(nodes, QWEN, REMOTE)
+    by = {s["device_id"]: s for s in out["stages"]}
+    head = next(s for s in out["stages"] if s["holds_output_head"])
+    assert head["traffic_bytes_per_token"] == round(stage_traffic_bytes(QWEN, True, LLAMACPP_RPC_V090))
+    wifi = by["wifi-1"]
+    assert not wifi["holds_output_head"]
+    assert wifi["traffic_bytes_per_token"] == round(stage_traffic_bytes(QWEN, False, LLAMACPP_RPC_V090))
+    assert wifi["est_network_ms"] == round(1.02 * 6.4 + wifi["traffic_bytes_per_token"] * 8 / 72.4e6 * 1000, 2)
+    assert wifi["est_network_ms"] < 10  # was 75 ms with 0.62 MB charged to every stage
+    # Re-estimating at load keeps each stage's own figure.
+    reestimate_with_path_rtt(out, {"wifi-1": {"mean_ms": 5.9}})
+    wifi = next(s for s in out["stages"] if s["device_id"] == "wifi-1")
+    assert wifi["est_network_ms"] == round(1.02 * 5.9 + wifi["traffic_bytes_per_token"] * 8 / 72.4e6 * 1000, 2)
+
+
+def test_the_output_layer_avoids_a_slow_link():
+    """Scores count the logits, so the device that will hold the output layer is not the one behind Wi-Fi."""
+    fast, slow = dev("lab", 1, 11, 0.5, link_mbps=950), dev("wifi", 1, 11, 6.4, link_mbps=72.4)
+    out = plan([slow, fast], QWEN, REMOTE)
+    assert next(s for s in out["stages"] if s["holds_output_head"])["device_id"] == "lab"
+
+
+def test_a_plan_stored_before_per_stage_traffic_keeps_the_flat_figure():
+    out = plan([dev("mac", 64, 800, 1), dev("hp", 8, 51, 5, link_mbps=100)], QWEN, POLICY)
+    for s in out["stages"]:
+        del s["traffic_bytes_per_token"]
+    reestimate_with_path_rtt(out, {"hp": {"mean_ms": 5.0}})
+    hp = next(s for s in out["stages"] if s["device_id"] == "hp")
+    assert hp["est_network_ms"] == round(5.0 * 1.02 + 0.62e6 * 8 / 100e6 * 1000, 2)

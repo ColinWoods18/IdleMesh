@@ -10,21 +10,32 @@ a small share of the bytes.
 """
 import hashlib
 import json
+import os
+import re
+import tempfile
 from pathlib import Path
 
-SIDE_CAR = ".difa-tensors.json"
+_CACHE_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
-def tensor_hashes(path: Path, file_sha256: str, tensors: list[dict]) -> dict[str, str]:
-    """SHA-256 per tensor range, cached next to the model file and keyed by the file's own hash."""
-    side = path.with_name(path.name + SIDE_CAR)
+def cache_file(cache_dir: Path, file_sha256: str) -> Path:
+    """Where the hashes for one model file are kept: in the coordinator's own data folder, named by the file's
+    hash, so a read-only or shared model folder still gets a cache and a changed file never reuses one."""
+    if not _CACHE_KEY.fullmatch(file_sha256):
+        raise ValueError(f"model file hash {file_sha256!r} cannot name a cache file")
+    return Path(cache_dir) / f"{file_sha256}.json"
+
+
+def tensor_hashes(path: Path, file_sha256: str, tensors: list[dict], cache_dir: Path) -> dict[str, str]:
+    """SHA-256 per tensor range of the model file at `path`, cached in `cache_dir` (see cache_file)."""
+    side = cache_file(cache_dir, file_sha256)
     cache: dict = {}
     if side.exists():
         try:
             cache = json.loads(side.read_text())
         except ValueError:
             cache = {}
-    if cache.get("file_sha256") != file_sha256:
+    if cache.get("file_sha256") != file_sha256 or not isinstance(cache.get("tensors"), dict):
         cache = {"file_sha256": file_sha256, "tensors": {}}
     known: dict[str, str] = cache["tensors"]
     missing = [t for t in tensors if f"{t['offset']}:{t['nbytes']}" not in known]
@@ -40,16 +51,30 @@ def tensor_hashes(path: Path, file_sha256: str, tensors: list[dict]) -> dict[str
                     h.update(chunk)
                     left -= len(chunk)
                 known[f"{t['offset']}:{t['nbytes']}"] = h.hexdigest()
-        side.write_text(json.dumps(cache))
+        _write_atomically(side, json.dumps(cache))
     return {f"{t['offset']}:{t['nbytes']}": known[f"{t['offset']}:{t['nbytes']}"] for t in tensors}
 
 
-def build(runtime, model_name: str, model_meta: dict, stages: list[dict], source_url: str) -> dict[str, dict]:
+def _write_atomically(path: Path, text: str) -> None:
+    """Two deployments of one model may hash at once: each replaces the whole file, never half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def build(runtime, model_name: str, model_meta: dict, stages: list[dict], source_url: str,
+          cache_dir: Path) -> dict[str, dict]:
     """Manifest for every stage, keyed by device id. Stage order is execution order."""
     path = runtime.model_path(model_name)
     per_stage = runtime.stage_tensors(model_name, stages)
     cached = [t for ts in per_stage for t in ts if t["rpc_cached"]]
-    hashes = tensor_hashes(path, model_meta["sha256"], cached)
+    hashes = tensor_hashes(path, model_meta["sha256"], cached, cache_dir)
     out = {}
     for st, ts in zip(stages, per_stage):
         fetch = [{"name": t["name"], "offset": t["offset"], "nbytes": t["nbytes"],

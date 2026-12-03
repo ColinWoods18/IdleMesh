@@ -15,6 +15,45 @@ and why.
 
 ---
 
+## 2026-12-03 — Simulated fleet in Docker; the tensor hash cache moves to the coordinator's data folder
+
+Status: **on branch `sim-fleet`** (from `main`; not pushed). Proposed: needs Michael's approval.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| `deploy/sim/` | A coordinator and agents in Docker containers on two subnets, with netem-shaped links: the real agent, llama.cpp v0.9.0 (CPU), mTLS tunnels and enrollment. `sim.py` builds, enrolls, runs `pilot` against it and drives churn (pause, kill, move, netem). For the Sprint 5 checks while the machines are away; [README](deploy/sim/README.md). |
+| `partition.py` | Per-tensor hashes of a model file (FR 30 prefetch manifests) are cached in `tensor-hashes/<file sha256>.json` beside the coordinator's database, written atomically. They used to be kept in a `.difa-tensors.json` file beside the model. |
+
+### Why
+
+The first deploy on the simulated fleet failed with a 500: the coordinator could not write the hash cache beside a
+read-only model file (the container mounts the model folder `:ro`). The same happens to any coordinator whose model
+folder is shared or protected. The cache is keyed by the file's hash, so it does not need to sit beside the file;
+the data folder is always writable. A failure to write it there is an error again, not skipped: it would mean
+the database's own folder is failing.
+
+### Decisions
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-40 | **The coordinator keeps derived data about model files in its own data folder, never beside the model.** First case: the tensor hash cache (`tensor-hashes/`). Old `.difa-tensors.json` files beside models are ignored and can be deleted; the first deployment of each model hashes it once again. | A model folder may be read-only or shared by several coordinators; the data folder is the coordinator's own. | Proposed |
+
+### How it was verified
+
+- `coordinator/tests/unit/test_partition.py` (7 pass): the cache is reused, kept per file hash, rewritten when
+  corrupt, nothing is written beside the model, and a hash that cannot name a file is refused. Whole suite on
+  Windows: 343 passed, 23 skipped (live tests: no agent or llama.cpp build on this PC yet).
+- The simulated fleet: deploy, prefetch and load across three containers with the model folder read-only.
+
+### Follow-ups
+
+- The simulated links are shaped in one direction only, so the three-node prediction check (runbook step 2) reads
+  +174% there; shaping both directions comes next.
+
+---
+
 ## 2026-11-27 — Sprint 8 (in progress): queue at scale, yield, recovery, standby, canaries, alerts, fleet scaling
 
 Status: **on branch `sprint-8`** (from `sprint-7`; neither pushed). Stories S8.1 to S8.7, S8.9 and S8.10 (v1)
@@ -833,7 +872,7 @@ All moves used `git mv`, so `git log --follow` keeps each file's history.
 **Kept on purpose** (on-disk or on-the-wire names; to rename together later):
 
 - TLS names: `difa-coordinator` (certificate SAN and the agent's server name), `difa-device`
-- Agent cache files: `difa-cache/`, `difa-index.json`; coordinator sidecar `.difa-tensors.json`
+- Agent cache files: `difa-cache/`, `difa-index.json` (the coordinator's `.difa-tensors.json` sidecar is gone: D-40)
 - API extension fields `difa_visibility`, `difa_branch_id`, `difa_client_request_id`, and the `difa_`
   prefix on issued API keys
 - Adapter protocol string `difa-adapter/0`, and the `difa: drain` marker in llama-server logs (an

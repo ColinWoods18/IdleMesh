@@ -9,6 +9,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -79,6 +80,8 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.store = Store(settings.db_path, settings.db_sync)
     tunnel_dir = settings.tunnel_dir or os.path.dirname(os.path.abspath(settings.db_path))
     app.state.tunnels = TunnelManager(CoordinatorIdentity(tunnel_dir))
+    # Per-tensor hashes of model files (partition.py), beside the database: always writable, unlike a model folder.
+    app.state.tensor_hash_dir = Path(os.path.dirname(os.path.abspath(settings.db_path))) / "tensor-hashes"
     app.state.prefetch = {}  # group_id -> pending partition download before a deployment loads (FR 30)
     app.state.prefetch_errors = {}
     app.state.control_fingerprint = (cert_fingerprint(open(settings.control_cert).read())
@@ -1089,7 +1092,8 @@ def register(app: FastAPI) -> None:
         url = (f"/api/v1/devices/{{device_id}}/model-file" if settings.model_source == "coordinator"
                else meta.get("url"))
         try:
-            manifests = await run_in_threadpool(partition.build, runtime, model_name, meta, explanation["stages"], url)
+            manifests = await run_in_threadpool(partition.build, runtime, model_name, meta, explanation["stages"], url,
+                                                request.app.state.tensor_hash_dir)
         except (RuntimeFailure, ValueError) as e:
             _fail_deployment(store, group_id, dep_id, "PREFETCH_UNSUPPORTED", str(e))
             raise ApiError(409, "PREFETCH_UNSUPPORTED", getattr(e, "message", str(e)))

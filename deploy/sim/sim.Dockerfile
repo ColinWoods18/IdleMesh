@@ -62,6 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 iprout
 COPY --from=llama /opt/llama/bin/ /opt/llama/bin/
 COPY --from=agent-build /src/agent/target/release/idlemesh-agent /usr/local/bin/idlemesh-agent
 COPY deploy/sim/agent-entrypoint.sh /usr/local/bin/agent-entrypoint.sh
-RUN chmod +x /usr/local/bin/agent-entrypoint.sh
+COPY deploy/sim/sim-link.sh /usr/local/bin/sim-link
+RUN chmod +x /usr/local/bin/agent-entrypoint.sh /usr/local/bin/sim-link
 EXPOSE 50100
 ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]

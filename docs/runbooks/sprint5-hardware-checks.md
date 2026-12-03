@@ -41,8 +41,9 @@ agent** directly, not through SSH, so the test measures the real LAN or Wi-Fi pa
 3. To test a node now (skips the off-hours rule, nothing else):
    `python scripts/pilot.py bandwidth-test "Linux server (env-colin)"`.
 4. **What to record**, in the table under "Results" below: each machine, how it is connected (Ethernet or Wi-Fi,
-   which access point), `up_mbps`, `down_mbps` and `mbps`. Repeat each 3 times, a few minutes apart, to see the
-   spread on Wi-Fi.
+   which access point), `up_mbps`, `down_mbps` and `mbps`. Directions are the coordinator's: `up_mbps` is the
+   coordinator sending to the node (the node's download), `down_mbps` the node's upload. Repeat each 3 times, a
+   few minutes apart, to see the spread on Wi-Fi.
 5. **Sanity check (optional):** time an `scp` of a 200 MB file from the dev PC to the same machine. The tunnel
    figure should be the same order of magnitude. Do not install iperf3 on nodes (D-07). If a one-off lab
    comparison is wanted, ask Colin first; the `iperf3_lab` method exists for uploading such a figure.

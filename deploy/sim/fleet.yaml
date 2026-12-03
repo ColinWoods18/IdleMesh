@@ -9,7 +9,9 @@
 #   cpus         CPU limit (docker --cpus); also the worker's llama.cpp threads, rounded up
 #   memory_gb    container memory limit
 #   cap_gb       the owner's memory cap (node.yaml memory_cap_gb); keep it below memory_gb
-#   netem        tc netem arguments for the node's link, or "" for Docker's own (~0.1 ms, multi-Gbit)
+#   netem        tc netem arguments for the node's link, or "" for Docker's own (~0.1 ms, multi-Gbit). The upload
+#                takes the whole line; the download the same rate (README.md, "Both directions are shaped")
+#   netem_in     optional: netem arguments for the download instead ("" leaves it at Docker speed)
 #   assume_idle  true (default): run --assume-idle, since containers have no keyboard or mouse
 
 coordinator_port: 18765            # published on 127.0.0.1 only

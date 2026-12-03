@@ -3,7 +3,9 @@
 #
 # Environment (set by sim.py in the generated compose file):
 #   IDLEMESH_NODE     node name; its node.yaml is /sim/nodes/$IDLEMESH_NODE/node.yaml
-#   NETEM             tc netem arguments for this node's link ("" for none), e.g. "delay 6ms 2ms rate 80mbit"
+#   NETEM             tc netem arguments for this node's upload ("" for none), e.g. "delay 6ms 2ms rate 80mbit";
+#                     the download gets the same rate (sim-link)
+#   NETEM_IN          if set, netem arguments for the download instead ("" leaves it unshaped)
 #   WORKER_THREADS    llama.cpp threads
 #   ASSUME_IDLE       1: idle whatever happens (containers have no keyboard); 0: the agent's headless idle path
 set -eu
@@ -26,12 +28,11 @@ fi
 IFACE=$(ip route show default | awk '{print $5; exit}')
 ADDR=$(ip -4 -o addr show dev "$IFACE" | awk '{print $4}' | cut -d/ -f1 | head -n1)
 
-if [ -n "${NETEM:-}" ]; then
-    # Egress only: this shapes the node's upload and adds the delay to every round trip. The bandwidth test
-    # keeps the slower direction, so it reads this cap.
-    # shellcheck disable=SC2086
-    tc qdisc replace dev "$IFACE" root netem $NETEM
-    echo "sim: $IFACE netem $NETEM"
+# Both directions: the upload takes the whole netem line, the download its rate (or NETEM_IN).
+if [ -n "${NETEM_IN+set}" ]; then
+    sim-link "${NETEM:-}" "$NETEM_IN"
+else
+    sim-link "${NETEM:-}"
 fi
 
 set -- run --config "$NODE_DIR/node.yaml" \

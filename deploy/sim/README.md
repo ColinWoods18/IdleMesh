@@ -18,8 +18,10 @@ mTLS tunnels, real enrollment and the real coordinator in llama.cpp mode.
 
 Two simplifications to keep in mind when reading results:
 
-- **netem shapes each node's upload only.** It adds its delay to every round trip, and the bandwidth test keeps
-  the slower direction, so both read as configured. Downloads to a node run at Docker speed.
+- **Both directions are shaped, the delay once.** A node's upload takes its whole `netem` line (delay, jitter,
+  loss, rate); its download takes the same `rate` only, through an `ifb` device, so the round trip carries the
+  delay once. Set `netem_in` on a node for a different download (an asymmetric link), or `""` to leave it at
+  Docker speed. Loss and jitter apply to the upload only.
 - **Nodes run with `--assume-idle`** (containers have no keyboard). Set `assume_idle: false` on a node to use the
   agent's headless idle path instead (`idle_after_s` is 60 s in [site.yaml](site.yaml)).
 
@@ -58,8 +60,10 @@ python deploy/sim/sim.py pilot bench --n 10 --network "lab=docker wifi=netem"
 Churn and network events:
 
 ```bash
-python deploy/sim/sim.py netem wifi-1 delay 6ms 2ms rate 20mbit   # degrade a link, then bandwidth-test it:
+python deploy/sim/sim.py netem wifi-1 delay 6ms 2ms rate 20mbit   # degrade a link (both ways), then test it:
 python deploy/sim/sim.py pilot bandwidth-test wifi-1              #   LINK_DEGRADED (below half the last figure)
+python deploy/sim/sim.py netem --down "rate 5mbit" wifi-1 delay 6ms rate 20mbit   # a slower download:
+                                                                  #   the test's up_mbps (coordinator to node)
 python deploy/sim/sim.py netem wifi-1 off                         # remove the shaping
 python deploy/sim/sim.py pause lab-a-1                            # a frozen machine; unpause to bring it back
 python deploy/sim/sim.py kill lab-a-2                             # a machine powered off mid-reply

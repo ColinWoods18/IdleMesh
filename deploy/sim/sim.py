@@ -5,7 +5,7 @@ For the Sprint 5 checks (docs/runbooks/sprint5-hardware-checks.md) without the r
   python deploy/sim/sim.py up                  build, start the coordinator, enroll and start every node
   python deploy/sim/sim.py status              containers, then `pilot devices` and `pilot network`
   python deploy/sim/sim.py pilot network       any scripts/pilot.py command, against the simulated coordinator
-  python deploy/sim/sim.py netem wifi-1 delay 20ms rate 10mbit     change a node's link now ("off" removes it)
+  python deploy/sim/sim.py netem wifi-1 delay 20ms rate 10mbit     change a node's link now, both ways ("off" removes it)
   python deploy/sim/sim.py pause lab-a-1       also: unpause, stop, start, restart, kill (churn)
   python deploy/sim/sim.py move wifi-1 lab-a   move a node to another subnet (it restarts, like a laptop)
   python deploy/sim/sim.py logs wifi-1 [-f]    a node's or the coordinator's output
@@ -90,7 +90,7 @@ def write_compose(fleet: dict) -> None:
         services[n["name"]] = {
             "image": IMAGES["agent"],
             "hostname": n["name"],
-            "cap_add": ["NET_ADMIN"],                     # tc netem on its own interface
+            "cap_add": ["NET_ADMIN"],                     # tc netem and an ifb device on its own interface
             "cpus": n["cpus"],
             "mem_limit": mem,
             "memswap_limit": mem,                         # no swap: a real out-of-memory, like a full laptop
@@ -99,6 +99,7 @@ def write_compose(fleet: dict) -> None:
                 "NETEM": n.get("netem") or "",
                 "WORKER_THREADS": str(max(1, -(-int(n["cpus"] * 10) // 10))),
                 "ASSUME_IDLE": "1" if n.get("assume_idle", True) else "0",
+                **({"NETEM_IN": n["netem_in"] or ""} if "netem_in" in n else {}),
             },
             "volumes": [f"{vol}:/node", f"{NODES_DIR}:/sim/nodes:ro"],
             "networks": [n["subnet"]],
@@ -333,19 +334,13 @@ def cmd_status(a) -> None:
                 print(f"(pilot {sub[0]} exited {e.code})")
 
 
-def iface(node: str) -> str:
-    out = compose("exec", "-T", node, "sh", "-c", "ip route show default | awk '{print $5; exit}'",
-                  capture_output=True, text=True)
-    return out.stdout.strip()
-
-
 def cmd_netem(a) -> None:
-    dev = iface(a.node)
-    if a.spec == ["off"]:
-        compose("exec", "-T", a.node, "tc", "qdisc", "del", "dev", dev, "root", check=False)
-    else:
-        compose("exec", "-T", a.node, "tc", "qdisc", "replace", "dev", dev, "root", "netem", *a.spec)
-    compose("exec", "-T", a.node, "tc", "qdisc", "show", "dev", dev)
+    """Both directions at once, as at start (sim-link): the download takes the rate, or --in."""
+    spec = " ".join(a.spec)
+    if not spec:
+        sys.exit("give netem arguments, e.g. `delay 6ms rate 20mbit`, or `off`")
+    args = [spec] if a.down is None else [spec, a.down]
+    compose("exec", "-T", a.node, "sim-link", *args)
 
 
 def cmd_churn(a) -> None:
@@ -396,6 +391,8 @@ def main() -> None:
     p.add_argument("args", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_pilot)
     n = sub.add_parser("netem", help="change a node's link: netem arguments, or off")
+    n.add_argument("--down", metavar="NETEM",
+                   help='netem arguments for the download (default: the same rate; "" for unshaped)')
     n.add_argument("node")
     n.add_argument("spec", nargs=argparse.REMAINDER)
     n.set_defaults(fn=cmd_netem)

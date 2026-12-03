@@ -72,10 +72,12 @@ within ±30%").
 
 **If it still under-predicts:** look at which term is short.
 
-- The traffic term is `0.62 MB × 8 / link_mbps` per remote stage per token, fitted for Qwen2.5-0.5B
-  (`BackendCost.bytes_per_token_per_remote`). For another model, measure it again. The tunnel forwarders count
-  the bytes sent to each deployment's workers (`TunnelManager.bytes_to_devices`), but nothing records that count
-  yet: read it before and after a timed request.
+- The traffic term is each stage's `traffic_bytes_per_token × 8 / link_mbps` (D-41): about 16 KB for a middle
+  stage of Qwen2.5-0.5B and 623 KB for the stage holding the output layer, which returns the logits. It comes
+  from the model's sizes, so other models need no refit. To check a figure, count the bytes on a node's interface
+  before and after a short and a long request (on the simulated fleet,
+  `/sys/class/net/eth0/statistics/{rx,tx}_bytes`; on a real node the OS's interface counters), and divide the
+  difference by the difference in tokens.
 - If the traffic term is right but tokens are still slower, the link may be latency-bound, not bandwidth-bound.
   Compare the tunnel RTT (`rtt_source: tunnel`) with `round_trips_per_token` (1.02, fitted on loopback). The
   loopback check on 2026-11-27 (`experiments/llamacpp-feasibility/results/s5-link-loopback-20261127.md`) hints

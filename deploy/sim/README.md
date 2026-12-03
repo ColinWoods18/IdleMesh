@@ -44,6 +44,12 @@ owner memory cap, and `netem` link. Edit it and run `up` again.
 Default fleet (kept small; it shares the laptop with other work): `lab-a-1`, `lab-a-2` (fast wired, one
 cluster) and `wifi-1` (6 ms with jitter and loss, 80 Mbit: too slow to join a cluster). One CPU and 1 GB each.
 
+**The coordinator's machine** (`coordinator_host` in fleet.yaml, D-42): `coord-host` is an agent in the
+coordinator's own network namespace, standing for the beefier central machine each network gets. Its worker stays
+on loopback (no tunnel, no shaping), and the coordinator runs with `IDLEMESH_LLAMACPP_LOCAL_DEVICE=coord-host` and
+`IDLEMESH_LLAMACPP_LOCAL_BACKEND=rpc`, so placement gives it the output layer and the logits never cross a link.
+Two CPUs and 1.25 GB. Remove the entry to make every stage remote. `netem` and `move` refuse it.
+
 ## Running the runbook against it
 
 Use `sim.py pilot ...` wherever the runbook says `python scripts/pilot.py ...`. It signs in for you and points

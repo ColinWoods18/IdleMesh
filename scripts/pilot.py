@@ -211,6 +211,9 @@ def show_stages(expl: dict) -> None:
                  (" link=untested" if s.get("transport") == "mtls" else ""))
               + (f"  [rtt measurement failed: {s['rtt_measurement_error']}]" if s.get("rtt_measurement_error") else "")
               + (f"  [{s['link_measurement_error']}]" if s.get("link_measurement_error") else ""))
+    out = expl.get("output_layer")
+    if out:  # D-42: on the coordinator's machine, or why not
+        print(f"  output layer: {out['name']} ({out['reason']})")
     planned = expl.get("planned_latency_budget")
     if planned:
         print(f"  planned:   {planned.get('per_token_ms')} ms/token ({planned.get('tokens_per_s')} tokens/s) "

@@ -81,10 +81,16 @@ class LlamaCppRuntime:
     capabilities = {"offloadModes": [], "conversationCache": False, "speculativeDecode": False}
 
     def __init__(self, bin_dir: str, model_dir: str, local_device: str, rpc_endpoints: dict[str, str],
-                 backend_digest: str = "llama.cpp-v0.9.0", allow_remote_rpc: bool = False, log_dir: str | None = None):
+                 backend_digest: str = "llama.cpp-v0.9.0", allow_remote_rpc: bool = False, log_dir: str | None = None,
+                 local_backend: str = "MTL0"):
         self.bin = Path(bin_dir)
         self.model_dir = Path(model_dir)
-        self.local_device = local_device            # device name served by this host's Metal device
+        # The device on this machine (D-42). Its stage runs in llama-server on `local_backend` (MTL0: this Mac's
+        # Metal), or with "rpc" through that device's own agent worker on loopback (any OS, CPU or GPU).
+        self.local_device = local_device
+        if local_backend != "rpc" and not re.fullmatch(r"[A-Za-z]+[0-9]*", local_backend):
+            raise ValueError(f"local backend {local_backend!r}: a llama.cpp device name such as MTL0, or rpc")
+        self.local_backend = local_backend
         self.rpc_endpoints = dict(rpc_endpoints)    # device name -> host:port of its rpc-server
         self.backend_digest = backend_digest
         self.allow_remote_rpc = allow_remote_rpc
@@ -100,6 +106,7 @@ class LlamaCppRuntime:
     def from_env(cls) -> "LlamaCppRuntime":
         return cls(bin_dir=os.environ["IDLEMESH_LLAMACPP_BIN"], model_dir=os.environ["IDLEMESH_MODEL_DIR"],
                    local_device=os.environ["IDLEMESH_LLAMACPP_LOCAL_DEVICE"],
+                   local_backend=os.environ.get("IDLEMESH_LLAMACPP_LOCAL_BACKEND", "MTL0"),
                    rpc_endpoints=json.loads(os.environ.get("IDLEMESH_LLAMACPP_RPC", "{}")))
 
     def model_path(self, name: str) -> Path:
@@ -136,9 +143,9 @@ class LlamaCppRuntime:
         path = await asyncio.to_thread(self._model_path, model_name)
         devs, rpc, owners = [], [], {}
         for st in placement["stages"]:
-            if st["name"] == self.local_device:
-                devs.append("MTL0")
-                owners["MTL0"] = st
+            if st["name"] == self.local_device and self.local_backend != "rpc":
+                devs.append(self.local_backend)
+                owners[self.local_backend] = st
             elif st["name"] in self.rpc_endpoints or st.get("endpoint"):
                 # A tunnelled stage is reached through its loopback forwarder (idlemesh_coord.transport).
                 ep = self.rpc_endpoints.get(st["name"]) or st.get("rpc_endpoint") or st["endpoint"]

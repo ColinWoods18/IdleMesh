@@ -63,6 +63,11 @@ to other projects there.
     python scripts/dev_server.py --llamacpp --model-source coordinator --host 0.0.0.0 --port 8767
   ```
 
+- **The output layer on the coordinator's machine (D-42):** name the dev PC's own agent instead of `none`, and serve
+  its stage through its loopback worker: `IDLEMESH_LLAMACPP_LOCAL_DEVICE="<dev PC device name>"
+  IDLEMESH_LLAMACPP_LOCAL_BACKEND=rpc`. Placement then gives that device the output layer, so the logits stay on
+  the machine (the `deploy` output says why under `output_layer` if it cannot). On the Mac, the default
+  (`MTL0`, its Metal device) does the same.
 - **Agents** are enrolled with `--backend-digest llama.cpp-v0.9.0`:
   - dev PC: `--worker-bin ...\ggml-rpc-server.exe --worker-port 50052`, on loopback with no tunnel;
   - Linux: add `--tunnel-listen 0.0.0.0:50100 --tunnel-advertise 10.100.10.19:50100`.

@@ -187,3 +187,47 @@ def test_a_plan_stored_before_per_stage_traffic_keeps_the_flat_figure():
     reestimate_with_path_rtt(out, {"hp": {"mean_ms": 5.0}})
     hp = next(s for s in out["stages"] if s["device_id"] == "hp")
     assert hp["est_network_ms"] == round(5.0 * 1.02 + 0.62e6 * 8 / 100e6 * 1000, 2)
+
+
+# --- The output layer on the coordinator's machine (D-42) ---------------------------------------------------
+HOSTED = PlacementPolicy(backend_digest="fake-runtime-0.1", require_all=True, local_device="coord")
+
+
+def test_the_coordinators_machine_holds_the_output_layer_even_when_ranked_lower():
+    """A modest coordinator device still takes the output layer from a faster node: the logits stay local."""
+    nodes = [dev("coord", 1, 5, 0.0), dev("fast", 1, 50, 0.5, link_mbps=950), dev("wifi", 0.12, 11, 6.4, link_mbps=72)]
+    out = plan(nodes, QWEN, HOSTED)
+    head = out["stages"][-1]
+    assert head["device_id"] == "coord" and head["holds_output_head"]
+    assert out["output_layer"]["on_coordinator"] and "logits stay off the network" in out["output_layer"]["reason"]
+    assert head["est_network_ms"] == 0.0  # local: no round trip, no traffic
+    # The remote stages carry only their hidden state.
+    hidden = round(stage_traffic_bytes(QWEN, False, LLAMACPP_RPC_V090))
+    assert all(s["traffic_bytes_per_token"] == hidden for s in out["stages"][:-1])
+
+
+def test_scores_leave_out_the_logits_when_the_coordinator_holds_them():
+    nodes = [dev("coord", 1, 5, 0.0), dev("wifi", 1, 11, 6.4, link_mbps=72)]
+    hosted = {s["device_id"]: s["components"]["latency"] for s in plan(nodes, QWEN, HOSTED)["scores"]}
+    remote = {s["device_id"]: s["components"]["latency"] for s in plan(nodes, QWEN, REMOTE)["scores"]}
+    assert hosted["wifi"] > remote["wifi"]  # a middle stage over Wi-Fi costs little; holding the output, a lot
+
+
+def test_without_an_eligible_coordinator_device_the_best_ranked_holds_it_and_says_why():
+    nodes = [dev("coord", 1, 5, 0.0, paused=True), dev("fast", 1, 50, 0.5, link_mbps=950),
+             dev("slow", 1, 11, 0.5, link_mbps=950)]
+    out = plan(nodes, QWEN, PlacementPolicy(backend_digest="fake-runtime-0.1", local_device="coord"))
+    assert out["stages"][-1]["device_id"] == "fast" and not out["output_layer"]["on_coordinator"]
+    assert "coord (the coordinator's machine) is not eligible: paused by owner" in out["output_layer"]["reason"]
+    missing = plan(nodes[1:], QWEN, PlacementPolicy(backend_digest="fake-runtime-0.1", local_device="nobody"))
+    assert "no enrolled device has that name" in missing["output_layer"]["reason"]
+    unset = plan(nodes[1:], QWEN, PlacementPolicy(backend_digest="fake-runtime-0.1"))
+    assert "no device on the coordinator's machine is configured" in unset["output_layer"]["reason"]
+
+
+def test_a_coordinator_device_too_small_for_the_output_layer_falls_back():
+    tiny = dev("coord", 0.1, 5, 0.0)  # its budget cannot hold the 138 MiB output layer and one layer
+    nodes = [tiny, dev("fast", 1, 50, 0.5, link_mbps=950), dev("slow", 1, 11, 0.5, link_mbps=950)]
+    out = plan(nodes, QWEN, PlacementPolicy(backend_digest="fake-runtime-0.1", local_device="coord"))
+    assert out["feasible"] and out["stages"][-1]["device_id"] != "coord"
+    assert "cannot hold the output layer" in out["output_layer"]["reason"]

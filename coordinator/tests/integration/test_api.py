@@ -258,7 +258,7 @@ def test_battery_device_is_filtered_by_default(client, group):
     enroll(client, alice, "VM", 5, 4.5, 15, 60)
     r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "pilot-test-c"})
     assert r.status_code == 409
-    assert {"device_id": lap["device_id"], "filter": "power",
+    assert {"device_id": lap["device_id"], "name": "Laptop", "filter": "power",
             "reason": "on battery and owner allows plugged-in contribution only"} in r.json()["error"]["explanation"]["filtered_out"]
 
 

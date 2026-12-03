@@ -20,9 +20,14 @@ subnets:
   lab-a: 10.201.1.0/24             # wired lab: one cluster
   wifi:  10.201.3.0/24             # Wi-Fi: too slow to join anyone (relayed RTT above clusters.max_rtt_ms)
 
-# Minimal fleet (about 3 GB of ceilings, ~1.5 GB in use): two wired nodes that form a cluster, one Wi-Fi node
-# that stays out. Enough for clusters, the bandwidth test, LINK_DEGRADED, churn and subnet moves. Add nodes
-# (e.g. a second wired subnet) only if Docker has the room.
+# The coordinator's own machine (D-42): a beefier central machine on each network. Its agent shares the
+# coordinator's network (loopback), and its device holds the output layer, so the logits never cross a link.
+# Remove this entry to put every stage on a remote node.
+coordinator_host: {name: coord-host, cpus: 2, memory_gb: 1.25, cap_gb: 1.0}
+
+# Minimal fleet (about 4.25 GB of ceilings with coord-host, ~2 GB in use): two wired nodes that form a cluster, one
+# Wi-Fi node that stays out. Enough for clusters, the bandwidth test, LINK_DEGRADED, churn and subnet moves. Add
+# nodes (e.g. a second wired subnet) only if Docker has the room.
 nodes:
   - {name: lab-a-1, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.75, netem: "delay 0.3ms rate 1000mbit"}
   - {name: lab-a-2, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.75, netem: "delay 0.3ms rate 1000mbit"}

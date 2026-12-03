@@ -104,7 +104,8 @@ class PlacementPolicy:
     headroom_fraction: float = 0.10   # X: transfers, duplication, and uncertainty
     active_sequences: int = 1          # G
     require_all: bool = False          # Test A cooperation topology
-    local_device: str | None = None    # device name the coordinator runs locally; others are remote
+    # The device on the coordinator's own machine; others are remote. When eligible it holds the output layer (D-42).
+    local_device: str | None = None
     backend_cost: BackendCost = LLAMACPP_RPC_V090
     weights: dict = field(default_factory=lambda: {"bandwidth": 0.35, "latency": 0.25, "availability": 0.2,
                                                    "power": 0.1, "stability": 0.1})
@@ -166,15 +167,16 @@ def stage_network_ms(rtt_ms: float, link_mbps: float | None, cost: "BackendCost"
     return cost.round_trips_per_token * rtt_ms + traffic
 
 
-def _score(d: DeviceProfile, peers: list[DeviceProfile], p: "PlacementPolicy", model: ModelSpec) -> dict:
+def _score(d: DeviceProfile, peers: list[DeviceProfile], p: "PlacementPolicy", model: ModelSpec,
+           as_head: bool) -> dict:
     w = p.weights
     max_bw = max(x.effective_bandwidth_gbps for x in peers) or 1.0
-    # A slow link costs every token, as a long round trip does (S5.3). Scored as if the device held the output
-    # layer: the best-ranked device does (plan), and the logits are most of the traffic (D-41).
-    as_head = stage_traffic_bytes(model, True, p.backend_cost)
+    # A slow link costs every token, as a long round trip does (S5.3). Without the coordinator's machine to hold the
+    # output layer, the best-ranked device holds it (plan), so devices are scored as if they would (D-41).
+    traffic = stage_traffic_bytes(model, as_head, p.backend_cost)
     parts = {
         "bandwidth": d.effective_bandwidth_gbps / max_bw,  # capacity weighted by contribution level (S6.3)
-        "latency": 1.0 / (1.0 + stage_network_ms(d.rtt_ms, d.link_mbps, p.backend_cost, as_head) / 50.0),
+        "latency": 1.0 / (1.0 + stage_network_ms(d.rtt_ms, d.link_mbps, p.backend_cost, traffic) / 50.0),
         # Likely to stay idle for the predictor's horizon (S6.3); without a predictor every node counts as 1.
         "availability": 1.0 if d.availability is None else d.availability,
         "power": {"ac": 1.0, "battery": 0.3}.get(d.power, 0.0),
@@ -203,11 +205,15 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
     for d in devices:
         reason = next(((n, r) for n, f in FILTERS if (r := f(d, model, policy))), None)
         if reason:
-            explanation["filtered_out"].append({"device_id": d.device_id, "filter": reason[0], "reason": reason[1]})
+            explanation["filtered_out"].append({"device_id": d.device_id, "name": d.name, "filter": reason[0],
+                                                "reason": reason[1]})
         else:
             eligible.append(d)
 
-    scored = sorted(((d, _score(d, eligible, policy, model)) for d in eligible),
+    # D-42: the coordinator's own machine holds the output layer when it is eligible, so the logits (most of each
+    # token's traffic, D-41) never cross the network.
+    host = next((d for d in eligible if policy.local_device and d.name == policy.local_device), None)
+    scored = sorted(((d, _score(d, eligible, policy, model, as_head=host is None)) for d in eligible),
                     key=lambda x: (-x[1]["total"], x[0].device_id))
     explanation["scores"] = [{"device_id": d.device_id, **s} for d, s in scored]
     explanation["single_device_fit"] = [d.device_id for d, _ in scored
@@ -217,12 +223,17 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
         return explanation
 
     ranked = [d for d, _ in scored]
-    candidate_sets = [ranked] if policy.require_all else [ranked[:k] for k in range(1, len(ranked) + 1)]
+    # The device first in a subset is last in execution order and so holds the output layer (below).
+    orders = ([[host] + [d for d in ranked if d is not host]] if host else []) + [ranked]
     chosen = assignment = None
-    for subset in candidate_sets:
-        assignment = _assign(subset, model, policy)
-        if assignment:
-            chosen = subset
+    for order in orders:
+        candidate_sets = [order] if policy.require_all else [order[:k] for k in range(1, len(order) + 1)]
+        for subset in candidate_sets:
+            assignment = _assign(subset, model, policy)
+            if assignment:
+                chosen = subset
+                break
+        if chosen:
             break
     if not chosen:
         capacity = sum(_layer_capacity(d, model, policy, head=(i == 0)) for i, d in enumerate(ranked))
@@ -256,6 +267,7 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
     assert start == model.layers and all(s["margin_bytes"] >= 0 for s in stages) and per_layer > 0
 
     local = policy.local_device or stages[-1]["name"]
+    explanation["output_layer"] = _output_layer(stages[-1], host, chosen, policy, explanation["filtered_out"])
     explanation.update({
         "feasible": True,
         "stages": stages,
@@ -265,6 +277,24 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
                            else "exceeds every eligible device budget (owner-budget capacity, Test C)"),
     })
     return explanation
+
+
+def _output_layer(head: dict, host: DeviceProfile | None, chosen: list[DeviceProfile], policy: PlacementPolicy,
+                  filtered: list[dict]) -> dict:
+    """Where the output layer went and why (D-42): on the coordinator's machine unless it could not take it."""
+    if host is not None and chosen[0] is host:
+        why = "the coordinator's own machine: the logits stay off the network"
+    elif not policy.local_device:
+        why = "no device on the coordinator's machine is configured: the best-ranked device holds it"
+    elif host is not None:
+        why = (f"{policy.local_device} (the coordinator's machine) cannot hold the output layer and a layer "
+               "within its budget: the best-ranked device holds it")
+    else:
+        out = next((f for f in filtered if f.get("name") == policy.local_device), None)
+        why = (f"{policy.local_device} (the coordinator's machine) is not eligible: "
+               f"{out['reason'] if out else 'no enrolled device has that name'}; the best-ranked device holds it")
+    return {"device_id": head["device_id"], "name": head["name"],
+            "on_coordinator": bool(policy.local_device) and head["name"] == policy.local_device, "reason": why}
 
 
 def latency_budget(stages: list[dict], local: str, cost: BackendCost) -> dict:

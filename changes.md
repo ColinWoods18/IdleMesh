@@ -15,9 +15,10 @@ and why.
 
 ---
 
-## 2026-12-03 — Simulated fleet in Docker; tensor hash cache in the data folder; per-stage link traffic
+## 2026-12-03 — Simulated fleet in Docker; tensor hash cache in the data folder; per-stage traffic; output layer on the coordinator
 
-Status: **on branch `sim-fleet`** (from `main`; not pushed). Proposed: needs Michael's approval.
+Status: **on branch `sim-fleet`** (from `main`; not pushed). D-42 is Colin's direction (2026-12-03); D-40 to D-42
+need Michael's approval.
 
 ### What changed
 
@@ -26,6 +27,7 @@ Status: **on branch `sim-fleet`** (from `main`; not pushed). Proposed: needs Mic
 | `deploy/sim/` | A coordinator and agents in Docker containers on two subnets, with netem-shaped links: the real agent, llama.cpp v0.9.0 (CPU), mTLS tunnels and enrollment. `sim.py` builds, enrolls, runs `pilot` against it and drives churn (pause, kill, move, netem). For the Sprint 5 checks while the machines are away; [README](deploy/sim/README.md). |
 | `partition.py` | Per-tensor hashes of a model file (FR 30 prefetch manifests) are cached in `tensor-hashes/<file sha256>.json` beside the coordinator's database, written atomically. They used to be kept in a `.difa-tensors.json` file beside the model. |
 | `deploy/sim/sim-link.sh` | Links are shaped in both directions: the upload with the node's whole netem line, the download (an `ifb` device) with its rate. |
+| Output layer (D-42) | When the device on the coordinator's own machine (`IDLEMESH_LLAMACPP_LOCAL_DEVICE`) is eligible, placement puts it in every split and gives it the output layer; the plan's `output_layer` says where the layer went and why, and `pilot deploy` prints it. `IDLEMESH_LLAMACPP_LOCAL_BACKEND` chooses how that stage runs: `MTL0` (the default, the Mac's Metal) or `rpc` (the device's own agent worker on loopback, for a Linux or Windows coordinator, CPU or GPU). Filtered devices in a plan now carry their name. The simulated fleet gains `coord-host`, an agent in the coordinator's network namespace. |
 | `domain/placement.py` | Per-token traffic is figured per stage (D-41): each remote stage moves its hidden state, and only the stage holding the output layer also returns the logits. Each stage records `traffic_bytes_per_token`. `ModelSpec` gains `embedding_length` and `vocab_size` (from the GGUF header for own models; set for the Qwen catalog entry). |
 
 ### Why
@@ -46,6 +48,7 @@ layer behind a 72 Mbps link cost 69 ms a token in the plan and almost nothing in
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
+| D-42 | **The coordinator's machine holds the output layer of every split it can, and each network or subnet gets a beefier central machine as its coordinator.** The logits (`vocab_size × 4` bytes per token, about 97% of a split's traffic on Qwen2.5-0.5B) then never cross the network, and remote stages move only their hidden state. If that device is not eligible or cannot hold the output layer, the best-ranked device holds it, and the plan says why. Petals keeps the output layer with its client for the same reason. | Measured on the simulated fleet: with `coord-host` holding the output layer, every remote stage moved 10.5-18.6 KB per token (lab-a-1 had moved 626 KB holding it). The three-node prediction check went from +40.9% to +2.7% (45.0 ms predicted, 43.8 ms measured). | Colin, 2026-12-03 (direction); needs Michael's approval |
 | D-41 | **Per-token link traffic is per stage: hidden state for every remote stage, plus logits for the stage holding the output layer.** `stage_overhead_bytes` (8.6 KB) + 2 x 4 x `embedding_length` + 4 x `vocab_size` on the output stage. Placement scores a device as if it held the output layer (the best-ranked does), so the output layer still avoids slow links. Models with unknown sizes, and plans stored earlier, keep the flat 0.62 MB. | Measured on the simulated fleet (above). The flat figure over-charged middle stages about 40-fold. | Proposed |
 | D-40 | **The coordinator keeps derived data about model files in its own data folder, never beside the model.** First case: the tensor hash cache (`tensor-hashes/`). Old `.difa-tensors.json` files beside models are ignored and can be deleted; the first deployment of each model hashes it once again. | A model folder may be read-only or shared by several coordinators; the data folder is the coordinator's own. | Proposed |
 
@@ -61,12 +64,19 @@ layer behind a 72 Mbps link cost 69 ms a token in the plan and almost nothing in
   cache written on the first deployment and reused on the second.
 - Runbook step 2 on the simulated fleet (wifi-1 one layer at 80 Mbit, lab-a-2 one layer, lab-a-1 22 layers and the
   output): predicted 138.9 ms a token before D-41 and 68.8 ms after, against 47.8-48.8 ms measured (+190% to
-  +40.9%). `experiments/llamacpp-feasibility/results/sim-pilot-docker-20261203T*.json`.
+  +40.9%). With `coord-host` holding the output layer and 21 layers (D-42): 45.0 ms predicted, 43.8 ms measured
+  (+2.7%). `experiments/llamacpp-feasibility/results/sim-pilot-docker-20261203T*.json`.
+- `test_links.py` (D-42): the coordinator's device takes the output layer even when ranked lower, scores leave the
+  logits out when it does, and a paused, missing or too-small coordinator device falls back with the reason;
+  `test_llamacpp_local.py`: the local backend setting. Whole suite on Windows: 353 passed, 23 skipped.
 
 ### Follow-ups
 
-- The rest of the +40.9% is the compute term: a single node holding the whole model reads +30% on the simulated
-  fleet too. Containers share the laptop's CPU, so check it on the real machines before changing anything.
+- One simulated run within 3% is not the acceptance: the compute term read +30% on a single simulated node
+  earlier, and containers share the laptop's CPU. Rerun step 2 on the real machines with the coordinator's own
+  device holding the output layer.
+- `docs/research/backend-options.md` and `PROJECT_PLAN.md` corrected (the 0.6 MB per stage was the output stage's
+  logits); Petals' layer selection and route choice noted for the stage engine (backend-options §5.5, Sprint 16).
 - D-41 makes predictions lower, so it does not explain the real three-machine runs' under-prediction (-42.8%,
   S4.7): rerun step 2 on the machines.
 

@@ -16,6 +16,12 @@
 
 coordinator_port: 18765            # published on 127.0.0.1 only
 
+# Hard memory limits of every container together, the coordinator's included. `sim.py` refuses a fleet over it, and
+# `up` refuses to start unless Windows has this much free plus 1 GB. Keeps testing within 6 GB of the dev PC's 16 GB
+# (about 4 GB here, the rest for tests and builds on Windows), next to other work.
+memory_budget_gb: 4.0
+coordinator_memory_gb: 0.75        # the coordinator, plus a split's head llama-server
+
 subnets:
   lab-a: 10.201.1.0/24             # wired lab: one cluster
   wifi:  10.201.3.0/24             # Wi-Fi: too slow to join anyone (relayed RTT above clusters.max_rtt_ms)
@@ -23,13 +29,14 @@ subnets:
 # The coordinator's own machine (D-42): a beefier central machine on each network. Its agent shares the
 # coordinator's network (loopback), and its device holds the output layer, so the logits never cross a link.
 # Remove this entry to put every stage on a remote node.
-coordinator_host: {name: coord-host, cpus: 2, memory_gb: 1.25, cap_gb: 1.0}
+coordinator_host: {name: coord-host, cpus: 1, memory_gb: 0.6, cap_gb: 0.45}
 
-# Minimal fleet (about 4.25 GB of ceilings with coord-host, ~2 GB in use): two wired nodes that form a cluster, one
+# Minimal fleet (3.95 GB of limits with the coordinator; lab-a-1 and lab-a-2 can each hold a whole-model replica,
+# wifi-1 and coord-host only part of a split): two wired nodes that form a cluster, one
 # Wi-Fi node that stays out. Enough for clusters, the bandwidth test, LINK_DEGRADED, churn and subnet moves. Add
 # nodes (e.g. a second wired subnet) only if Docker has the room.
 nodes:
   - {name: lab-a-1, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.9, netem: "delay 0.3ms rate 1000mbit"}
   - {name: lab-a-2, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.9, netem: "delay 0.3ms rate 1000mbit"}
-  - {name: wifi-1,  subnet: wifi,  cpus: 1, memory_gb: 1.0, cap_gb: 0.75,
+  - {name: wifi-1,  subnet: wifi,  cpus: 1, memory_gb: 0.6, cap_gb: 0.45,
      netem: "delay 6ms 2ms distribution normal loss 0.2% rate 80mbit"}

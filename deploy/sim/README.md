@@ -58,14 +58,14 @@ starts the nodes. Running `up` again is safe: it enrolls only nodes the coordina
 The fleet is described in [fleet.yaml](fleet.yaml): subnets, and per node its subnet, CPU and memory limits,
 owner memory cap, and `netem` link. Edit it and run `up` again.
 
-Default fleet (kept small; it shares the laptop with other work): `lab-a-1`, `lab-a-2` (fast wired, one
-cluster) and `wifi-1` (6 ms with jitter and loss, 80 Mbit: too slow to join a cluster). One CPU and 1 GB each.
+Default fleet (kept within a 4 GB budget; it shares the PC with other work): `lab-a-1`, `lab-a-2` (fast wired,
+one cluster; 1 GB each) and `wifi-1` (6 ms with jitter and loss, 80 Mbit: too slow to join a cluster; 0.6 GB). One CPU each.
 
 **The coordinator's machine** (`coordinator_host` in fleet.yaml, D-42): `coord-host` is an agent in the
-coordinator's own network namespace, standing for the beefier central machine each network gets. Its worker stays
+coordinator's own network namespace, standing for the beefier central machine each network gets (here only 0.6 GB, for the budget). Its worker stays
 on loopback (no tunnel, no shaping), and the coordinator runs with `IDLEMESH_LLAMACPP_LOCAL_DEVICE=coord-host` and
 `IDLEMESH_LLAMACPP_LOCAL_BACKEND=rpc`, so placement gives it the output layer and the logits never cross a link.
-Two CPUs and 1.25 GB. Remove the entry to make every stage remote. `netem` and `move` refuse it.
+Remove the entry to make every stage remote. `netem` and `move` refuse it.
 
 ## Running the runbook against it
 
@@ -143,10 +143,16 @@ then `wsl --shutdown` and start Docker Desktop again. Without it the VM may take
 parallel build (24 compile jobs) once used all of it and took VS Code down. `autoMemoryReclaim` hands memory
 back to Windows once a build finishes; without it `vmmemWSL` keeps the build's page cache for a long time.
 
-- **Build:** `up` compiles with 2 jobs (`--jobs N` to change; each job can use about 1 GB). Under a 4 GB VM
-  that other containers share, use `--jobs 1`.
-- **Fleet:** a split worker of the 0.5B model needs a few hundred MB and a replica about 0.8 GB. The container
-  limits in fleet.yaml are ceilings and add up to about 3 GB; in use the fleet needs about 1.5 GB. If the VM runs
-  short, Docker kills a container (a node "powered off"), not the host.
+- **Memory budget (hard):** every container has a hard limit (no swap), the coordinator's included, and
+  `memory_budget_gb` in fleet.yaml (4 GB) caps their sum: `sim.py` refuses a bigger fleet. `up` also refuses to
+  start unless Windows has the fleet's limits plus 1 GB free. Together with tests and builds on Windows this keeps
+  testing within 6 GB of the 16 GB dev PC, which also runs other work. A container that reaches its limit is
+  killed by Docker (a node "powered off"); the host is never touched.
+- **Memory handed back:** `down` drops the VM's file cache (model files, images) even when other projects'
+  containers keep Docker running, so `vmmemWSL` shrinks back to what those containers use.
+- **Build:** `up` compiles with 1 job (`--jobs N` to change; each job can use about 1 GB of the budget).
+- **Fleet:** a split worker of the 0.5B model needs a few hundred MB and a whole-model replica about 0.8 GB, so only
+  `lab-a-1` and `lab-a-2` (1 GB, cap 0.9 GB) can hold a replica. Speed figures from this fleet mean little: one
+  CPU per node, shared with the PC.
 - **Disk:** images and build cache live in `%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`, which grows
   and does not shrink by itself. `docker system df` shows what is in it; `docker builder prune` frees the cache.

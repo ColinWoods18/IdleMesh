@@ -73,7 +73,49 @@ def load_fleet(path: Path) -> dict:
             sys.exit(f"fleet: {n['name']} is on unknown subnet {n['subnet']!r}")
         if n["cap_gb"] >= n["memory_gb"]:
             sys.exit(f"fleet: {n['name']}: cap_gb must be below memory_gb (the worker needs headroom)")
+    total = fleet_memory_gb(fleet)
+    budget = float(fleet.get("memory_budget_gb", DEFAULT_BUDGET_GB))
+    if total > budget + 1e-9:
+        sys.exit(f"fleet: the containers' memory limits add up to {total:.2f} GB, over memory_budget_gb "
+                 f"({budget:g} GB). Shrink nodes in fleet.yaml; the budget keeps the PC usable for other work.")
     return fleet
+
+
+DEFAULT_BUDGET_GB = 4.0   # hard limits of every container together, coordinator included (README, Sizing)
+HEADROOM_GB = 1.0         # free memory Windows must keep beyond the fleet's limits before `up` starts it
+
+
+def fleet_memory_gb(fleet: dict) -> float:
+    """The sum of every container's hard memory limit: the most the fleet can ever use."""
+    return float(fleet.get("coordinator_memory_gb", 0.75)) + sum(n["memory_gb"] for n in all_nodes(fleet))
+
+
+def free_memory_gb() -> float | None:
+    """Free physical memory on this machine (Windows), or None where it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                    ("avail", ctypes.c_ulonglong), ("total_page", ctypes.c_ulonglong),
+                    ("avail_page", ctypes.c_ulonglong), ("total_virtual", ctypes.c_ulonglong),
+                    ("avail_virtual", ctypes.c_ulonglong), ("avail_ext", ctypes.c_ulonglong)]
+    st = Status()
+    st.length = ctypes.sizeof(Status)
+    return st.avail / 1e9 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
+
+
+def reclaim_vm_memory() -> None:
+    """Hand Docker's VM page cache (model files, images) back to Windows. Safe with other containers running:
+    only clean cache is dropped. Without it vmmemWSL kept 2.8 GB after a run (2026-12-08)."""
+    if sys.platform != "win32":
+        return
+    r = run("wsl", "-d", "docker-desktop", "sh", "-c",
+            "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory",
+            check=False, capture_output=True)
+    print("Docker's VM cache handed back to Windows" if r.returncode == 0
+          else "could not reach Docker's VM to hand back its cache (wsl -d docker-desktop)")
 
 
 def all_nodes(fleet: dict) -> list[dict]:
@@ -116,6 +158,8 @@ def write_compose(fleet: dict, hours: float) -> None:
                         "IDLEMESH_LLAMACPP_LOCAL_BACKEND": "rpc"},
         "entrypoint": lifetime(hours) + COORDINATOR_CMD,
         "restart": "no",
+        "mem_limit": f"{int(float(fleet.get('coordinator_memory_gb', 0.75)) * 1024)}m",
+        "memswap_limit": f"{int(float(fleet.get('coordinator_memory_gb', 0.75)) * 1024)}m",
     }}
     volumes = {"coord-data": {}}
     for n in all_nodes(fleet):
@@ -344,6 +388,12 @@ def enroll_new_nodes(fleet: dict, state: dict) -> None:
 
 def cmd_up(a) -> None:
     fleet = load_fleet(Path(a.fleet))
+    need, free = fleet_memory_gb(fleet) + HEADROOM_GB, free_memory_gb()
+    running = run("docker", "compose", "-p", PROJECT, "ps", "-q", check=False, capture_output=True,
+                  text=True).stdout.strip() if COMPOSE.exists() else ""
+    if free is not None and not running and free < need:
+        sys.exit(f"Only {free:.1f} GB of memory is free; the fleet may use {fleet_memory_gb(fleet):.2f} GB and "
+                 f"{HEADROOM_GB:g} GB must stay free. Close something, or shrink fleet.yaml.")
     ensure_model()
     write_compose(fleet, a.hours)
     if not a.no_build:
@@ -438,6 +488,8 @@ def cmd_down(a) -> None:
         print("wiped: the database, enrollments and node disks (the model and images are kept)")
     if not a.keep_docker:
         release_docker(force=a.release)
+    if docker_running():
+        reclaim_vm_memory()
 
 
 def docker_running() -> bool:
@@ -514,8 +566,8 @@ def main() -> None:
     def up_options(parser):
         parser.add_argument("--no-build", action="store_true", help="use the images already built")
         parser.add_argument("--portable", action="store_true", help="build llama.cpp without CPU-specific tuning")
-        parser.add_argument("--jobs", type=int, default=2,
-                            help="parallel compile jobs (default 2; each can use ~1 GB, so mind Docker's memory)")
+        parser.add_argument("--jobs", type=int, default=1,
+                            help="parallel compile jobs (default 1: each can use ~1 GB of the memory budget)")
         parser.add_argument("--hours", type=float, default=2.0,
                             help="every container stops itself after this long (default 2; 0: no limit)")
 

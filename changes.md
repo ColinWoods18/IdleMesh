@@ -15,6 +15,41 @@ and why.
 
 ---
 
+## 2026-12-08 — Sudden departures: baseline measured, design proposed
+
+Status: **on branch `sudden-departure`** (from `sim-fleet`; not pushed). D-43 is proposed, for Colin's review of
+[docs/design/sudden-departure.md](docs/design/sudden-departure.md), then Michael's approval.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| `deploy/sim/poweroff.py` | New: starts a reply, takes its node away mid-reply (`cut`: a power cut, every packet dropped, then frozen; `freeze`; `kill`), and records when every token arrived, when the coordinator noticed, whether the reply finished and repeated nothing, and whether the next request works. Always brings the node back. Results in `sim-poweroff-<route>-<mode>-<utc>.json`. |
+| `deploy/sim/sim.py`, `agent-entrypoint.sh` | A `cap_gb` edited in `fleet.yaml` now reaches nodes already enrolled (the agent keeps the owner's cap in its state file from enrollment on). |
+| `deploy/sim/fleet.yaml` | `lab-a-1` and `lab-a-2` capped at 0.9 GB (was 0.75): a whole-model replica of the 0.5B model uses about 788 MB, so the default fleet could not hold one. |
+| `docs/design/sudden-departure.md` | The design for review: notice silence from the coordinator's side in about 2 s, always keep somewhere to continue, batteries, advance notice, returning owners. |
+
+### Decisions (D-xx)
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-43 | **A node can go at any moment without a word; the coordinator alone notices and recovers.** A stalled reply makes the coordinator probe the node through its tunnel, and a node that does not answer is lost at once. Every model in use keeps somewhere to continue (a second copy, or a standby for splits), and lost copies are restored. Messages from a departing node (shutdown, sleep) only make this sooner. | Measured: a power cut or freeze is noticed only by the 15 s heartbeat timeout (11 to 14 s of frozen reply); a lost copy is never restored, so a second departure loses the reply; a split with no standby lost its reply. | Proposed |
+
+### How it was verified
+
+Simulated fleet, 2026-12-08: replicas with two copies completed under cut (11.0 s pause), freeze (13.7 s) and kill
+(0.6 s), with nothing repeated. With one copy left, and for a split with no standby, the reply failed with
+WORKER_LOST. Details and the result files are listed in the design note.
+
+### Follow-ups
+
+- Colin's answers to the three questions at the end of the design note, then build parts A to E.
+- Bugs found while measuring (design note, "Other bugs found"): a replica stopped by its memory cap stays
+  "loading" for up to 6 hours; placement under-counts working memory; owners cannot change their memory cap after
+  enrollment.
+
+---
+
 ## 2026-12-03 — Simulated fleet in Docker; tensor hash cache in the data folder; per-stage traffic; output layer on the coordinator
 
 Status: **on branch `sim-fleet`** (from `main`; not pushed). D-42 is Colin's direction (2026-12-03); D-40 to D-42

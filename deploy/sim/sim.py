@@ -316,6 +316,11 @@ def enroll_new_nodes(fleet: dict, state: dict) -> None:
     for n in all_nodes(fleet):
         path = NODES_DIR / n["name"] / "node.yaml"
         if n["name"] in known and volume_exists(n["name"]) and path.exists():
+            cfg = yaml.safe_load(path.read_text())
+            if cfg.get("memory_cap_gb") != n["cap_gb"]:  # fleet.yaml edited: the owner's cap follows on restart
+                cfg["memory_cap_gb"] = n["cap_gb"]
+                path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+                print(f"{n['name']}: memory cap now {n['cap_gb']} GB")
             continue
         r = c.post("/api/v1/devices/enrollment-codes")
         r.raise_for_status()

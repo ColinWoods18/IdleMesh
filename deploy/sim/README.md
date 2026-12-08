@@ -94,6 +94,17 @@ python deploy/sim/sim.py move wifi-1 lab-a                        # step 4.4: ne
 python deploy/sim/sim.py logs coordinator -f                      # or a node's name
 ```
 
+**Power-off test** (a node gone mid-reply, [docs/design/sudden-departure.md](../../docs/design/sudden-departure.md)):
+
+```bash
+python deploy/sim/sim.py pilot deploy --route replica --replicas 2   # two copies, so the reply has somewhere to go
+python deploy/sim/poweroff.py --mode cut      # power cut: link drops everything, then frozen (also: freeze, kill)
+```
+
+It prints how long the reply stopped, when the coordinator noticed, whether the reply finished without repeating
+anything and whether the next request works, saves `sim-poweroff-*.json` in the results folder, and brings the node
+back. A whole-model replica needs about 0.8 GB, so keep `cap_gb` at 0.9 on the nodes that hold one.
+
 **Grafana** (runbook step 3): in `deploy/grafana/.env` set `IDLEMESH_URL=https://difa-coordinator:18765` and
 `IDLEMESH_CONTROL_CERT` to `deploy/sim/.data/pilot/coordinator-control.crt`, and get a key with
 `sim.py pilot metrics-key`. Then start Grafana as its README says.

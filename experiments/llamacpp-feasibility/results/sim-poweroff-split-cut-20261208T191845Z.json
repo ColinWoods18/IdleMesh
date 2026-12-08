@@ -1,0 +1,103 @@
+{
+  "test": "sudden-departure",
+  "utc": "20261208T191845Z",
+  "mode": "cut",
+  "route": "split",
+  "nodes": [
+    "lab-a-2",
+    "coord-host"
+  ],
+  "taken": "lab-a-2",
+  "error": null,
+  "summary": {
+    "status": "failed",
+    "error_code": "WORKER_LOST",
+    "tokens": 21,
+    "tokens_before": 15,
+    "down_at_s": 0.813,
+    "down_took_s": 0.377,
+    "stall_s": 0.041,
+    "noticed_after_s": null,
+    "recoveries": [],
+    "repeated_numbers": 0,
+    "max_gap_s": 0.041,
+    "total_s": 1.026,
+    "coordinator_ok": false,
+    "next_request": {
+      "status": "refused",
+      "error_code": "MODEL_UNAVAILABLE"
+    },
+    "deployment_after": "failed",
+    "head_llama_server_after": []
+  },
+  "events": [
+    {
+      "t": 0.003,
+      "type": "queued",
+      "position": 1
+    },
+    {
+      "t": 0.003,
+      "type": "started",
+      "deployment_id": "dep_1d3dc304265fc10a",
+      "attempt": 1,
+      "route": "split",
+      "route_reason": "split requested",
+      "nodes": [
+        "dev_2cf60c054dac58f6",
+        "dev_97bd8a11f97b0108"
+      ],
+      "partition_map": [
+        {
+          "device_id": "dev_2cf60c054dac58f6",
+          "layers": [
+            0,
+            14
+          ],
+          "model_mib": 211.66,
+          "expected_mib": 211.66
+        },
+        {
+          "device_id": "dev_97bd8a11f97b0108",
+          "layers": [
+            14,
+            24
+          ],
+          "model_mib": 289.13,
+          "expected_mib": 289.13
+        }
+      ]
+    },
+    {
+      "t": 34.061,
+      "type": "failed",
+      "code": "WORKER_LOST",
+      "message": "A required device became unavailable and no other deployment could take the request over.",
+      "retryable": true
+    }
+  ],
+  "token_times": [
+    0.351,
+    0.385,
+    0.416,
+    0.447,
+    0.479,
+    0.51,
+    0.54,
+    0.572,
+    0.606,
+    0.646,
+    0.679,
+    0.713,
+    0.748,
+    0.78,
+    0.812,
+    0.846,
+    0.882,
+    0.917,
+    0.955,
+    0.985,
+    1.026
+  ],
+  "answer": "1 2 3 4 5 6 7 8 9 10 "
+}

@@ -26,6 +26,13 @@ fi
 # Once state.json exists the agent ignores the enrollment fields, so a stale code is harmless.
 [ -f "$SRC" ] && cp "$SRC" "$NODE_DIR/node.yaml" && chmod 600 "$NODE_DIR/node.yaml"
 
+# The owner's cap is kept in state.json from enrollment on, and the agent has no command to change it, so a cap
+# edited in fleet.yaml is applied here (the simulated owner changing their setting).
+if [ -f "$NODE_DIR/state.json" ] && [ -f "$SRC" ]; then
+    CAP=$(awk '/^memory_cap_gb:/ {printf "%d", $2 * 1000000000}' "$SRC")
+    [ -n "$CAP" ] && sed -i "s/\"memory_cap_bytes\": [0-9]*/\"memory_cap_bytes\": $CAP/" "$NODE_DIR/state.json"
+fi
+
 # The interface that reaches the coordinator, and this node's address on it (the tunnel's advertised address).
 IFACE=$(ip route show default | awk '{print $5; exit}')
 ADDR=$(ip -4 -o addr show dev "$IFACE" | awk '{print $4}' | cut -d/ -f1 | head -n1)

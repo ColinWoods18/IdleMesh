@@ -29,7 +29,7 @@ coordinator_host: {name: coord-host, cpus: 2, memory_gb: 1.25, cap_gb: 1.0}
 # Wi-Fi node that stays out. Enough for clusters, the bandwidth test, LINK_DEGRADED, churn and subnet moves. Add
 # nodes (e.g. a second wired subnet) only if Docker has the room.
 nodes:
-  - {name: lab-a-1, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.75, netem: "delay 0.3ms rate 1000mbit"}
-  - {name: lab-a-2, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.75, netem: "delay 0.3ms rate 1000mbit"}
+  - {name: lab-a-1, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.9, netem: "delay 0.3ms rate 1000mbit"}
+  - {name: lab-a-2, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.9, netem: "delay 0.3ms rate 1000mbit"}
   - {name: wifi-1,  subnet: wifi,  cpus: 1, memory_gb: 1.0, cap_gb: 0.75,
      netem: "delay 6ms 2ms distribution normal loss 0.2% rate 80mbit"}

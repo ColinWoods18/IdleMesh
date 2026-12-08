@@ -50,6 +50,7 @@
     {"code": "WORKER_START_FAILED", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: the llama.cpp worker process could not be started."},
     {"code": "WORKER_EXITED", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: the llama.cpp worker process exited on its own."},
     {"code": "MEMORY_CAP_EXCEEDED", "area": "worker", "http": null, "retryable": false, "meaning": "Agent: the worker used more memory than the owner's cap and was killed. It stays stopped until the cap is raised."},
+    {"code": "BATTERY_LOW", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: the battery is running out fast (empty within about 10 minutes at the current drain), so the node hands off its replies and stops contributing until it is plugged in (D-43)."},
     {"code": "WORKER_CRASHED", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: the worker exited on its own; a crash report with its exit status and last output was saved."},
     {"code": "OS_MEMORY_LIMIT_FAILED", "area": "worker", "http": null, "retryable": false, "meaning": "Agent: the operating-system memory limit for the worker could not be applied; the 250 ms watchdog still enforces the cap."},
     {"code": "WORKER_LOST", "area": "worker", "http": 503, "retryable": true, "meaning": "A worker or the inference server stopped responding during a request."},

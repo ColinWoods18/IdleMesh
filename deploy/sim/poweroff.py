@@ -86,6 +86,8 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=160)
     ap.add_argument("--node", help="which node to take (default: a remote node serving the reply)")
     ap.add_argument("--leave", action="store_true", help="do not bring the node back afterwards")
+    ap.add_argument("--restore-wait", type=float, default=90,
+                    help="seconds to wait for the lost copy to come back after the node does (D-43)")
     ap.add_argument("--fleet", default=str(HERE / "fleet.yaml"))
     a = ap.parse_args()
 
@@ -125,16 +127,45 @@ def main() -> None:
         gone["thread"] = threading.Thread(target=act)
         gone["thread"].start()
 
+    copies = ready_copies(c, gid)
+    res = None
     try:
-        measure(a, fleet, c, gid, rid, t0, events, gone, on_token)
+        res = measure(a, fleet, c, gid, rid, t0, events, gone, on_token)
     finally:
         if "thread" in gone:
             gone.pop("thread").join()
         if gone.get("node") and not a.leave:
             bring_back(fleet, gone["node"], a.mode)
+    if res is None:
+        return
+    # D-43 part B: the lost copy comes back once a node with room is ready (here: the one brought back).
+    back = time.perf_counter()
+    restored = None
+    if gone.get("node") and not a.leave and copies:
+        while time.perf_counter() - back < a.restore_wait:
+            if len(ready_copies(c, gid)) >= len(copies):
+                restored = round(time.perf_counter() - back, 1)
+                break
+            time.sleep(2)
+    res["summary"]["copies_before"] = len(copies)
+    res["summary"]["copies_restored_after_s"] = restored
+    save(res, a.mode)
 
 
-def measure(a, fleet, c, gid, rid, t0, events, gone, on_token) -> None:
+def ready_copies(c: httpx.Client, gid: str) -> list[dict]:
+    d = c.get(f"/api/v1/groups/{gid}/deployment").json()
+    return [x for x in d.get("deployments", []) if x["state"] == "ready" and not x.get("standby")]
+
+
+def save(res: dict, mode: str) -> None:
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    out = RESULTS / f"sim-poweroff-{res['route'] or 'none'}-{mode}-{res['utc']}.json"
+    out.write_text(json.dumps(res, indent=2))
+    print(json.dumps(res["summary"], indent=2))
+    print(f"saved {out.relative_to(sim.ROOT)}")
+
+
+def measure(a, fleet, c, gid, rid, t0, events, gone, on_token) -> dict:
     stream(c, rid, t0, events, on_token)
     if "thread" in gone:
         gone.pop("thread").join()
@@ -173,6 +204,8 @@ def measure(a, fleet, c, gid, rid, t0, events, gone, on_token) -> None:
             "down_at_s": t_down, "down_took_s": round(gone["t"] - t_down, 3) if "t" in gone else None,
             "stall_s": max((round(y - x, 3) for x, y in zip(before[-1:] + after, after)), default=None) if before else None,
             "noticed_after_s": round(recovered[0]["t"] - t_down, 3) if recovered and t_down is not None else None,
+            "recovering_after_s": next((round(e["t"] - t_down, 3) for e in events if e["type"] == "recovering"),
+                                       None) if t_down is not None else None,
             "recoveries": [{k: e.get(k) for k in ("kind", "attempt", "streamed_tokens", "wait_ms")} for e in recovered],
             "repeated_numbers": repeats, "max_gap_s": max(gaps) if gaps else None,
             "total_s": tokens[-1]["t"] if tokens else None,
@@ -184,11 +217,7 @@ def measure(a, fleet, c, gid, rid, t0, events, gone, on_token) -> None:
         "token_times": [e["t"] for e in tokens],
         "answer": answer,  # a synthetic prompt (counting), kept to check for repeated text
     }
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    out = RESULTS / f"sim-poweroff-{res['route'] or 'none'}-{a.mode}-{res['utc']}.json"
-    out.write_text(json.dumps(res, indent=2))
-    print(json.dumps(res["summary"], indent=2))
-    print(f"saved {out.relative_to(sim.ROOT)}")
+    return res
 
 
 if __name__ == "__main__":

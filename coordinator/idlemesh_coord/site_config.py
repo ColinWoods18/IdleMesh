@@ -136,6 +136,7 @@ class FleetWindow(_Strict):
     end: str
     min_active_nodes: int | None = Field(None, ge=0)
     max_active_nodes: int | None = Field(None, ge=1)
+    min_copies: int | None = Field(None, ge=1, le=10)   # D-43: copies of each model in use kept in this window
 
     @field_validator("days")
     @classmethod
@@ -153,6 +154,7 @@ class Fleet(_Strict):
     min_active_nodes: int = Field(1, ge=0)
     max_active_nodes: int = Field(50, ge=1)
     warm_standbys: int = Field(1, ge=0)
+    min_copies: int = Field(1, ge=1, le=10)  # D-43: outside windows; busy waking hours set 2 in a window
     windows: list[FleetWindow] = []
     scale_down_after_s: int = Field(300, ge=0, le=86_400)
 
@@ -181,6 +183,19 @@ class Federation(_Strict):
     summary_every_s: int = Field(30, ge=5, le=600)
 
 
+class Recovery(_Strict):
+    """A node gone without a word (D-43, docs/design/sudden-departure.md). A reply silent for longer than
+    `max(stall_after_s, stall_factor x its deployment's recent p95 gap between tokens)` makes the coordinator probe
+    the node through its tunnel; a node that does not answer `probe_tries` probes of `probe_timeout_s` is lost
+    at once. About 2 to 3 s in all (Colin, 2026-12-08)."""
+    stall_after_s: float = Field(1.5, ge=0.2, le=60)
+    stall_factor: float = Field(5.0, ge=1, le=100)
+    probe_timeout_s: float = Field(0.5, ge=0.05, le=10)
+    probe_tries: int = Field(2, ge=1, le=5)
+    wait_s: float = Field(20, ge=0, le=600)       # how long a moved reply waits for another copy
+    battery_handoff_s: float = Field(15, ge=0, le=20)  # a node leaving for battery keeps serving this long at most
+
+
 class Queue(_Strict):
     per_user: int = Field(2, ge=1, le=100)
     total: int = Field(10, ge=1, le=100_000)
@@ -203,6 +218,7 @@ class SiteConfig(_Strict):
     fleet: Fleet = Fleet()
     queue: Queue = Queue()
     federation: Federation = Federation()
+    recovery: Recovery = Recovery()
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."
 

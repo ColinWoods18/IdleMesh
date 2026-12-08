@@ -221,6 +221,30 @@ def test_a_failed_download_fails_only_that_replica(client, group, app, own_model
     assert row["state"] == "failed" and app.state.replica_errors[deps[0]]["code"] == "PREFETCH_FAILED"
 
 
+def test_a_replica_killed_at_its_memory_cap_fails_at_once_not_after_hours(client, group, app, own_model, tunnels):
+    # Found in the sim (2026-12-08): the cap stopped the worker while it loaded and the deployment stayed "loading"
+    # until the 6 h load timeout.
+    alice, gid = group["alice"], group["group"]["group_id"]
+    nodes = _nodes(client, group)
+    alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": MODEL, "replicas": 2})
+    deps = _assigned(client, nodes)
+    dev = nodes[0]
+    worker = {"state": "stopped", "endpoint": "192.0.2.1:50443", "rss_bytes": 0, "peak_rss_bytes": 788_000_000, "cap_kills": 1,
+              "transport": "mtls", "mode": "replica", "deployment_id": deps[0], "can_replica": True,
+              "last_stop_reason": "memory cap exceeded"}
+    r = client.post(f"/api/v1/devices/{dev['device_id']}/heartbeat",
+                    json={"capabilities": dev["capabilities"], "worker": worker},
+                    headers={"Authorization": f"Bearer {dev['device_token']}"})
+    assert r.status_code == 200, r.text
+    _beat(client, nodes[1], mode="replica", deployment_id=deps[1], replica={"deployment_id": deps[1], "state": "ready"})
+    _advance(app)
+    assert app.state.store.one("SELECT state FROM deployments WHERE id = ?", (deps[0],))["state"] == "failed"
+    err = app.state.replica_errors[deps[0]]
+    assert err["code"] == "MEMORY_CAP_EXCEEDED" and "788 MB" in err["message"]
+    states = {d["deployment_id"]: d["state"] for d in alice.get(f"/api/v1/groups/{gid}/deployment").json()["deployments"]}
+    assert states == {deps[1]: "ready"}
+
+
 def test_a_replica_that_stops_is_dropped_and_the_others_keep_serving(client, group, app, own_model, tunnels):
     alice, gid = group["alice"], group["group"]["group_id"]
     nodes = _nodes(client, group)

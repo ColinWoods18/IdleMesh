@@ -79,6 +79,12 @@ CREATE INDEX IF NOT EXISTS departures_ts ON departures(group_id, ts);
 CREATE TABLE IF NOT EXISTS autoscale (
   group_id TEXT NOT NULL, model TEXT NOT NULL, slots INTEGER NOT NULL, created_by TEXT, created_at TEXT NOT NULL,
   PRIMARY KEY (group_id, model));
+-- Copies of each deployed model to keep (D-43): what the administrator deployed (replicas, or a split and its
+-- standby). The fleet pass restores missing copies after a loss, up to the larger of this and the fleet window's
+-- min_copies.
+CREATE TABLE IF NOT EXISTS kept_copies (
+  group_id TEXT NOT NULL, model TEXT NOT NULL, route TEXT NOT NULL, copies INTEGER NOT NULL, slots INTEGER NOT NULL,
+  created_by TEXT, created_at TEXT NOT NULL, PRIMARY KEY (group_id, model));
 CREATE TABLE IF NOT EXISTS fleet_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, group_id TEXT NOT NULL, model TEXT, action TEXT NOT NULL,
   deployment_id TEXT, node TEXT, demand INTEGER, need INTEGER, window TEXT, active_after INTEGER);

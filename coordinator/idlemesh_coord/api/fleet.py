@@ -14,6 +14,14 @@ at once on the best eligible nodes that serve nothing yet. Replicas beyond the n
 only once the need has stayed lower for `fleet_scale_down_s`, and only a replica that is generating nothing: a
 release is a `departures` row of kind `scale_down`, and the node goes back to plain contribution.
 
+**Copies kept (D-43).** Every deployed model also keeps a number of copies: what the administrator deployed
+(`kept_copies`: the replicas, or a split and its standby), raised to the fleet's `min_copies` (2 in the busy waking
+hours window, 1 otherwise). A copy lost to a departure is restored on the next pass (a loss brings the pass
+forward): a replica on another eligible node, a split as a standby on other nodes, or the split itself when none
+is left. A failed restore waits before trying again (1 minute, doubling to 10). Copies above what is kept now
+(the busy window ended) are released one at a time after `fleet_scale_down_s`, only when idle: a replica, or a
+split's standby.
+
 An **active node** is one that a ready deployment of the group runs on (any route). Each pass adds the active
 nodes times the time since the last pass to `fleet_usage`, by hour: the node-hours the fleet cost its owners.
 """
@@ -38,7 +46,31 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 def init(app) -> None:
     app.state.fleet = {"next": time.monotonic() + app.state.settings.fleet_every_s, "task": None, "last_tick": None,
-                       "low_since": {}, "clock": datetime.now}
+                       "low_since": {}, "clock": datetime.now, "restoring": {}, "retry_at": {}}
+
+
+def retry_now(app) -> None:
+    """A node came back (D-43): restores that found no room may find it now, so retry them at the next pass."""
+    st = getattr(app.state, "fleet", None)
+    if st is not None and st["retry_at"]:
+        st["retry_at"].clear()
+        soon(app)
+
+
+def soon(app) -> None:
+    """Bring the next pass forward to about a second from now: a copy was just lost (D-43)."""
+    st = getattr(app.state, "fleet", None)
+    if st is not None:
+        st["next"] = min(st["next"], time.monotonic() + 1)
+
+
+def keep(app, group_id: str, model: str, route: str, copies: int, slots: int, member_id: str | None) -> None:
+    """Record how many copies of `model` the administrator deployed (D-43)."""
+    with app.state.store.tx() as c:
+        c.execute("INSERT INTO kept_copies (group_id, model, route, copies, slots, created_by, created_at)"
+                  " VALUES (?,?,?,?,?,?,?) ON CONFLICT (group_id, model) DO UPDATE SET route = excluded.route,"
+                  " copies = excluded.copies, slots = excluded.slots", (group_id, model, route, copies, slots,
+                                                                         member_id, iso(now())))
 
 
 def maybe_scale(app) -> None:
@@ -72,13 +104,16 @@ def bounds(app) -> dict:
     """The fleet's minimum and maximum active nodes now, and the window that set them, if any."""
     s = app.state.settings
     lo, hi, window = s.fleet_min_active_nodes, s.fleet_max_active_nodes, None
+    copies = s.fleet_min_copies
     t = app.state.fleet["clock"]()
     for w in s.fleet_windows:
         if _in_window(w, t):
             lo = max(lo, w.get("min_active_nodes") or 0)
             hi = min(hi, w["max_active_nodes"]) if w.get("max_active_nodes") else hi
+            copies = max(copies, w.get("min_copies") or 0)
             window = w["name"]
-    return {"min": min(lo, hi), "max": hi, "warm_standbys": s.fleet_warm_standbys, "window": window}
+    return {"min": min(lo, hi), "max": hi, "warm_standbys": s.fleet_warm_standbys, "window": window,
+            "min_copies": copies}
 
 
 def autoscaled(app, group_id: str) -> dict[str, dict]:
@@ -98,7 +133,7 @@ def plan_counts(app, group_id: str) -> dict:
         have = [s for s in g.deployments.values() if s.model == m and s.route == "replica"]
         loading = [d for d, p in pending.items() if p["group_id"] == group_id and p["model"] == m]
         rows[m] = {"model": m, "slots": cfg["slots"], "demand": demand, "ready": len(have), "loading": len(loading),
-                   "need": max(1, math.ceil(demand / max(1, cfg["slots"])) + b["warm_standbys"])}
+                   "need": max(1, b["min_copies"], math.ceil(demand / max(1, cfg["slots"])) + b["warm_standbys"])}
     # Other deployments' nodes count towards the fleet but are not scaled here.
     fixed = len({st["device_id"] for s in g.deployments.values() if s.model not in models
                  for st in s.placement.get("stages", [])})
@@ -127,6 +162,7 @@ async def scale_pass(app) -> list[dict]:
     actions = []
     _track(app)
     for gid in list(app.state.scheduler.groups):
+        actions += await _keep_copies(app, gid)
         if not autoscaled(app, gid):
             continue
         counts = plan_counts(app, gid)
@@ -148,6 +184,104 @@ async def scale_pass(app) -> list[dict]:
     return actions
 
 
+def kept(app, group_id: str) -> dict[str, dict]:
+    return {r["model"]: dict(r) for r in app.state.store.all(
+        "SELECT * FROM kept_copies WHERE group_id = ?", (group_id,))}
+
+
+async def _keep_copies(app, gid: str) -> list[dict]:
+    """Restore lost copies of each deployed model, and release copies above what is kept now (D-43). Autoscaled
+    models are left to the scaler, which applies min_copies itself."""
+    import asyncio
+    g = app.state.scheduler.group(gid)
+    b = bounds(app)
+    scaled = autoscaled(app, gid)
+    st = app.state.fleet
+    actions = []
+    for model, row in kept(app, gid).items():
+        if model in scaled:
+            continue
+        key = (gid, model)
+        want = max(row["copies"], b["min_copies"])
+        task = st["restoring"].get(key)
+        if task is not None and not task.done():
+            continue
+        if row["route"] == "replica":
+            ready = [s for s in g.deployments.values() if s.model == model and s.route == "replica"]
+            loading = [d for d, p in app.state.replica_pending.items() if p["group_id"] == gid and p["model"] == model]
+            have = len(ready) + len(loading)
+        else:
+            splits = [s for s in g.deployments.values() if s.model == model and s.route == "split"]
+            pending = app.state.prefetch.get(gid)
+            have = len(splits) + (1 if model in g.reloading else 0) + (1 if pending else 0)
+        r = {"model": model, "slots": row["slots"], "demand": sum(1 for m in g.models.values() if m == model),
+             "need": want}
+        if have < want:
+            st["low_since"].pop(key, None)
+            if time.monotonic() < st["retry_at"].get(key, (0, 0))[0]:
+                continue
+            if row["route"] == "replica":
+                started = _scale_up(app, gid, r, want - have, b, action="restore")
+                actions += started
+                if len(started) < want - have:
+                    _backoff(st, key)
+                else:
+                    st["retry_at"].pop(key, None)
+            else:
+                primary = [s for s in g.deployments.values() if s.model == model and s.route == "split"]
+                st["restoring"][key] = asyncio.get_running_loop().create_task(
+                    _restore_split(app, gid, model, standby=bool(primary), key=key, b=b, r=r))
+        elif have > want:
+            since = st["low_since"].setdefault(key, time.monotonic())
+            if time.monotonic() - since >= app.state.settings.fleet_scale_down_s:
+                a = await _release_extra(app, gid, row["route"], r, b)
+                if a:
+                    actions.append(a)
+                    st["low_since"][key] = time.monotonic()
+        else:
+            st["low_since"].pop(key, None)
+    return actions
+
+
+def _backoff(st: dict, key) -> None:
+    wait = min(600.0, 2 * st["retry_at"].get(key, (0, 15.0))[1])  # 30 s, then 60 s, ... up to 10 minutes
+    st["retry_at"][key] = (time.monotonic() + wait, wait)
+
+
+async def _restore_split(app, gid: str, model: str, standby: bool, key, b: dict, r: dict) -> None:
+    from . import standby as standby_mod
+    st = app.state.fleet
+    try:
+        dep = await standby_mod.deploy_split(app, gid, model, {"model": model}, standby=standby,
+                                             kind="standby" if standby else "restore", t0=time.perf_counter(),
+                                             reason=f"keeping {r['need']} copies (window {b['window'] or 'none'})")
+    except Exception:  # noqa: BLE001 - a restore must never take the coordinator down
+        log.exception("cannot restore a copy", extra={"error_code": "INTERNAL"})
+        dep = None
+    if dep:
+        st["retry_at"].pop(key, None)
+        _event(app, gid, model, "restore", dep, None, r, b)
+    else:
+        _backoff(st, key)
+
+
+async def _release_extra(app, gid: str, route: str, r: dict, b: dict) -> dict | None:
+    """Release one idle copy above what is kept now: a replica, or a split's standby (never the primary)."""
+    if route == "replica":
+        return await _scale_down(app, gid, r, b)
+    from .app import mark_unavailable
+    g = app.state.scheduler.group(gid)
+    idle = [s for s in g.deployments.values() if s.model == r["model"] and s.placement.get("standby")
+            and not s.running]
+    if not idle:
+        return None
+    s = idle[-1]
+    ev = _event(app, gid, r["model"], "down", s.deployment_id, None, r, b)
+    await mark_unavailable(app, gid, s.deployment_id, f"copies kept: {r['need']} (window {b['window'] or 'none'})",
+                           kind="scale_down", state="released")
+    return ev
+
+
 def _busy_nodes(app, group_id: str) -> set[str]:
     g = app.state.scheduler.group(group_id)
     used = {st["device_id"] for s in g.deployments.values() for st in s.placement.get("stages", [])}
@@ -155,7 +289,7 @@ def _busy_nodes(app, group_id: str) -> set[str]:
     return used
 
 
-def _scale_up(app, gid: str, r: dict, count: int, b: dict) -> list[dict]:
+def _scale_up(app, gid: str, r: dict, count: int, b: dict, action: str = "up") -> list[dict]:
     from . import netprobe, replicas
     from .app import _availability, _profiles
     store, settings = app.state.store, app.state.settings
@@ -169,7 +303,7 @@ def _scale_up(app, gid: str, r: dict, count: int, b: dict) -> list[dict]:
         return []
     busy = _busy_nodes(app, gid)
     profiles = [p for p in _profiles(store, gid, settings, app.state.path_rtt, netprobe.figures(app),
-                                     _availability(app)) if p.device_id not in busy]
+                                     _availability(app), app.state.lost_devices) if p.device_id not in busy]
     caps = {d["id"]: json.loads(d["capabilities"]) for d in store.all(
         "SELECT id, capabilities FROM devices WHERE group_id = ?", (gid,))}
     local = getattr(app.state.runtime, "local_device", None)
@@ -189,7 +323,7 @@ def _scale_up(app, gid: str, r: dict, count: int, b: dict) -> list[dict]:
         except ApiError:
             continue
         dep = replicas.start(app, gid, model.name, plan_, meta, None)
-        out.append(_event(app, gid, r["model"], "up", dep, node.device_id, r, b))
+        out.append(_event(app, gid, r["model"], action, dep, node.device_id, r, b))
     if len(out) < count:
         obs.log(log, logging.INFO, "fleet cannot grow further", model=r["model"], wanted=count, started=len(out),
                 reason="no other eligible node" if room > len(out) else "at max_active_nodes")
@@ -214,7 +348,7 @@ async def _scale_down(app, gid: str, r: dict, b: dict) -> dict | None:
 def _event(app, gid, model, action, dep, node, r, b) -> dict:
     row = {"ts": iso(now()), "group_id": gid, "model": model, "action": action, "deployment_id": dep, "node": node,
            "demand": r["demand"], "need": r["need"], "window": b["window"],
-           "active_after": len(_active_nodes(app, gid, include_loading=True)) + (0 if action == "up" else -1)}
+           "active_after": len(_active_nodes(app, gid, include_loading=True)) + (-1 if action == "down" else 0)}
     with app.state.store.tx() as c:
         c.execute(f"INSERT INTO fleet_events ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                   tuple(row.values()))

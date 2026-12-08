@@ -34,15 +34,23 @@ pub struct Settings {
     pub max_cpu_fraction: f64,
     #[serde(default)]
     pub windows: Vec<Window>,
+    /// How long a node that must stop for power keeps serving while its replies move (D-43).
+    #[serde(default = "fifteen")]
+    pub battery_handoff_s: f64,
 }
 
 fn one() -> f64 {
     1.0
 }
 
+fn fifteen() -> f64 {
+    15.0
+}
+
 impl Default for Settings {
     fn default() -> Self {
-        Settings { idle_after_s: 600, ramp_s: 1800, yield_level: 0.02, max_cpu_fraction: 0.75, windows: Vec::new() }
+        Settings { idle_after_s: 600, ramp_s: 1800, yield_level: 0.02, max_cpu_fraction: 0.75, windows: Vec::new(),
+                   battery_handoff_s: 15.0 }
     }
 }
 
@@ -200,7 +208,7 @@ mod tests {
                      start: "20:00".into(), end: "07:00".into(), max_level: 1.0 },
             Window { name: "daytime".into(), days: ["mon", "tue", "wed", "thu", "fri"].map(String::from).to_vec(),
                      start: "07:00".into(), end: "20:00".into(), max_level: 0.5 },
-        ] }
+        ], battery_handoff_s: 15.0 }
     }
 
     fn inputs(secs: Option<u64>, weekday: u32, hhmm: &str) -> Inputs {

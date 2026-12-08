@@ -11,9 +11,11 @@ For the Sprint 5 checks (docs/runbooks/sprint5-hardware-checks.md) without the r
   python deploy/sim/sim.py pause lab-a-1       also: unpause, stop, start, restart, kill (churn)
   python deploy/sim/sim.py move wifi-1 lab-a   move a node to another subnet (it restarts, like a laptop)
   python deploy/sim/sim.py logs wifi-1 [-f]    a node's or the coordinator's output
-  python deploy/sim/sim.py down [--wipe]       stop everything, and Docker Desktop's VM (vmmemWSL) if nothing else
-                                               runs in Docker; --release stops it anyway, --keep-docker never;
-                                               --wipe also deletes enrollments and the database
+  python deploy/sim/sim.py down                stop everything and delete what the run wrote (node disks,
+                                               database, enrollments; --keep-data keeps them); also stops Docker
+                                               Desktop's VM (vmmemWSL) if nothing else runs in Docker: --release
+                                               stops it anyway, --keep-docker never
+  python deploy/sim/sim.py clean               down, plus the fleet's images, build cache and agent test volumes
 
 Everything it generates (compose file, node configs, the owner passphrase, the pilot session, the model) is
 kept in deploy/sim/.data/, which git ignores. Nothing here starts at boot (D-21), and nothing outlives --hours.
@@ -23,9 +25,11 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -83,6 +87,14 @@ def load_fleet(path: Path) -> dict:
 
 DEFAULT_BUDGET_GB = 4.0   # hard limits of every container together, coordinator included (README, Sizing)
 HEADROOM_GB = 1.0         # free memory Windows must keep beyond the fleet's limits before `up` starts it
+LF = "\n"                 # files the Linux containers read are written with Unix line ends, on Windows too
+# Disk (2026-12-08: Docker's disk file filled C: and Docker's VM died). Builds run in a builder of their own, so
+# their cache is capped and never mixed with other projects'; a run's containers and disks go at `down`.
+BUILDER = f"{PROJECT}-builder"
+BUILDER_MEMORY = "2g"     # the builder container's memory limit (compiling llama.cpp with 1 job needs ~1 GB)
+BUILD_CACHE_GB = 6        # the builder's cache is trimmed to this after every build
+MIN_FREE_DISK_GB = 20     # no build or `up` with less free space on the disk Docker keeps its data on
+LABEL = "org.idlemesh.sim=1"
 
 
 def fleet_memory_gb(fleet: dict) -> float:
@@ -106,16 +118,74 @@ def free_memory_gb() -> float | None:
     return st.avail / 1e9 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
 
 
-def reclaim_vm_memory() -> None:
+def vm_running() -> bool:
+    """Whether Docker's WSL VM runs. `wsl -d docker-desktop ...` would start it, so ask first."""
+    r = run("wsl", "-l", "--running", check=False, capture_output=True)
+    return "docker-desktop" in r.stdout.decode("utf-16-le", errors="ignore").replace("\x00", "")
+
+
+def reclaim_vm_memory(quiet: bool = False) -> None:
     """Hand Docker's VM page cache (model files, images) back to Windows. Safe with other containers running:
-    only clean cache is dropped. Without it vmmemWSL kept 2.8 GB after a run (2026-12-08)."""
-    if sys.platform != "win32":
+    only clean cache is dropped. Without it vmmemWSL kept 2.8 GB after a run (2026-12-08). Never starts the VM."""
+    if sys.platform != "win32" or not vm_running():
         return
     r = run("wsl", "-d", "docker-desktop", "sh", "-c",
             "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory",
             check=False, capture_output=True)
-    print("Docker's VM cache handed back to Windows" if r.returncode == 0
-          else "could not reach Docker's VM to hand back its cache (wsl -d docker-desktop)")
+    if not quiet:
+        print("Docker's VM cache handed back to Windows" if r.returncode == 0
+              else "could not reach Docker's VM to hand back its cache (wsl -d docker-desktop)")
+
+
+VM_LIMIT_GB = 4.5     # vmmemWSL (Docker's whole VM, other projects' containers included) above this stops the work
+GUARD_EVERY_S = 15
+
+
+def vm_memory_gb() -> float | None:
+    """vmmemWSL's memory on Windows (what Task Manager shows), or None if it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    r = run("powershell", "-NoProfile", "-Command",
+            "(Get-Process vmmemWSL -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum",
+            check=False, capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip() or 0) / 1e9
+    except ValueError:
+        return None
+
+
+class MemoryGuard(threading.Thread):
+    """While a build or a run goes on (2026-12-08: vmmemWSL reached 5.5 GB during a build): every GUARD_EVERY_S it
+    hands the VM's file cache back to Windows, and if vmmemWSL is still over `limit_gb` at two checks in a row it
+    calls `stop` once. `peak_gb` is the highest seen."""
+
+    def __init__(self, stop, limit_gb: float = VM_LIMIT_GB, what: str = "work"):
+        super().__init__(daemon=True, name="memory-guard")
+        self.stop_work, self.limit, self.what = stop, limit_gb, what
+        self.done = threading.Event()
+        self.peak_gb, self.tripped, self._over = 0.0, False, 0
+
+    def run(self) -> None:
+        while not self.done.wait(GUARD_EVERY_S):
+            gb = vm_memory_gb()
+            reclaim_vm_memory(quiet=True)
+            if gb is None:
+                continue
+            self.peak_gb = max(self.peak_gb, gb)
+            self._over = self._over + 1 if gb > self.limit else 0
+            if self._over >= 2 and not self.tripped:
+                self.tripped = True
+                print(f"\nmemory guard: vmmemWSL at {gb:.1f} GB, over {self.limit:g} GB after handing its cache "
+                      f"back: stopping the {self.what}", flush=True)
+                self.stop_work()
+
+    def __enter__(self) -> "MemoryGuard":
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.done.set()
+        print(f"memory guard: vmmemWSL peaked at {self.peak_gb:.1f} GB (limit {self.limit:g} GB)", flush=True)
 
 
 def all_nodes(fleet: dict) -> list[dict]:
@@ -235,13 +305,62 @@ def ensure_model() -> None:
     part.replace(path)
 
 
+def free_disk_gb() -> float:
+    """Free space on the disk that holds Docker's data (on Windows, the user's local app data drive)."""
+    where = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) if sys.platform == "win32" else Path("/var/lib")
+    return shutil.disk_usage(where if where.exists() else Path.home()).free / 1e9
+
+
+def require_free_disk() -> None:
+    free = free_disk_gb()
+    if free < MIN_FREE_DISK_GB:
+        sys.exit(f"Only {free:.1f} GB of disk is free; builds and the fleet need {MIN_FREE_DISK_GB} GB. Docker's disk "
+                 "file only grows: see README, Disk.")
+
+
+def ensure_builder() -> None:
+    """A builder of the fleet's own (a BuildKit container with a memory limit), so its cache can be capped without
+    touching other projects' build cache."""
+    if run("docker", "buildx", "inspect", BUILDER, check=False, capture_output=True).returncode == 0:
+        return
+    run("docker", "buildx", "create", "--name", BUILDER, "--driver", "docker-container",
+        "--driver-opt", f"memory={BUILDER_MEMORY}", "--driver-opt", f"memory-swap={BUILDER_MEMORY}")
+
+
 def build(native: bool, jobs: int) -> None:
-    for target, tag in IMAGES.items():
-        print(f"building {tag} with {jobs} compile jobs (the first build compiles llama.cpp and the agent: "
-              "several minutes)")
-        run("docker", "build", "-f", str(HERE / "sim.Dockerfile"), "--target", target, "-t", tag,
-            "--build-arg", f"LLAMA_NATIVE={'ON' if native else 'OFF'}", "--build-arg", f"BUILD_JOBS={jobs}",
-            str(ROOT))
+    require_free_disk()
+    ensure_builder()
+    current: list[subprocess.Popen] = []
+
+    def stop() -> None:
+        for p in current:
+            p.terminate()
+        run("docker", "buildx", "stop", BUILDER, check=False, capture_output=True)
+
+    try:
+        with MemoryGuard(stop, what="build") as guard:
+            for target, tag in IMAGES.items():
+                print(f"building {tag} with {jobs} compile jobs (the first build compiles llama.cpp and the agent: "
+                      "several minutes)")
+                p = subprocess.Popen(["docker", "buildx", "build", "--builder", BUILDER, "--load",
+                                      "-f", str(HERE / "sim.Dockerfile"), "--target", target, "-t", tag,
+                                      "--build-arg", f"LLAMA_NATIVE={'ON' if native else 'OFF'}",
+                                      "--build-arg", f"BUILD_JOBS={jobs}", str(ROOT)])
+                current[:] = [p]
+                if p.wait() != 0 or guard.tripped:
+                    sys.exit("build stopped by the memory guard" if guard.tripped else f"build of {tag} failed")
+    finally:
+        tidy_builds()
+        reclaim_vm_memory()   # a build leaves ~4 GB of file cache in Docker's VM (2026-12-08)
+
+
+def tidy_builds() -> None:
+    """After a build: the previous images, now untagged, go; the builder's cache is trimmed to BUILD_CACHE_GB and
+    the builder stopped (it holds memory while it runs)."""
+    run("docker", "image", "prune", "-f", "--filter", f"label={LABEL}", check=False, capture_output=True)
+    run("docker", "buildx", "prune", "--builder", BUILDER, "-f", "--keep-storage", f"{BUILD_CACHE_GB}gb",
+        check=False, capture_output=True)
+    run("docker", "buildx", "stop", BUILDER, check=False, capture_output=True)
 
 
 # ---- the coordinator API, as scripts/pilot.py uses it ----
@@ -363,14 +482,14 @@ def enroll_new_nodes(fleet: dict, state: dict) -> None:
             cfg = yaml.safe_load(path.read_text())
             if cfg.get("memory_cap_gb") != n["cap_gb"]:  # fleet.yaml edited: the owner's cap follows on restart
                 cfg["memory_cap_gb"] = n["cap_gb"]
-                path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+                path.write_text(yaml.safe_dump(cfg, sort_keys=False), newline=LF)
                 print(f"{n['name']}: memory cap now {n['cap_gb']} GB")
             continue
         r = c.post("/api/v1/devices/enrollment-codes")
         r.raise_for_status()
         code = r.json()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(yaml.safe_dump({
+        path.write_text(newline=LF, data=yaml.safe_dump({
             # Docker DNS gives the coordinator's address on the node's subnet; the host node shares its loopback.
             "coordinator": "https://127.0.0.1:8765" if n.get("host") else "https://coordinator:8765",
             "coordinator_fingerprint": code["coordinator_fingerprint"],
@@ -388,6 +507,7 @@ def enroll_new_nodes(fleet: dict, state: dict) -> None:
 
 def cmd_up(a) -> None:
     fleet = load_fleet(Path(a.fleet))
+    require_free_disk()
     need, free = fleet_memory_gb(fleet) + HEADROOM_GB, free_memory_gb()
     running = run("docker", "compose", "-p", PROJECT, "ps", "-q", check=False, capture_output=True,
                   text=True).stdout.strip() if COMPOSE.exists() else ""
@@ -478,14 +598,54 @@ def cmd_logs(a) -> None:
 
 
 def cmd_down(a) -> None:
+    """Stop the fleet. Unless --keep-data, everything the run wrote goes with it: the containers, every node's disk
+    (its enrollment and model copy), the coordinator's database, and the enrollments and session kept here. The
+    next `up` starts afresh. The model download and the images are kept."""
     if COMPOSE.exists():
-        compose("down", *(["-v"] if a.wipe else []), "--remove-orphans")
-    if a.wipe:
+        compose("down", *([] if a.keep_data else ["-v"]), "--remove-orphans")
+    if not a.keep_data:
         for p in [session_file(), PASSPHRASE, DATA / "recovery-code"]:
             p.unlink(missing_ok=True)
         for f in NODES_DIR.glob("*/node.yaml"):
             f.unlink()
-        print("wiped: the database, enrollments and node disks (the model and images are kept)")
+        # Anything a crashed run left behind under the project's name.
+        left = run("docker", "volume", "ls", "-q", "--filter", f"name={PROJECT}_", check=False, capture_output=True,
+                   text=True).stdout.split()
+        if left:
+            run("docker", "volume", "rm", *left, check=False, capture_output=True)
+        print("deleted: node disks, the coordinator's database and the enrollments (--keep-data keeps them)")
+    if not a.keep_docker:
+        release_docker(force=a.release)
+    if docker_running():
+        reclaim_vm_memory()
+
+
+def cmd_guard(a) -> None:
+    """Watch Docker's VM while the fleet runs (run it beside tests): hand the cache back every 15 s, and take the
+    fleet down if vmmemWSL stays over --limit-gb. Returns when the fleet is down."""
+    def running() -> bool:
+        return bool(run("docker", "compose", "-p", PROJECT, "ps", "-q", check=False, capture_output=True,
+                        text=True).stdout.strip())
+
+    def stop() -> None:
+        compose("kill", check=False)
+        cmd_down(argparse.Namespace(keep_data=False, release=False, keep_docker=True))
+
+    with MemoryGuard(stop, limit_gb=a.limit_gb, what="fleet") as guard:
+        while running() and not guard.tripped:
+            time.sleep(GUARD_EVERY_S)
+
+
+def cmd_clean(a) -> None:
+    """Everything the simulated fleet put in Docker: the run's data, its images, its builder and build cache, and
+    the agent test volumes (idlemesh-cargo-*). The next `up` builds from scratch."""
+    cmd_down(argparse.Namespace(keep_data=False, release=False, keep_docker=True))
+    run("docker", "image", "rm", "-f", *IMAGES.values(), check=False, capture_output=True)
+    run("docker", "image", "prune", "-f", "--filter", f"label={LABEL}", check=False, capture_output=True)
+    run("docker", "buildx", "rm", "-f", BUILDER, check=False, capture_output=True)
+    run("docker", "volume", "rm", "idlemesh-cargo-target", "idlemesh-cargo-registry", check=False,
+        capture_output=True)
+    print("deleted: the fleet's images, builder and build cache, and the agent test volumes")
     if not a.keep_docker:
         release_docker(force=a.release)
     if docker_running():
@@ -555,7 +715,7 @@ def cmd_check(a) -> None:
             print("\nThe fleet is still running (--keep). Stop it with: python deploy/sim/sim.py down")
         else:
             print("\n== sim.py down", flush=True)
-            cmd_down(argparse.Namespace(wipe=False, release=a.release, keep_docker=a.keep_docker))
+            cmd_down(argparse.Namespace(keep_data=False, release=a.release, keep_docker=a.keep_docker))
     sys.exit(failed)
 
 
@@ -608,10 +768,17 @@ def main() -> None:
     lg.add_argument("-f", "--follow", action="store_true")
     lg.add_argument("--tail", type=int, default=100)
     lg.set_defaults(fn=cmd_logs)
-    d = sub.add_parser("down")
-    d.add_argument("--wipe", action="store_true", help="also delete the database, enrollments and node disks")
+    d = sub.add_parser("down", help="stop, and delete everything the run wrote")
+    d.add_argument("--keep-data", action="store_true",
+                   help="keep the database, enrollments and node disks for the next `up`")
     down_options(d)
     d.set_defaults(fn=cmd_down)
+    gd = sub.add_parser("guard", help="watch Docker's VM memory while the fleet runs; take it down if over")
+    gd.add_argument("--limit-gb", type=float, default=VM_LIMIT_GB)
+    gd.set_defaults(fn=cmd_guard)
+    cl = sub.add_parser("clean", help="down, then delete the fleet's images and build cache too")
+    down_options(cl)
+    cl.set_defaults(fn=cmd_clean)
     a = ap.parse_args()
     a.fn(a)
 

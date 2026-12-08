@@ -1,4 +1,5 @@
-//! S4.8: the worker cannot allocate past its cap, even between two watchdog polls. The agent's hidden
+//! S4.8: the worker cannot run away past its cap, even between two watchdog polls: the OS stops it a quarter
+//! above the cap (worker::os_limit_bytes; the watchdog holds it to the cap itself). The agent's hidden
 //! `limit-test` command starts `alloc-test` under exactly the OS limit the worker gets, and reports the outcome.
 
 use std::process::Command;

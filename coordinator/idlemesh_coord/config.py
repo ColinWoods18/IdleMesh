@@ -45,6 +45,14 @@ class Settings:
     max_attempts: int = 3
     # Replace a lost split deployment automatically: promote its standby, or re-plan and reload (S8.4).
     split_reload: bool = True
+    # A node gone without a word (D-43; site config section `recovery`): a silent reply makes the coordinator
+    # probe the node, and a node that does not answer is lost at once.
+    stall_after_s: float = 1.5
+    stall_factor: float = 5.0
+    probe_timeout_s: float = 0.5
+    probe_tries: int = 2
+    battery_handoff_s: float = 15
+    fleet_min_copies: int = 1             # copies of each model in use; fleet windows may raise it (D-43)
     # Scheduled benchmark canaries (S8.6): how often (0: never), how long to wait for an idle deployment, and
     # when a run counts as slow (below this share of the median of the setup's last good runs).
     canary_every_s: float = field(default_factory=lambda: _env_float("IDLEMESH_CANARY_EVERY_S", 3600))
@@ -152,6 +160,11 @@ class Settings:
                       "fleet_warm_standbys": site.fleet.warm_standbys,
                       "fleet_windows": [w.model_dump() for w in site.fleet.windows],
                       "fleet_scale_down_s": site.fleet.scale_down_after_s,
+                      "fleet_min_copies": site.fleet.min_copies,
+                      "stall_after_s": site.recovery.stall_after_s, "stall_factor": site.recovery.stall_factor,
+                      "probe_timeout_s": site.recovery.probe_timeout_s, "probe_tries": site.recovery.probe_tries,
+                      "recovery_wait_s": site.recovery.wait_s,
+                      "battery_handoff_s": site.recovery.battery_handoff_s,
                       "federation_name": site.federation.name, "federation_group": site.federation.group_id,
                       "federation_peers": [p.model_dump() for p in site.federation.peers],
                       "forward_after_s": site.federation.forward_after_s,

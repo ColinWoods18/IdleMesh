@@ -174,8 +174,39 @@
       },
       "Contribution": {
         "additionalProperties": false,
-        "description": "The contribution governor's current level (S4.9, D-12).",
+        "description": "The contribution governor's current level (S4.9, D-12). `leaving`: the node must stop and keeps serving at\nmost `leaving_s` more seconds while its replies move (D-43). `leaving_for` says why: `power` (its power policy,\na handoff of up to 20 s) or a notice from its operating system (`shutdown`, `sleep`, `logoff`) or its agent stopping (`stopped`):\nit stops now.",
         "properties": {
+          "leaving_for": {
+            "anyOf": [
+              {
+                "enum": [
+                  "power",
+                  "shutdown",
+                  "sleep",
+                  "logoff",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaving For"
+          },
+          "leaving_s": {
+            "anyOf": [
+              {
+                "maximum": 60.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaving S"
+          },
           "level": {
             "maximum": 1.0,
             "minimum": 0.0,
@@ -189,7 +220,8 @@
               "policy",
               "user_activity",
               "local_load",
-              "power"
+              "power",
+              "leaving"
             ],
             "title": "Reason",
             "type": "string"
@@ -1089,7 +1121,8 @@
                   "policy",
                   "user_activity",
                   "local_load",
-                  "power"
+                  "power",
+                  "leaving"
                 ],
                 "type": "string"
               },

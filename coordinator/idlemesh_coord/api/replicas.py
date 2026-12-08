@@ -9,6 +9,7 @@ that fails or times out fails its deployment with a code; the group's other depl
 The API key exists only in memory here and in the node's environment. It is never stored in the deployment's
 explanation, which administrators can read.
 """
+import dataclasses
 import asyncio
 import hashlib
 import json
@@ -94,7 +95,7 @@ def route(profiles, caps: dict[str, dict], model: ModelSpec, policy: PlacementPo
         return "split", "require_all or prefetch requested, which only a split uses", []
     if body.route == "replica" and (body.require_all or body.prefetch):
         raise ApiError(400, "INVALID_FIELDS", "require_all and prefetch apply to split deployments only.")
-    whole = plan(profiles, model, policy)
+    whole = plan(profiles, model, dataclasses.replace(policy, whole_model=True))
     fits = set(whole.get("single_device_fit", []))
     order = [s["device_id"] for s in whole.get("scores", [])]
     by_id = {p.device_id: p for p in profiles}
@@ -117,7 +118,7 @@ def replica_plan(profile, model: ModelSpec, policy: PlacementPolicy, why: str, s
     round trip sits on the decode path)."""
     one = PlacementPolicy(backend_digest=policy.backend_digest, headroom_fraction=policy.headroom_fraction,
                           active_sequences=slots, local_device=profile.name, weights=policy.weights,
-                          backend_cost=policy.backend_cost)
+                          backend_cost=policy.backend_cost, whole_model=True)
     out = plan([profile], model, one)
     if not out["feasible"]:
         raise ApiError(409, "PLACEMENT_INFEASIBLE", f"{profile.name}: {out.get('reason')}",
@@ -211,6 +212,13 @@ async def advance(app) -> None:
         worker = cap.get("worker") or {}
         if rep.get("deployment_id") == dep_id and rep.get("state") == "failed":
             fail(app, dep_id, "PREFETCH_FAILED", f"the node could not get the model: {rep.get('error')}")
+            continue
+        if (worker.get("mode") == "replica" and worker.get("deployment_id") == dep_id
+                and worker.get("state") != "running" and "memory cap" in (worker.get("last_stop_reason") or "")):
+            # Its node's memory cap stopped the replica while it loaded: it will not start again by itself (the
+            # agent waits for a higher cap), so fail now with the reason rather than "loading" for hours.
+            fail(app, dep_id, "MEMORY_CAP_EXCEEDED", f"the node's memory cap is too small for this model: its worker "
+                 f"used {worker.get('peak_rss_bytes', 0) / 1e6:.0f} MB")
             continue
         if time.monotonic() - p["started"] > settings.prefetch_timeout_s:
             fail(app, dep_id, "LOAD_TIMEOUT", "the node did not start the replica in time")

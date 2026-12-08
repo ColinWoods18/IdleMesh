@@ -28,3 +28,17 @@ probes:
 clusters:
   max_rtt_ms: 5.0                   # as on campus; the wifi nodes' netem delay keeps them out
   recompute_every_s: 60             # 300 on campus
+
+fleet:
+  min_copies: 1
+  windows:                          # D-43: on campus two copies in busy waking hours only; here all day, so the
+    - name: busy-waking-hours       # power-off test (poweroff.py) finds a copy restored whatever the time
+      days: [mon, tue, wed, thu, fri, sat, sun]
+      start: "00:00"
+      end: "23:59"
+      min_copies: 2
+
+recovery:                           # D-43: as on campus (config/example.site.yaml)
+  stall_after_s: 1.5
+  probe_timeout_s: 0.5
+  probe_tries: 2

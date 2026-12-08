@@ -15,10 +15,10 @@ and why.
 
 ---
 
-## 2026-12-08 — Sudden departures: baseline measured, design proposed
+## 2026-12-08 — Sudden departures: a node can go at any moment (D-43)
 
-Status: **on branch `sudden-departure`** (from `sim-fleet`; not pushed). D-43 is proposed, for Colin's review of
-[docs/design/sudden-departure.md](docs/design/sudden-departure.md), then Michael's approval.
+Status: **on branch `sudden-departure`** (from `sim-fleet`; not pushed). D-43 reviewed by Colin (2026-12-08) and
+built; needs Michael's approval. Design and results: [docs/design/sudden-departure.md](docs/design/sudden-departure.md).
 
 ### What changed
 
@@ -27,26 +27,52 @@ Status: **on branch `sudden-departure`** (from `sim-fleet`; not pushed). D-43 is
 | `deploy/sim/poweroff.py` | New: starts a reply, takes its node away mid-reply (`cut`: a power cut, every packet dropped, then frozen; `freeze`; `kill`), and records when every token arrived, when the coordinator noticed, whether the reply finished and repeated nothing, and whether the next request works. Always brings the node back. Results in `sim-poweroff-<route>-<mode>-<utc>.json`. |
 | `deploy/sim/sim.py`, `agent-entrypoint.sh` | A `cap_gb` edited in `fleet.yaml` now reaches nodes already enrolled (the agent keeps the owner's cap in its state file from enrollment on). |
 | `deploy/sim/fleet.yaml` | `lab-a-1` and `lab-a-2` capped at 0.9 GB (was 0.75): a whole-model replica of the 0.5B model uses about 788 MB, so the default fleet could not hold one. |
-| `docs/design/sudden-departure.md` | The design for review: notice silence from the coordinator's side in about 2 s, always keep somewhere to continue, batteries, advance notice, returning owners. |
+| `docs/design/sudden-departure.md` | The design, Colin's decisions, what was built and what it measured. |
+| Stall watchdog (`scheduler.py`, new `api/liveness.py`) | Every running reply is read with a deadline (1.5 s, or 5 × the deployment's recent p95 gap between tokens). On silence the coordinator probes the node through its tunnel (one TLS handshake its agent must answer; 0.5 s, two tries). A node that does not answer is **lost**: its deployments go out of service, its replies move, and placement leaves it out until its next heartbeat. A node 7.5 s late with its heartbeat is probed too. A cancel now acts at once, even mid-silence. |
+| `transport.py` | TCP keepalive (2 s idle, 1 s interval, 3 probes) on the coordinator's side of every tunnel connection. |
+| Copies kept (`api/fleet.py`, table `kept_copies`) | The fleet pass keeps each model's copies at what was deployed, and at least the `min_copies` of the fleet window in force (site config; `busy-waking-hours` in the example: 2 copies on weekdays 08:00 to 22:00, 1 otherwise). A loss runs the pass within a second; a lost replica is restored on another node, a lost split gets a standby. A restore with no room retries after 30 s, doubling to 10 minutes, and at once when a lost node is back. |
+| `recovering` event | Sent to the client the moment a reply starts moving, before another copy is found. |
+| Leaving for power (new `agent/src/leaving.rs`, `yielding.py`) | A node that must stop for power keeps serving for `recovery.battery_handoff_s` (15 s, at most 20) while its replies move, reporting `leaving`. A battery with under about 10 minutes left at its current drain stops it the same way (`BATTERY_LOW`). |
+| Owner first (`yielding.decide`) | A reply on a node whose owner came back moves whenever another copy has room. |
+| Operating system notices (new `agent/src/os_notice.rs`) | Windows shutdown, restart, log-off (`WM_QUERYENDSESSION`) and sleep (`PBT_APMSUSPEND`), and the agent itself stopping (Ctrl-C, SIGTERM), send one heartbeat with `leaving_for` (1 s timeout); the coordinator treats the node as lost at once. `scripts/os_notice_check.py` checks it live on Windows: a local coordinator, three agents built for Windows, and the messages Windows sends at shutdown and sleep. |
+| `api/replicas.py` | A replica stopped by its node's memory cap while loading fails at once with `MEMORY_CAP_EXCEEDED` and the memory it used. It used to stay "loading" until the 6 h load timeout. |
+| `domain/placement.py` | A whole-model replica counts the token table too (`ModelSpec.embed_bytes`, from the GGUF): the 0.5B replica is planned at 787 MB (measured 788 MB; it was 643 MB). A replica's plan no longer says its node is "the coordinator's own machine". |
+| Agent worker (`worker.rs`) | After a cap kill the worker starts again once the coordinator changes the node's assignment (it used to wait for the owner to raise the cap, leaving the node out of service). The hard OS memory limit sits a quarter above the cap (`os_limit_bytes`): Linux's limit counts memory reserved, not used, and aborted a 289 MB stage under a 450 MB cap; the watchdog still holds memory in use to the cap. |
+| `idlemesh-agent policy` | New command: the owner shows or changes the memory cap, battery use and pause after enrollment; a running agent applies it at its next heartbeat. The simulated fleet applies `fleet.yaml`'s cap with it. |
+| Site config | `recovery` section (stall, probe, `wait_s`, `battery_handoff_s`); `min_copies` on the fleet and on fleet windows. |
+| `deploy/sim/` | Memory budget: the fleet's limits must total at most `memory_budget_gb` (4 GB), `up` refuses to start without that much free plus 1 GB, and every build and `down` hand Docker's VM cache back to Windows. Compile jobs default to 1. Files the containers read are written with Unix line ends. `poweroff.py` also measures when the lost copy is back. Disk (Docker's disk file filled C: on 2026-12-08 and Docker's VM died): `down` now deletes everything the run wrote (node disks, database, enrollments; `--keep-data` keeps them, and replaces `--wipe`); new `clean` also deletes the images, build cache and agent test volumes; builds run in a builder of the fleet's own (2 GB memory limit) whose cache is trimmed to 6 GB, and the images a rebuild replaces are deleted; `up` and builds refuse to start with under 20 GB free. |
 
 ### Decisions (D-xx)
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
-| D-43 | **A node can go at any moment without a word; the coordinator alone notices and recovers.** A stalled reply makes the coordinator probe the node through its tunnel, and a node that does not answer is lost at once. Every model in use keeps somewhere to continue (a second copy, or a standby for splits), and lost copies are restored. Messages from a departing node (shutdown, sleep) only make this sooner. | Measured: a power cut or freeze is noticed only by the 15 s heartbeat timeout (11 to 14 s of frozen reply); a lost copy is never restored, so a second departure loses the reply; a split with no standby lost its reply. | Proposed |
+| D-43 | **A node can go at any moment without a word; the coordinator alone notices and recovers.** Colin (2026-12-08): two copies only in busy waking hours, one after hours and overnight; detection in 2 to 3 s to start with; a battery handoff of at most 10 to 20 s. A stalled reply makes the coordinator probe the node through its tunnel, and a node that does not answer is lost at once. Every model in use keeps somewhere to continue (a second copy, or a standby for splits), and lost copies are restored. Messages from a departing node (shutdown, sleep) only make this sooner. | Measured: a power cut or freeze is noticed only by the 15 s heartbeat timeout (11 to 14 s of frozen reply); a lost copy is never restored, so a second departure loses the reply; a split with no standby lost its reply. | Built; needs Michael |
 
 ### How it was verified
 
-Simulated fleet, 2026-12-08: replicas with two copies completed under cut (11.0 s pause), freeze (13.7 s) and kill
-(0.6 s), with nothing repeated. With one copy left, and for a split with no standby, the reply failed with
-WORKER_LOST. Details and the result files are listed in the design note.
+Baseline, simulated fleet, 2026-12-08: replicas with two copies completed under cut (11.0 s pause), freeze
+(13.7 s) and kill (0.6 s), with nothing repeated. With one copy left, and for a split with no standby, the reply
+failed with WORKER_LOST.
+
+After the build: coordinator tests (new `test_sudden_departure.py`: a silent node probed and its reply moved in
+under 4 s, a slow node keeps its reply, late heartbeats probed, lost copies restored, busy and after hours, OS
+notices; plus tests for the cap kill, the token table and the leaving handoff) and agent tests (`leaving`,
+`os_notice`, `policy`). Simulated fleet, 4 GB budget: a power cut mid-reply now pauses the reply **3.2 s** (noticed
+after 2.8 s), completed with nothing repeated, next request fine (`sim-poweroff-replica-cut-20261208T202210Z.json`).
+
+Then, once each with 2 or 3 nodes under the 4.5 GB limit on Docker's VM (`sim-poweroff-*-20261208T22*`, `T23*`):
+replicas under cut 3.3 s, freeze 3.4 s, kill 1.0 s, all completed; the lost copy back after 12.1 s (42.4 s after a
+kill, which boots the node cold). A split with a standby, cut: completed with a 3.1 s pause, the new standby ready 12.0 s later (72 s before the
+OS-limit fix: its first load aborted). A split with no other
+copy: WORKER_LOST in under 0.5 s with nothing crashed, the split back 14.1 s later. Split stages used less memory
+than planned (175 of 229 MB; 419 of 481 MB). The agent built for Windows passed its tests natively (98) and
+`scripts/os_notice_check.py`: out of service 0.23 s after a shutdown notice, 0.11 s after sleep.
 
 ### Follow-ups
 
-- Colin's answers to the three questions at the end of the design note, then build parts A to E.
-- Bugs found while measuring (design note, "Other bugs found"): a replica stopped by its memory cap stays
-  "loading" for up to 6 hours; placement under-counts working memory; owners cannot change their memory cap after
-  enrollment.
+- The slowed-node check, and five repeats of each case, when the machine has memory to spare.
+- The OS notices on a real Windows laptop (checked here with the messages sent by a script).
+- macOS and Linux sleep notices.
 
 ---
 

@@ -216,6 +216,22 @@ def test_output_head_counts_against_the_final_stage():
     assert not plan(REF, huge, POLICY)["feasible"]  # the head alone can close the narrow Test C window
 
 
+def test_a_whole_model_replica_also_holds_the_token_table():
+    # Measured in the sim (2026-12-08): a qwen2.5-0.5b-q8 replica peaked at 788 MB; without the token table the plan
+    # said 643 MB, so a 0.7 GB cap passed placement and the worker was killed at its cap.
+    from dataclasses import replace
+    model = CATALOG["qwen2.5-0.5b-q8"]
+    split = plan([dev("n", 1, 51, 5)], model, POLICY)["stages"][0]
+    whole = plan([dev("n", 1, 51, 5)], model, replace(POLICY, whole_model=True))["stages"][0]
+    assert whole["weights_bytes"] - split["weights_bytes"] == model.embed_bytes > 0
+    used = whole["weights_bytes"] + whole["kv_bytes"] + whole["runtime_bytes"]
+    assert abs(used - 788e6) < 25e6
+    assert not plan([dev("n", 0.8, 51, 5)], model, replace(POLICY, whole_model=True))["single_device_fit"]
+    labelled = plan([dev("n", 1, 51, 5)], model, replace(POLICY, whole_model=True, local_device="n"))
+    out = labelled["output_layer"]
+    assert "replica" in out["reason"] and not out["on_coordinator"]  # not "the coordinator's own machine"
+
+
 def test_real_small_model_fits_every_device_so_it_is_not_a_capacity_result():
     out = plan(REF, CATALOG["qwen2.5-0.5b-q8"], POLICY)
     assert set(out["single_device_fit"]) == {"mac", "hp", "vm"}

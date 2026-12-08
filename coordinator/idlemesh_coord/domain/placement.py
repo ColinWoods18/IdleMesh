@@ -64,6 +64,9 @@ class ModelSpec:
     max_context_tokens: int
     synthetic: bool = True       # fixture, not a real model
     head_bytes: int = 0          # output layer; llama.cpp places it on the last device in execution order
+    # The input token table (`token_embd`). In a split it stays in the coordinator's own llama-server (CPU), so no
+    # node holds it; a whole-model replica's llama-server holds it as well as the output layer. 0 = unknown.
+    embed_bytes: int = 0
     # Per-token traffic of a split (D-41): the hidden state crosses every stage boundary, and the stage holding the
     # output layer returns the logits. 0 = unknown (fixtures, models stored before D-41): the flat backend figure.
     embedding_length: int = 0    # hidden size, values per token (GGUF `<arch>.embedding_length`)
@@ -102,6 +105,7 @@ LLAMACPP_RPC_V090 = BackendCost()
 class PlacementPolicy:
     backend_digest: str
     headroom_fraction: float = 0.10   # X: transfers, duplication, and uncertainty
+    whole_model: bool = False         # a replica (S7.1): one process holds the token table too (embed_bytes)
     active_sequences: int = 1          # G
     require_all: bool = False          # Test A cooperation topology
     # The device on the coordinator's own machine; others are remote. When eligible it holds the output layer (D-42).
@@ -144,8 +148,13 @@ def _per_layer_bytes(m: ModelSpec, p: PlacementPolicy) -> int:
     return m.bytes_per_layer + m.kv_bytes_per_layer(p.active_sequences)
 
 
+def _extra_bytes(m: ModelSpec, p: PlacementPolicy, head: bool) -> int:
+    """Bytes beside the layers: the output layer on the stage holding it, and a replica's token table too."""
+    return (m.head_bytes if head else 0) + (m.embed_bytes if head and p.whole_model else 0)
+
+
 def _layer_capacity(d: DeviceProfile, m: ModelSpec, p: PlacementPolicy, head: bool = False) -> int:
-    usable = _usable_bytes(d, m, p) - (m.head_bytes if head else 0)
+    usable = _usable_bytes(d, m, p) - _extra_bytes(m, p, head)
     return max(0, usable // _per_layer_bytes(m, p))
 
 
@@ -248,7 +257,7 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
     order = list(zip(chosen, assignment))[::-1]
     for i, (d, n) in enumerate(order):
         holds_head = i == len(order) - 1
-        weights = n * model.bytes_per_layer + (model.head_bytes if holds_head else 0)
+        weights = n * model.bytes_per_layer + _extra_bytes(model, policy, holds_head)
         kv = n * model.kv_bytes_per_layer(policy.active_sequences)
         need = weights + kv + model.runtime_overhead_bytes
         stages.append({
@@ -282,7 +291,9 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
 def _output_layer(head: dict, host: DeviceProfile | None, chosen: list[DeviceProfile], policy: PlacementPolicy,
                   filtered: list[dict]) -> dict:
     """Where the output layer went and why (D-42): on the coordinator's machine unless it could not take it."""
-    if host is not None and chosen[0] is host:
+    if policy.whole_model:
+        why = "a replica: its one node holds every layer and the output layer"
+    elif host is not None and chosen[0] is host:
         why = "the coordinator's own machine: the logits stay off the network"
     elif not policy.local_device:
         why = "no device on the coordinator's machine is configured: the best-ranked device holds it"
@@ -294,7 +305,8 @@ def _output_layer(head: dict, host: DeviceProfile | None, chosen: list[DevicePro
         why = (f"{policy.local_device} (the coordinator's machine) is not eligible: "
                f"{out['reason'] if out else 'no enrolled device has that name'}; the best-ranked device holds it")
     return {"device_id": head["device_id"], "name": head["name"],
-            "on_coordinator": bool(policy.local_device) and head["name"] == policy.local_device, "reason": why}
+            "on_coordinator": (bool(policy.local_device) and head["name"] == policy.local_device
+                               and not policy.whole_model), "reason": why}
 
 
 def latency_budget(stages: list[dict], local: str, cost: BackendCost) -> dict:

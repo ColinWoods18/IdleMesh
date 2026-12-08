@@ -12,9 +12,11 @@ It holds no prompt or reply text. Events are kept in a bounded in-memory buffer 
 only to authorized subscribers by the API layer.
 """
 import asyncio
+import contextlib
 import json
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 from . import obs
@@ -81,6 +83,16 @@ class Served:
     since: float = field(default_factory=time.perf_counter)
     yielding: float | None = None   # since when a node of it yields to its owner (S8.2): no new work
     yield_level: float = 1.0
+    suspect: bool = False           # a silent reply's nodes are being probed (D-43): no new work meanwhile
+    gaps: deque = field(default_factory=lambda: deque(maxlen=64))  # recent seconds between tokens (D-43)
+
+    def stall_limit(self, floor_s: float, factor: float) -> float:
+        """How long a reply may go silent before its nodes are probed (D-43): `factor` x the recent 95th
+        percentile gap between tokens, never below `floor_s`. Before enough tokens are seen, `floor_s`."""
+        if len(self.gaps) < 8:
+            return floor_s
+        g = sorted(self.gaps)
+        return max(floor_s, factor * g[min(len(g) - 1, int(0.95 * len(g)))])
 
     @property
     def model(self) -> str:
@@ -91,7 +103,7 @@ class Served:
         return self.placement.get("route", "split")
 
     def free(self) -> bool:
-        return self.yielding is None and len(self.running) < self.slots
+        return self.yielding is None and not self.suspect and len(self.running) < self.slots
 
 
 @dataclass
@@ -167,6 +179,9 @@ class Scheduler:
         self._tasks: set[asyncio.Task] = set()
         self._loop_task: asyncio.Task | None = None
         self._wake = asyncio.Event()
+        # Checks a silent deployment's nodes (D-43): `await watchdog(group_id, served, silent_s)` is True when
+        # they all answer; when one does not, it takes the deployment out of service itself (its requests move).
+        self.watchdog = None
 
     # --- lifecycle --------------------------------------------------------------------------
     def start(self) -> None:
@@ -430,7 +445,8 @@ class Scheduler:
                     first = False
                     perf.update(deployment_id=served.deployment_id, placement=served.placement,
                                 backend_digest=getattr(runtime, "backend_digest", None))
-                    await asyncio.wait_for(self._consume(runtime, served, messages, req, parts, cancel, perf, state, ch),
+                    await asyncio.wait_for(self._consume(runtime, served, messages, req, parts, cancel, perf, state, ch,
+                                                         g),
                                            timeout=max(0.1, deadline - time.perf_counter()))
                     break
                 except (Cancelled, RuntimeFailure) as e:
@@ -450,6 +466,11 @@ class Scheduler:
                     g.running[rid] = cancel
                     nxt = None
                     if attempt < self.settings.max_attempts:
+                        # Tell the client at once that the reply is being moved, so a student sees "restoring"
+                        # rather than a frozen reply while another copy is found or loaded (D-43).
+                        ch.emit("recovering", {"kind": kind, "from_deployment": served.deployment_id,
+                                               "streamed_tokens": state["tokens"],
+                                               "wait_s": self.settings.recovery_wait_s})
                         nxt = await self._recovery_target(g, cancel, model, dead | {served.deployment_id},
                                                          deadline, peers_ok=rid not in self.local_only)
                     outcome = "moved" if nxt else "gave_up"
@@ -527,37 +548,96 @@ class Scheduler:
         served.running.discard(rid)
 
     async def _consume(self, runtime, served: Served, messages, req, parts: list[str], cancel, perf: dict,
-                       state: dict, ch) -> None:
+                       state: dict, ch, g: GroupRuntime | None = None) -> None:
         """Stream one attempt. After a move, the streamed text goes in as an assistant prefill, and any output that
-        repeats it is dropped before anything reaches the client."""
+        repeats it is dropped before anything reaches the client.
+
+        A reply that goes silent for longer than its deployment's stall limit has its nodes probed (D-43): a node
+        powered off sends no error, so waiting for one is not enough. If every node answers, the reply keeps
+        waiting (a slow node, or a long prompt); if one does not, the watchdog takes the deployment out of service,
+        which sets `cancel`, and the request moves (S8.3). A cancel is acted on at once, even mid-silence."""
         skip = "".join(parts)
         prompt = messages + ([{"role": "assistant", "content": skip}] if skip else [])
         budget = req["max_output_tokens"]
         pending, matched = "", not skip
         result = Generation()
-        async for piece in runtime.generate_stream(served.deployment_id, prompt, budget, req["seed"], cancel, result):
-            if not matched:
-                pending += piece
-                if skip.startswith(pending):  # still inside the echoed text
-                    if len(pending) == len(skip):
-                        matched, pending = True, ""
+        stream = runtime.generate_stream(served.deployment_id, prompt, budget, req["seed"], cancel, result)
+        it = stream.__aiter__()
+        cancelled = asyncio.ensure_future(cancel.wait())
+        nxt: asyncio.Future | None = None
+        last = time.perf_counter()
+        first = True
+        ended = False
+        try:
+            while True:
+                if nxt is None:
+                    nxt = asyncio.ensure_future(it.__anext__())
+                limit = served.stall_limit(self.settings.stall_after_s, self.settings.stall_factor)
+                done, _ = await asyncio.wait({nxt, cancelled}, timeout=limit, return_when=asyncio.FIRST_COMPLETED)
+                if nxt in done:
+                    try:
+                        piece = nxt.result()
+                    except StopAsyncIteration:
+                        ended = True
+                        break
+                    nxt = None
+                    t = time.perf_counter()
+                    if not first:
+                        served.gaps.append(t - last)
+                    first, last = False, t
+                    if not matched:
+                        pending += piece
+                        if skip.startswith(pending):  # still inside the echoed text
+                            if len(pending) == len(skip):
+                                matched, pending = True, ""
+                            continue
+                        matched = True
+                        piece, pending = (pending[len(skip):] if pending.startswith(skip) else pending), ""
+                        if not piece:
+                            continue
+                    perf.setdefault("first_token", t)
+                    perf["last_token"] = t
+                    parts.append(piece)
+                    state["tokens"] += 1
+                    ch.emit("token", {"text": piece})
+                    if state["tokens"] >= budget:
+                        state["finish"] = "length"
+                        break
                     continue
-                matched = True
-                piece, pending = (pending[len(skip):] if pending.startswith(skip) else pending), ""
-                if not piece:
-                    continue
-            t = time.perf_counter()
-            perf.setdefault("first_token", t)
-            perf["last_token"] = t
-            parts.append(piece)
-            state["tokens"] += 1
-            ch.emit("token", {"text": piece})
-            if state["tokens"] >= budget:
-                state["finish"] = "length"
-                break
-        else:
+                if cancelled in done:
+                    raise Cancelled()
+                await self._silent(g, served, time.perf_counter() - last)
+        finally:
+            cancelled.cancel()
+            if nxt is not None and not nxt.done():
+                nxt.cancel()
+                with contextlib.suppress(BaseException):
+                    await nxt
+            with contextlib.suppress(Exception):
+                await stream.aclose()
+        if ended:
             state["finish"] = result.finish_reason
         state["timings"] = result.timings or state["timings"]
+
+    async def _silent(self, g: GroupRuntime | None, served: Served, silent_s: float) -> None:
+        """A reply on `served` has been silent for `silent_s`: have the watchdog check its nodes (D-43). One check
+        at a time per deployment; replies on it that fall silent meanwhile just keep waiting for the outcome."""
+        if self.watchdog is None or g is None or served.route == "peer" or served.suspect:
+            return  # another network's deployment is that network's to check (S8.10)
+        gid = next((k for k, v in self.groups.items() if v is g), None)
+        if gid is None:
+            return
+        served.suspect = True
+        try:
+            alive = await self.watchdog(gid, served, silent_s)
+        except Exception:  # noqa: BLE001 - a failed check must never fail the request
+            log.exception("cannot check a silent deployment", extra={"error_code": "INTERNAL"})
+            alive = True
+        finally:
+            served.suspect = False
+        if alive:
+            obs.log(log, logging.DEBUG, "reply silent, but its nodes answer", deployment_id=served.deployment_id,
+                    silent_s=round(silent_s, 2))
 
     async def _recovery_target(self, g: GroupRuntime, cancel: asyncio.Event, model: str, failed: set[str],
                                deadline: float, peers_ok: bool = True):

@@ -1,0 +1,149 @@
+"""A node gone without a word (D-43, docs/design/sudden-departure.md, part A).
+
+A node powered off, frozen or cut off sends nothing: no error, no goodbye. Before this, only the heartbeat timeout
+(`heartbeat_unassign_s`, 15 s) noticed it, and a reply on it stood still that long. Here the coordinator checks for
+itself:
+
+- **A silent reply** (the scheduler's stall watchdog) has the nodes of its deployment probed at once.
+- **A late heartbeat**: a node serving a deployment whose heartbeat is 1.5 intervals late is probed too, so the
+  next request is not placed on a dead node.
+
+A probe is one TLS handshake with the node's tunnel (`probe_tries` tries of `probe_timeout_s`). The agent's own
+process must answer it, so a frozen machine fails it even though its kernel still answers TCP. A node that answers
+is alive, only slow, and keeps its work. A node that does not is **lost**: every deployment on it goes out of
+service now (their replies move, S8.3), and placement leaves it out until it sends a heartbeat again.
+
+The coordinator's own machine (D-42) is never probed: if it is gone, so is the coordinator.
+"""
+import asyncio
+import json
+import logging
+import time
+
+from fastapi.concurrency import run_in_threadpool
+
+from .. import obs
+from ..store import now, parse
+
+log = logging.getLogger("idlemesh_coord.liveness")
+
+
+def init(app) -> None:
+    app.state.lost_devices = {}     # device id -> when it failed a probe (datetime): left out until it beats again
+    app.state.probing = set()       # device ids with a probe under way
+    app.state.probed_at = {}        # device id -> monotonic time of its last late-heartbeat probe
+
+
+def is_lost(lost: dict, device_id: str, last_seen: str | None) -> bool:
+    """Whether a device failed a probe and has not sent a heartbeat since (`lost`: app.state.lost_devices)."""
+    lost_at = lost.get(device_id)
+    if lost_at is None:
+        return False
+    if last_seen and parse(last_seen) > lost_at:
+        lost.pop(device_id, None)  # it is back
+        return False
+    return True
+
+
+def _remote_devices(app, served) -> list[str]:
+    local = getattr(app.state.runtime, "local_device", None)
+    return [st["device_id"] for st in served.placement.get("stages", []) if not local or st.get("name") != local]
+
+
+async def node_answers(app, device_id: str) -> bool:
+    """Probe one node through its tunnel. True when it answers, or when it cannot be probed at all (no tunnel
+    endpoint known): only a node that fails a probe is condemned."""
+    s = app.state.settings
+    d = app.state.store.one("SELECT capabilities, public_key FROM devices WHERE id = ?", (device_id,))
+    worker = (json.loads(d["capabilities"]).get("worker") or {}) if d else {}
+    endpoint = worker.get("endpoint")
+    if not endpoint:
+        return True
+    if worker.get("transport") == "mtls":
+        alive = getattr(app.state.tunnels, "alive", None)
+        if alive is None:
+            return True
+        for _ in range(s.probe_tries):
+            if await run_in_threadpool(alive, endpoint, d["public_key"], s.probe_timeout_s):
+                return True
+        return False
+    host, _, port = endpoint.rpartition(":")  # plaintext worker (tests, a lab without tunnels): a TCP connect
+    for _ in range(s.probe_tries):
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection(host.strip("[]"), int(port)), s.probe_timeout_s)
+            w.close()
+            return True
+        except (OSError, asyncio.TimeoutError, ValueError):
+            continue
+    return False
+
+
+async def check_deployment(app, group_id: str, served, silent_s: float) -> bool:
+    """The scheduler's watchdog (D-43): probe every remote node of a deployment whose reply went silent. True
+    when all answer. Otherwise each node that did not is lost (its deployments go out of service) and False."""
+    devices = _remote_devices(app, served)
+    if not devices:
+        return True
+    t0 = time.perf_counter()
+    answers = await asyncio.gather(*(node_answers(app, d) for d in devices))
+    gone = [d for d, ok in zip(devices, answers) if not ok]
+    for d in gone:
+        await device_gone(app, d, f"device {d} did not answer a probe after {silent_s:.1f} s of silence "
+                                  f"(probe {1000 * (time.perf_counter() - t0):.0f} ms)", silent_s=silent_s)
+    return not gone
+
+
+async def device_gone(app, device_id: str, reason: str, silent_s: float | None = None) -> None:
+    """A node failed a probe: take every deployment on it out of service now. Its replies move (S8.3), a lost
+    split is replaced (S8.4), and the fleet pass restores missing copies soon after (part B)."""
+    from . import fleet, replicas
+    from .app import mark_unavailable
+    if device_id in app.state.lost_devices:
+        return
+    app.state.lost_devices[device_id] = now()
+    obs.log(log, logging.WARNING, "node did not answer: lost", error_code="WORKER_LOST", device=device_id,
+            silent_s=round(silent_s, 2) if silent_s is not None else None, reason=reason)
+    for gid, g in list(app.state.scheduler.groups.items()):
+        for served in list(g.deployments.values()):
+            if device_id in {st["device_id"] for st in served.placement.get("stages", [])}:
+                await mark_unavailable(app, gid, served.deployment_id, reason, kind="lost")
+    for dep_id, p in list(app.state.replica_pending.items()):
+        if p["device_id"] == device_id:
+            replicas.fail(app, dep_id, "WORKER_LOST", reason)
+    fleet.soon(app)
+
+
+def maybe_probe_late(app) -> None:
+    """From the liveness monitor every second: probe each node that serves a deployment and whose heartbeat is
+    1.5 intervals late (but not yet past the heartbeat timeout, which handles it anyway). At most one probe per
+    node at a time, and one every heartbeat interval."""
+    s, store = app.state.settings, app.state.store
+    late_after = 1.5 * s.heartbeat_interval_s
+    serving: set[str] = set()
+    for g in app.state.scheduler.groups.values():
+        for served in g.deployments.values():
+            serving.update(_remote_devices(app, served))
+    serving.update(p["device_id"] for p in app.state.replica_pending.values())
+    t = time.monotonic()
+    for device_id in serving - app.state.probing:
+        if device_id in app.state.lost_devices or t - app.state.probed_at.get(device_id, 0) < s.heartbeat_interval_s:
+            continue
+        d = store.one("SELECT last_seen FROM devices WHERE id = ?", (device_id,))
+        if not d or not d["last_seen"]:
+            continue
+        late = (now() - parse(d["last_seen"])).total_seconds()
+        if not late_after < late <= s.heartbeat_unassign_s:
+            continue
+        app.state.probing.add(device_id)
+        app.state.probed_at[device_id] = t
+
+        async def go(device_id=device_id, late=late):
+            try:
+                if not await node_answers(app, device_id):
+                    await device_gone(app, device_id, f"device {device_id} sent no heartbeat for {late:.1f} s and "
+                                                      "did not answer a probe")
+            except Exception:  # noqa: BLE001 - a probe must never stop the liveness monitor
+                log.exception("cannot probe a late node", extra={"error_code": "INTERNAL"})
+            finally:
+                app.state.probing.discard(device_id)
+        asyncio.get_running_loop().create_task(go())

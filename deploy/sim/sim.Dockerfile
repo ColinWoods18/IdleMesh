@@ -36,6 +36,8 @@ RUN cargo build --release --locked -j ${BUILD_JOBS}
 
 # ---- coordinator ----
 FROM python:3.12-slim-bookworm AS coordinator
+# sim.py removes images with this label once a rebuild leaves them untagged.
+LABEL org.idlemesh.sim="1"
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 iproute2 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -57,6 +59,7 @@ CMD ["python", "scripts/dev_server.py", "--llamacpp", "--model-source", "coordin
 
 # ---- agent ----
 FROM debian:bookworm-slim AS agent
+LABEL org.idlemesh.sim="1"
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 iproute2 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=llama /opt/llama/bin/ /opt/llama/bin/

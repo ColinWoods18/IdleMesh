@@ -11,6 +11,14 @@ its worker at that small share of the time (S7.8 throttle), and reports at once.
    memory. The memory-pressure kill stays the backstop.
 
 If the owner leaves again before the release, the deployment simply takes work again.
+
+**The owner first (D-43, part E).** A returning owner is also a sign the machine may soon be switched off, so a
+reply moves whenever another deployment of the model has room, and finishes slowly on the throttled node only when
+there is nowhere else. (Until D-43 it moved only when the estimate said moving was faster.)
+
+**Leaving (D-43, part C).** A node that must stop for its power policy (unplugged, or its battery running low)
+reports `leaving` and keeps serving for at most `battery_handoff_s` (15 s): every reply on it moves at once, and
+nothing new starts there. Replies with nowhere to go yet are tried again at each heartbeat while it leaves.
 """
 import logging
 import time
@@ -20,6 +28,7 @@ from .. import obs
 log = logging.getLogger("idlemesh_coord.yielding")
 
 YIELD_REASON = "user_activity"
+LEAVING = "leaving"         # D-43: the node stops within leaving_s, whatever happens
 MOVE_OVERHEAD_MS = 1500.0     # re-reading the prompt and the streamed text on another deployment
 DEFAULT_TOKEN_MS = 50.0
 DUTY_BELOW, MIN_DUTY = 0.5, 0.02  # as the agent's throttle (agent/src/throttle.rs)
@@ -35,7 +44,8 @@ def _token_ms(served) -> float:
 
 def observe(app, device_id: str, contribution: dict | None) -> None:
     """From each heartbeat: start or end yielding for every deployment that uses this device."""
-    yielding = bool(contribution) and contribution.get("reason") == YIELD_REASON
+    reason = (contribution or {}).get("reason")
+    yielding = reason in (YIELD_REASON, LEAVING)
     level = float(contribution["level"]) if contribution else 1.0
     sched = app.state.scheduler
     for gid, g in sched.groups.items():
@@ -44,9 +54,13 @@ def observe(app, device_id: str, contribution: dict | None) -> None:
                 continue
             if yielding and served.yielding is None:
                 served.yielding, served.yield_level = time.perf_counter(), level
-                obs.log(log, logging.INFO, "deployment yielding to a node's owner", deployment_id=served.deployment_id,
-                        device=device_id, contribution_level=level, running=len(served.running))
+                obs.log(log, logging.INFO, "deployment leaving: its node must stop" if reason == LEAVING
+                        else "deployment yielding to a node's owner", deployment_id=served.deployment_id,
+                        device=device_id, contribution_level=level, running=len(served.running),
+                        leaving_s=(contribution or {}).get("leaving_s"))
                 decide(app, gid, g, served)
+            elif yielding:
+                decide(app, gid, g, served)  # a reply with nowhere to go before may have somewhere now
             elif not yielding and served.yielding is not None:
                 obs.log(log, logging.INFO, "yield over: the owner left before the release",
                         deployment_id=served.deployment_id, device=device_id,
@@ -56,10 +70,13 @@ def observe(app, device_id: str, contribution: dict | None) -> None:
 
 
 def decide(app, gid: str, g, served) -> list[str]:
-    """Hand off each running reply that would finish sooner elsewhere. Returns the requests moved."""
+    """Hand off each running reply that another deployment of the model has room for (D-43: the owner first).
+    Returns the requests moved."""
     sched, store = app.state.scheduler, app.state.store
     moved = []
     for rid in list(served.running):
+        if rid in g.moving:
+            continue
         req = store.one("SELECT max_output_tokens FROM requests WHERE id = ?", (rid,))
         ch = sched.channels.get(rid)
         streamed = sum(e["type"] == "token" for e in ch.events) if ch else 0
@@ -67,17 +84,14 @@ def decide(app, gid: str, g, served) -> list[str]:
         slow_ms = remaining * _token_ms(served) / duty(served.yield_level)
         targets = [s for s in g.serving_model(served.model) if s is not served and s.free()]
         if not targets:
-            obs.log(log, logging.INFO, "finishing slowly: no other deployment is free", request_id=rid,
+            obs.log(log, logging.INFO, "finishing here: no other deployment is free", request_id=rid,
                     deployment_id=served.deployment_id, est_s=round(slow_ms / 1000, 1))
             continue
         best = min(targets, key=_token_ms)
         move_ms = MOVE_OVERHEAD_MS + remaining * _token_ms(best)
-        if move_ms < slow_ms and sched.handoff(gid, rid, f"yielding: finishing here about {slow_ms / 1000:.0f} s, "
-                                                       f"moving about {move_ms / 1000:.0f} s"):
+        if sched.handoff(gid, rid, f"yielding (leaving, or its owner back): here about {slow_ms / 1000:.0f} s, "
+                                   f"elsewhere about {move_ms / 1000:.0f} s"):
             moved.append(rid)
-        else:
-            obs.log(log, logging.INFO, "finishing slowly: quicker than moving", request_id=rid,
-                    est_s=round(slow_ms / 1000, 1), move_s=round(move_ms / 1000, 1))
     return moved
 
 

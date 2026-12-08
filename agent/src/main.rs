@@ -12,10 +12,12 @@ mod governor;
 mod hardware;
 mod health;
 mod idle;
+mod leaving;
 mod logging;
 mod netid;
 mod node_config;
 mod node_state;
+mod os_notice;
 mod policy;
 mod prefetch;
 mod probe;
@@ -27,7 +29,7 @@ mod tunnel;
 mod worker;
 
 use clap::{Parser, Subcommand};
-use policy::{allocatable, effective_paused, merge, Lease, OwnerPolicy};
+use policy::{allocatable, effective_paused, merge, Lease, OwnerPolicy, Power};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -103,6 +105,21 @@ enum Cmd {
         /// Diagnostics: true or false.
         #[arg(long)]
         diagnostics: Option<bool>,
+    },
+    /// Show or change the owner's own limits: memory cap, battery use, pause. A running agent applies a change at
+    /// its next heartbeat; the coordinator can only lower these, never raise them.
+    Policy {
+        #[arg(long, default_value = "idlemesh-agent-state.json")]
+        state: PathBuf,
+        /// Memory the worker may use, in GB.
+        #[arg(long)]
+        cap_gb: Option<f64>,
+        /// Contribute on battery: true or false.
+        #[arg(long)]
+        allow_battery: Option<bool>,
+        /// Pause contribution: true or false.
+        #[arg(long)]
+        paused: Option<bool>,
     },
     /// Print this machine's idle readings (seconds since input, lock state, CPU use, node state).
     Idle {
@@ -276,6 +293,26 @@ struct State {
     /// The owner's consent record (S2.6). Absent on devices enrolled before consent existed: nothing collected.
     #[serde(default)]
     consent: Consent,
+}
+
+/// Whether the worker must stop now (D-43). The power policy (plus a battery running down fast) says whether to
+/// stop; a node serving a deployment that must stop for power first hands off for up to `battery_handoff_s`,
+/// reporting `leaving` at once. An owner's own pause stops at once.
+fn decide_pause(effective: &OwnerPolicy, power: Power, battery_hold: &mut bool, trend: &mut leaving::BatteryTrend,
+                leaving: &mut leaving::Leaving, serving: bool) -> bool {
+    let now = Instant::now();
+    trend.observe(if let Power::Battery(pct) = power { pct } else { None }, now);
+    let low = matches!(power, Power::Battery(_)) && effective.allow_battery && trend.running_low();
+    let want = effective_paused(effective, power, battery_hold) || low;
+    if leaving.set(want, effective.paused, serving, now) {
+        let left = leaving.remaining(now).map_or(0.0, |d| d.as_secs_f64());
+        if low {
+            warn!(error_code = "BATTERY_LOW", "battery running out fast: handing off for up to {left:.0} s, then stopping");
+        } else {
+            info!("must stop for power ({}): handing off for up to {left:.0} s, then stopping", power.label());
+        }
+    }
+    leaving.paused(now)
 }
 
 /// What the owner agreed to (S2.6, D-11). Kept on the device and reported with every heartbeat; the agent
@@ -518,8 +555,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
     let mut http = new_client()?;
     let mut reconnect = control::Reconnect::default();
     let url = format!("{}/api/v1/devices/{}/heartbeat", st.coordinator.trim_end_matches('/'), st.device_id);
-    let mut effective = st.owner_policy.clone();
+    let mut owner_policy = st.owner_policy.clone();
+    let mut policy_seen = std::fs::metadata(&state_path).and_then(|m| m.modified()).ok();
+    let mut effective = owner_policy.clone();
     let mut battery_hold = false;
+    // Leaving for power with a handoff (D-43): the worker keeps serving up to battery_handoff_s while replies move.
+    let mut leaving = leaving::Leaving::new(Duration::from_secs(15));
+    let mut trend = leaving::BatteryTrend::default();
     let mut lease = Lease::new(Duration::from_secs(30));
     let mut last_rtt = 0.0;
     let mut rtt_window = control::RttWindow::new(5);
@@ -560,8 +602,13 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = stop.clone();
     let _ = ctrlc::set_handler(move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+    // Shutdown, sleep and log-off notices (D-43 part D): tell the coordinator, then stop the worker.
+    os_notice::listen();
+    let mut last_body: Option<serde_json::Value> = None;
+    let mut notice_hold: Option<Instant> = None;
     // Local policy and power decide from the start; the worker also waits for a valid lease from a heartbeat.
-    let mut paused = effective_paused(&effective, take_probe_cached(&st.simulate, bandwidth)?.power, &mut battery_hold);
+    let mut paused = decide_pause(&effective, take_probe_cached(&st.simulate, bandwidth)?.power, &mut battery_hold,
+                                  &mut trend, &mut leaving, false);
     let mut next_beat = Instant::now();
     // Hardware profile (S3.3, S3.4), once: it does not change while the agent runs.
     let hw = hardware_for(&st.simulate);
@@ -620,17 +667,34 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
     let mut crashes_due = st.consent.diagnostics && !diagnostics::pending().is_empty();
     let mut next_crash_try = Instant::now();
     loop {
-        if stop.load(std::sync::atomic::Ordering::SeqCst) {
-            if let Some(w) = worker.as_mut() {
-                w.halt("agent stopped");
+        let stopping = stop.load(std::sync::atomic::Ordering::SeqCst);
+        if let Some(n) = os_notice::BOARD.take().or(stopping.then_some(os_notice::Notice::Stopped)) {
+            // Going now (D-43 part D): one message so the coordinator moves this node's replies at once, then the
+            // worker stops. The notice's handler waits for this, up to os_notice::HOLD.
+            if assignment.is_some() || n == os_notice::Notice::Stopped {
+                tell_leaving(&http, &url, &st.device_token, last_body.as_ref(), n);
             }
-            info!("agent stopping: worker halted");
-            return Ok(());
+            if let Some(w) = worker.as_mut() {
+                w.halt(if n == os_notice::Notice::Stopped { "agent stopped" } else { n.as_str() });
+            }
+            os_notice::BOARD.handled();
+            if n == os_notice::Notice::Stopped {
+                info!("agent stopping: worker halted");
+                return Ok(());
+            }
+            // If the machine does not go after all (a cancelled shutdown), work resumes after a pause.
+            notice_hold = Some(Instant::now() + NOTICE_HOLD);
+        }
+        if os_notice::BOARD.take_resumed() {
+            info!("woke from sleep: reporting at once");
+            next_beat = Instant::now();
         }
         // Watchdog: every 250 ms, independent of heartbeats and coordinator reachability.
         if let Some(w) = worker.as_mut() {
             w.set_mode(replicas.mode()); // rpc-server, or the assigned replica once its model is ready (S7.1)
-            let should_run = !paused && lease.valid(Instant::now());
+            paused = leaving.paused(Instant::now()); // a handoff's deadline holds to the tick (D-43)
+            let held = notice_hold.is_some_and(|t| Instant::now() < t);
+            let should_run = !paused && !held && lease.valid(Instant::now());
             if w.tick(should_run, effective.memory_cap_bytes) == worker::Change::Killed {
                 next_beat = Instant::now(); // report the capacity change immediately
             }
@@ -734,7 +798,8 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         }
         if Instant::now() >= next_beat {
             let p = take_probe_cached(&st.simulate, bandwidth)?;
-            paused = effective_paused(&effective, p.power, &mut battery_hold);
+            paused = decide_pause(&effective, p.power, &mut battery_hold, &mut trend, &mut leaving,
+                                  assignment.is_some());
             let rtt = if st.simulate.is_some() { p.simulated_rtt_ms } else { last_rtt };
             // The memory budget offered follows the governor's ceiling (time window, owner limit), not the
             // momentary yield: memory is given back at handoff, not the moment a user touches the mouse (D-12).
@@ -766,6 +831,12 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             if let Some(l) = gov.current {
                 body["contribution"] = json!({"level": l.level, "reason": l.reason.as_str()});
             }
+            if let Some(left) = leaving.remaining(Instant::now()) {
+                // Leaving for power (D-43): the coordinator moves every reply now; the worker stops at the deadline.
+                body["contribution"] = json!({"level": gov.current.map_or(1.0, |l| l.level), "reason": "leaving",
+                                              "leaving_s": (left.as_secs_f64() * 10.0).round() / 10.0,
+                                              "leaving_for": "power"});
+            }
             if let Some(b) = buffer.as_ref() {
                 body["telemetry"] = json!({"buffer_bytes": b.bytes(), "dropped": b.dropped()});
             }
@@ -779,6 +850,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             if let Some(r) = replicas.status() {
                 body["replica"] = r;
             }
+            last_body = Some(body.clone());
             let started = Instant::now();
             let trace_id = logging::new_trace_id();
             match http.post(&url).bearer_auth(&st.device_token).header("X-Trace-Id", &trace_id).json(&body).send() {
@@ -789,8 +861,17 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                     last_rtt = rtt_window.push(started.elapsed().as_secs_f64() * 1000.0, server_ms);
                     let reply: HeartbeatReply = resp.json()
                         .map_err(|e| format!("the coordinator sent an invalid heartbeat reply: {e}"))?;
-                    effective = merge(&st.owner_policy, &reply.policy);
-                    paused = effective_paused(&effective, p.power, &mut battery_hold);
+                    if let Some((p, seen)) = reread_owner_policy(&state_path, policy_seen) {
+                        policy_seen = seen;
+                        if p != owner_policy {
+                            info!(cap_bytes = p.memory_cap_bytes, allow_battery = p.allow_battery, paused = p.paused,
+                                  "owner policy changed on this device: applying it now");
+                            owner_policy = p;
+                        }
+                    }
+                    effective = merge(&owner_policy, &reply.policy);
+                    paused = decide_pause(&effective, p.power, &mut battery_hold, &mut trend, &mut leaving,
+                                          assignment.is_some());
                     lease.renew(Instant::now(), Duration::from_secs(reply.lease_s));
                     if let Some(t) = &reply.telemetry {
                         let interval = opts.telemetry_interval_s.unwrap_or(t.interval_s).max(1);
@@ -801,6 +882,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                         idle_after_s = opts.idle_after_s.unwrap_or(t.idle_after_s);
                     }
                     if let Some(c) = reply.contribution.clone() {
+                        leaving.set_handoff(Duration::from_secs_f64(c.battery_handoff_s.clamp(0.0, 20.0)));
                         gov_settings = governor::Settings { idle_after_s, ..c };
                     }
                     if crashes_due && Instant::now() >= next_crash_try {
@@ -870,6 +952,9 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                               reply.assignment.as_ref().map_or("none".into(), |a| a.to_string()));
                         assignment = reply.assignment;
                         replicas.assign(replica::spec_of(assignment.as_ref()));
+                        if let Some(w) = worker.as_mut() {
+                            w.new_assignment();
+                        }
                     }
                     if logging::set_requests(reply.active_request_ids.clone()) {
                         info!(trace_id = %trace_id, "serving requests: {}",
@@ -920,6 +1005,30 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
     }
 }
 
+/// How long the worker stays stopped after a shutdown or sleep notice, if the machine is still here.
+const NOTICE_HOLD: Duration = Duration::from_secs(10);
+
+/// One heartbeat saying this node is going now (`leaving_for`: shutdown, sleep, logoff or stopped), with a 1 s
+/// timeout: the machine may be gone a moment later. Built from the last heartbeat, which carries what the
+/// coordinator requires. Without a heartbeat yet there is nothing assigned to move.
+fn tell_leaving(http: &reqwest::blocking::Client, url: &str, token: &str, last: Option<&serde_json::Value>,
+                n: os_notice::Notice) {
+    let Some(last) = last else { return };
+    let mut body = last.clone();
+    body["paused"] = json!(true);
+    let level = body["contribution"]["level"].as_f64().unwrap_or(1.0);
+    body["contribution"] = json!({"level": level, "reason": "leaving", "leaving_s": 0, "leaving_for": n.as_str()});
+    let started = Instant::now();
+    match http.post(url).bearer_auth(token).timeout(Duration::from_secs(1)).json(&body).send() {
+        Ok(r) if r.status().is_success() => info!(notice = n.as_str(), ms = started.elapsed().as_millis() as u64,
+                                                  "told the coordinator this node is going ({})", n.as_str()),
+        Ok(r) => warn!(error_code = "HEARTBEAT_REJECTED", notice = n.as_str(),
+                       "could not tell the coordinator this node is going: {}", r.status()),
+        Err(e) => warn!(error_code = "CONTROL_UNREACHABLE", notice = n.as_str(),
+                        "could not tell the coordinator this node is going: {}", control::error_chain(&e)),
+    }
+}
+
 fn end_log_window(window: &mut Option<(String, Instant)>, base: Option<tracing_subscriber::filter::LevelFilter>,
                   why: &str) {
     if window.take().is_some() {
@@ -967,6 +1076,42 @@ fn consent_cmd(state: PathBuf, idle_data: Option<bool>, diagnostics: Option<bool
     Ok(())
 }
 
+fn policy_cmd(state: PathBuf, cap_gb: Option<f64>, allow_battery: Option<bool>, paused: Option<bool>)
+              -> Result<(), String> {
+    let raw = std::fs::read(&state).map_err(|e| format!("cannot read {}: {e}", state.display()))?;
+    let mut st: State = serde_json::from_slice(&raw).map_err(|e| format!("{} is not valid: {e}", state.display()))?;
+    if let Some(gb) = cap_gb {
+        if !(gb > 0.0 && gb.is_finite()) {
+            return Err("--cap-gb must be a positive number of GB".into());
+        }
+        st.owner_policy.memory_cap_bytes = (gb * GB) as u64;
+    }
+    if let Some(b) = allow_battery {
+        st.owner_policy.allow_battery = b;
+    }
+    if let Some(p) = paused {
+        st.owner_policy.paused = p;
+    }
+    if cap_gb.is_some() || allow_battery.is_some() || paused.is_some() {
+        save_state(&state, &st).map_err(|e| format!("cannot save the state file: {e}"))?;
+        info!(cap_bytes = st.owner_policy.memory_cap_bytes, allow_battery = st.owner_policy.allow_battery,
+              paused = st.owner_policy.paused, "owner policy changed");
+    }
+    println!("{}", serde_json::to_string_pretty(&st.owner_policy).unwrap());
+    Ok(())
+}
+
+/// The owner's policy from the state file, when the file changed since `seen` (the `policy` command, run while the
+/// agent runs). Returns the new policy and the file's modification time.
+fn reread_owner_policy(path: &Path, seen: Option<SystemTime>) -> Option<(OwnerPolicy, Option<SystemTime>)> {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if modified.is_none() || modified == seen {
+        return None;
+    }
+    let st: State = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some((st.owner_policy, modified))
+}
+
 fn idle_cmd(watch: bool, idle_after_s: u64) -> Result<(), String> {
     let mut cpu = idle::CpuSampler::new();
     loop {
@@ -989,7 +1134,8 @@ fn idle_cmd(watch: bool, idle_after_s: u64) -> Result<(), String> {
 fn log_options(cli: &Cli) -> Result<logging::Options, String> {
     let state_logs = |state: &Path| state_dir(state).join("logs");
     let dir = cli.log_dir.clone().or_else(|| match &cli.cmd {
-        Cmd::Enroll { state, .. } | Cmd::Run { state, .. } | Cmd::Consent { state, .. } => Some(state_logs(state)),
+        Cmd::Enroll { state, .. } | Cmd::Run { state, .. } | Cmd::Consent { state, .. } | Cmd::Policy { state, .. } =>
+            Some(state_logs(state)),
         _ => None,
     });
     Ok(logging::Options { level: logging::parse_level(&cli.log_level)?, dir, max_bytes: cli.log_max_mb * 1_000_000,
@@ -1025,6 +1171,7 @@ fn main() {
                    backend_digest, Consent::new(consent_idle_data, consent_diagnostics))
         }
         Cmd::Consent { state, idle_data, diagnostics } => consent_cmd(state, idle_data, diagnostics),
+        Cmd::Policy { state, cap_gb, allow_battery, paused } => policy_cmd(state, cap_gb, allow_battery, paused),
         Cmd::Idle { watch, idle_after_s } => idle_cmd(watch, idle_after_s),
         Cmd::Run { state, config: _, debug_panic_after_beats, beats, worker_bin, worker_host, worker_port,
                    worker_threads, decode_probe_bench, decode_probe_model, decode_probe_catalog, tunnel_listen,
@@ -1090,5 +1237,53 @@ fn main() {
         error!(target: logging::FILE_ONLY, "exiting with error: {e}");
         eprintln!("idlemesh-agent: {e}");
         std::process::exit(if e == "revoked" { 2 } else { 1 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("idlemesh-policy-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        std::fs::write(&path, serde_json::to_vec(&json!({
+            "coordinator": "https://c", "device_id": "d", "device_token": "t", "name": "n", "simulate": null,
+            "owner_policy": {"memory_cap_bytes": 1_000_000_000u64, "allow_battery": false, "battery_stop_pct": 20.0,
+                             "battery_resume_pct": 30.0, "paused": false}})).unwrap()).unwrap();
+        path
+    }
+
+    fn read(path: &Path) -> State {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn owner_changes_the_cap_after_enrollment() {
+        let path = state_file("cap");
+        policy_cmd(path.clone(), Some(2.5), Some(true), None).unwrap();
+        let st = read(&path);
+        assert_eq!(st.owner_policy.memory_cap_bytes, (2.5 * GB) as u64);
+        assert!(st.owner_policy.allow_battery && !st.owner_policy.paused);
+        assert_eq!(st.device_token, "t", "the rest of the state is kept");
+        assert!(policy_cmd(path.clone(), Some(0.0), None, None).is_err());
+        assert!(policy_cmd(path.clone(), Some(f64::NAN), None, None).is_err());
+        assert_eq!(read(&path).owner_policy.memory_cap_bytes, (2.5 * GB) as u64, "a refused change saves nothing");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn a_running_agent_picks_up_a_changed_policy_once() {
+        let path = state_file("reread");
+        let (first, seen) = reread_owner_policy(&path, None).expect("first read");
+        assert_eq!(first.memory_cap_bytes, 1_000_000_000);
+        assert!(reread_owner_policy(&path, seen).is_none(), "unchanged file: nothing new");
+        std::thread::sleep(Duration::from_millis(20));
+        policy_cmd(path.clone(), Some(3.0), None, Some(true)).unwrap();
+        let (next, _) = reread_owner_policy(&path, seen).expect("changed file is read again");
+        assert_eq!(next.memory_cap_bytes, (3.0 * GB) as u64);
+        assert!(next.paused);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }

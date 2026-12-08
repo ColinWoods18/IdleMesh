@@ -75,6 +75,7 @@ one code can be followed across components and counted in metrics.
 
 | Code | HTTP | Retry | Meaning |
 |---|---|---|---|
+| `BATTERY_LOW` | — | yes | Agent: the battery is running out fast (empty within about 10 minutes at the current drain), so the node hands off its replies and stops contributing until it is plugged in (D-43). |
 | `ENDPOINT_REFUSED` | — | no | A non-loopback llama.cpp worker would be used without the tunnel, so it was refused. |
 | `MEMORY_CAP_EXCEEDED` | — | no | Agent: the worker used more memory than the owner's cap and was killed. It stays stopped until the cap is raised. |
 | `NO_ENDPOINT` | — | no | No llama.cpp endpoint is configured for a node in the placement. |

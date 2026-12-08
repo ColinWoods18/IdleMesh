@@ -135,7 +135,8 @@ def test_heartbeat_carries_governor_settings_and_stores_the_level(client, group)
     alice, gid = group["alice"], group["group"]["group_id"]
     dev = _device(client, alice)
     reply = _beat(client, dev, contribution={"level": 0.42, "reason": "idle_ramp"}, log_level="info")
-    assert set(reply["contribution"]) == {"idle_after_s", "ramp_s", "yield_level", "max_cpu_fraction", "windows"}
+    assert set(reply["contribution"]) == {"idle_after_s", "ramp_s", "yield_level", "max_cpu_fraction", "windows",
+                                           "battery_handoff_s"}
     from idlemesh_coord.api import app as _  # noqa: F401 - the app module is what stores capabilities
     caps = json.loads(client.app.state.store.one("SELECT capabilities FROM devices WHERE id = ?",
                                                  (dev["device_id"],))["capabilities"])

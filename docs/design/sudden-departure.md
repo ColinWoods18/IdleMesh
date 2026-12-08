@@ -1,7 +1,8 @@
 # Sudden departures: a node powered off mid-reply (S9 proposal)
 
-Status: **proposal for Colin's review** (2026-12-08). Nothing below is built yet except the measuring tool
-(`deploy/sim/poweroff.py`). Proposed decision: D-43.
+Status: **reviewed by Colin (2026-12-08); being built on branch `sudden-departure`.** Decision D-43. Colin's
+answers to the three questions are under "Decided" at the end. Part D (operating system notices) is built with
+the Windows work that follows.
 
 ## The requirement
 
@@ -128,6 +129,43 @@ likely to be switched off soon.
 Sending long replies to nodes likely to stay idle, and draining nodes likely to leave a few minutes early,
 need real idle data from campus machines. Left for later.
 
+## As built (branch `sudden-departure`)
+
+| Part | Where | Notes |
+|---|---|---|
+| A. Stall watchdog | `scheduler.py` (`_consume`, `Served.stall_limit`), `api/liveness.py` | Tokens are read with a deadline; on silence the scheduler calls the watchdog, which probes every remote node of the deployment (`TunnelManager.alive`: one TLS handshake, which the agent's own process must answer). A deployment being probed takes no new work (`Served.suspect`). A cancel now acts at once, mid-silence. |
+| A. Lost node | `liveness.device_gone` | Every deployment on the node goes out of service (`departures` kind `lost`, reason "did not answer a probe"); placement leaves the node out until its next heartbeat (`app.state.lost_devices`). |
+| A. Late heartbeats | `liveness.maybe_probe_late` | From the liveness monitor: a node serving work whose heartbeat is 7.5 s late is probed. |
+| A. Keepalive | `transport.keepalive` | On the coordinator's side of every tunnel connection: idle 2 s, interval 1 s, 3 probes. |
+| B. Copies kept | `fleet._keep_copies`, table `kept_copies` | The copies deployed, raised to `min_copies` of the fleet window in force. A loss brings the fleet pass forward (`fleet.soon`). Replicas are restored on another eligible node; splits get a standby (or, with none left, a new split). A restore with no room retries after 30 s, doubling up to 10 minutes, and at once when a lost node sends a heartbeat again (`fleet.retry_now`). Extra copies are released when idle after `fleet_scale_down_s`. |
+| B. `recovering` event | `scheduler._execute` | Sent the moment a reply starts moving, before another copy is found. |
+| C. Leaving for power | `agent/src/leaving.rs`, `yielding.py` | The agent keeps its worker up to `battery_handoff_s` (15 s, at most 20; sent with the governor settings), reporting contribution reason `leaving`; the coordinator moves every reply at once and releases the deployment. A battery with under about 10 minutes left at its current drain counts as low (`BATTERY_LOW`). |
+| E. The owner first | `yielding.decide` | A reply moves whenever another deployment of the model has room. |
+| D. Operating system notices | `agent/src/os_notice.rs`, heartbeat handler | Windows: a hidden window gets `WM_QUERYENDSESSION` (shutdown, restart, log-off) and `PBT_APMSUSPEND` (sleep), and holds Windows for up to 1.5 s while the agent sends one heartbeat (1 s timeout) with `leaving_for` `shutdown`, `sleep` or `logoff`; then the worker stops. The agent stopping (Ctrl-C, SIGTERM: systemd's shutdown on Linux) sends `stopped` the same way. The coordinator treats the node as lost at once (`liveness.device_gone`); its next heartbeat brings it back. Checked live on Windows (`scripts/os_notice_check.py`, the agent built for Windows): the deployment was out of service 0.23 s after a shutdown notice and 0.11 s after a sleep notice, against the 15 s heartbeat timeout. macOS and Linux sleep notices: not yet. |
+
+Bugs found while measuring (below) are fixed too: a replica stopped by its memory cap fails at once
+(`MEMORY_CAP_EXCEEDED`); placement counts a replica's token table (`ModelSpec.embed_bytes`): the 0.5B replica is
+now planned at 787 MB against 788 MB measured; owners change their cap with `idlemesh-agent policy --cap-gb`,
+and a running agent applies it at its next heartbeat. Two more found in the runs below are fixed too (bugs 5 and 6).
+
+### Measured after the build (simulated fleet, 2026-12-08)
+
+| Case | Before | After |
+|---|---|---|
+| 2 replicas, power cut mid-reply | 11.0 s pause | **3.2 s** pause (noticed after 2.8 s); completed, nothing repeated, next request fine |
+| Lost copy restored | never | 62 s at first, waiting for the cut node: the only other node with room. With the retry when the node is back: **12.1 s** |
+| 2 replicas, freeze | 13.7 s pause | **3.4 s** pause (noticed after 3.0 s); completed, nothing repeated; copy back after 12.1 s |
+| 2 replicas, kill | 0.6 s pause | 1.0 s pause (noticed after 0.5 s); completed; copy back after 42.4 s (the killed node boots and loads the model from cold, as after a real reboot) |
+| Split with a standby (lab-a-1 + coordinator's machine; standby on lab-a-2), cut | no standby could be tested | completed, nothing repeated, **3.2 s** pause; next request fine. The new standby took 72 s: its first load crashed (bug 6), then waited out the 30 s retry. With bug 6 fixed: **3.1 s** pause, completed, new standby ready after **12.0 s** |
+| Split, no other copy (lab-a-1 + lab-a-2), cut | failed after 34 s; the re-plan crashed the coordinator's machine | **failed in under 0.5 s** (WORKER_LOST), nothing crashed, the next request refused at once (MODEL_UNAVAILABLE); the split was back 14.1 s later |
+
+Each case ran once, not five times (results in `experiments/llamacpp-feasibility/results/sim-poweroff-*-20261208T22*` and
+`T23*`). Memory on this machine was too tight for repeats: the fleet ran with 2 or 3 nodes under a 4.5 GB limit on
+Docker's VM. Still to run: the slowed-node check and the repeats.
+
+Stage memory of a split, measured against the plan (bug 2): layers 0-8 planned at 229 MB, peaked at 175 MB; layers
+9-23 with the output layer planned at 481 MB, peaked at 419 MB. Placement no longer under-counts.
+
 ## How we will know it works (acceptance, on the simulated fleet)
 
 Run `deploy/sim/poweroff.py` five times for each mode:
@@ -146,18 +184,37 @@ dropping. These wait for the real machines.
 
 ## Other bugs found while measuring
 
-1. **A replica stopped by its node's memory cap leaves the deployment "loading" for up to 6 hours**
+1. *(Fixed.)* **A replica stopped by its node's memory cap leaves the deployment "loading" for up to 6 hours**
    (`prefetch_timeout_s`): the coordinator never fails it. The agent reports the stop; the coordinator should
    fail the load at once with the reason.
-2. **Placement under-counts memory.** The 0.5B replica needs about 788 MB, but placement put it on nodes
+2. *(Fixed.)* **Placement under-counts memory.** The 0.5B replica needs about 788 MB, but placement put it on nodes
    capped at 750 MB. A split put 183 MB of layers on a node capped at 300 MB, and the worker crashed
-   (`std::bad_alloc`). Same cause as part B's "safe re-plans".
-3. **An owner cannot change the memory cap after enrollment.** It is kept in the agent's state file, and the
+   (`std::bad_alloc`). The replica part was the token table; the split crash was bug 6.
+3. *(Fixed: `idlemesh-agent policy`.)* **An owner cannot change the memory cap after enrollment.** It is kept in the agent's state file, and the
    agent has no command to change it (`node.yaml` is read only at enrollment). The simulated fleet works around
    this in its entrypoint; real owners need a setting.
-4. `pilot deploy` labels a replica's only node "the coordinator's own machine" (display only).
+4. *(Fixed.)* `pilot deploy` labels a replica's only node "the coordinator's own machine" (display only).
+5. *(Fixed.)* **A node stopped at its memory cap stayed out of service until its owner raised the cap.** After a cap
+   kill the agent would not restart its worker below the size it had reached, even when the coordinator then took
+   the work away: an empty stage is tiny. Seen when an owner lowered a cap under a running model. The agent now lifts
+   the block when its assignment changes (`Worker::new_assignment`); the node was back about 10 s after the kill
+   and the coordinator re-planned the model around it.
+6. *(Fixed.)* **The agent's hard memory limit was stricter than the cap.** On Linux it is `RLIMIT_DATA`, which counts
+   memory reserved, not used: an rpc-server holding a 289 MB stage reserved 446 MB and used 328 MB, against a
+   450 MB cap. A third load in the same process went over and the worker aborted (`std::bad_alloc`), so the
+   standby's first restore failed. With the fix the same stage reserved 450.6 MB and loaded. The OS limit now sits a quarter above the cap (`worker::os_limit_bytes`); the
+   watchdog still holds memory in use to the cap. Windows' job limit counts committed memory and gets the same margin.
 
-## Questions for Colin
+## Decided (Colin, 2026-12-08)
+
+1. **Two copies only in busy waking hours.** One copy is enough overnight and after hours. The busy hours are
+   fleet windows in the site config for now; the software learns each node's behaviour over time and will set
+   them later. So `min_copies` is a window setting: 2 in the daytime window, 1 otherwise.
+2. **About 2 to 3 s before giving up on a silent node** (1.5 s of silence, then a probe of 500 ms, two tries),
+   adjustable in the site config if it causes trouble.
+3. **A laptop unplugged when it may not serve on battery keeps its worker running for at most 10 to 20 s** while
+   its replies move: `battery_handoff_s`, 15 s by default, never more than 20.
+## The questions as asked
 
 1. **Two copies of each model in use by default** (`fleet.min_copies: 2`): this halves how many different models
    a small fleet can serve at once. Is that the right trade-off, or should the second copy only be kept in busy

@@ -94,7 +94,7 @@ async def deploy_split(app, group_id: str, model_name: str, request: dict, stand
         exclude |= {st["device_id"] for s in g.serving_model(model_name) for st in s.placement.get("stages", [])}
     local = getattr(app.state.runtime, "local_device", None)
     profiles = [p for p in _profiles(store, group_id, settings, app.state.path_rtt, netprobe.figures(app),
-                                     _availability(app)) if p.device_id not in exclude]
+                                     _availability(app), app.state.lost_devices) if p.device_id not in exclude]
     policy = PlacementPolicy(backend_digest=app.state.runtime.backend_digest, require_all=False, local_device=local,
                              active_sequences=settings.active_generations)
     explanation = plan(profiles, model, policy)

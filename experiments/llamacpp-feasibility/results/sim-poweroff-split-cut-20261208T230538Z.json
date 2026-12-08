@@ -1,0 +1,113 @@
+{
+  "test": "sudden-departure",
+  "utc": "20261208T230538Z",
+  "mode": "cut",
+  "route": "split",
+  "nodes": [
+    "lab-a-2",
+    "lab-a-1"
+  ],
+  "taken": "lab-a-1",
+  "error": null,
+  "summary": {
+    "status": "failed",
+    "error_code": "WORKER_LOST",
+    "tokens": 20,
+    "tokens_before": 15,
+    "down_at_s": 1.014,
+    "down_took_s": 0.428,
+    "stall_s": 0.048,
+    "noticed_after_s": null,
+    "recovering_after_s": 2.746,
+    "recoveries": [],
+    "repeated_numbers": 0,
+    "max_gap_s": 0.048,
+    "total_s": 1.232,
+    "coordinator_ok": false,
+    "next_request": {
+      "status": "refused",
+      "error_code": "MODEL_UNAVAILABLE"
+    },
+    "deployment_after": "unavailable",
+    "head_llama_server_after": [],
+    "copies_before": 1,
+    "copies_restored_after_s": 14.1
+  },
+  "events": [
+    {
+      "t": 0.006,
+      "type": "queued",
+      "position": 1
+    },
+    {
+      "t": 0.006,
+      "type": "started",
+      "deployment_id": "dep_d1e13aeecdc67b5b",
+      "attempt": 1,
+      "route": "split",
+      "route_reason": "restore: keeping 2 copies (window busy-waking-hours)",
+      "nodes": [
+        "dev_5bc9389eb5aeaf9e",
+        "dev_74de05d5e2596fea"
+      ],
+      "partition_map": [
+        {
+          "device_id": "dev_5bc9389eb5aeaf9e",
+          "layers": [
+            0,
+            9
+          ],
+          "model_mib": 136.07,
+          "expected_mib": 136.07
+        },
+        {
+          "device_id": "dev_74de05d5e2596fea",
+          "layers": [
+            9,
+            24
+          ],
+          "model_mib": 364.73,
+          "expected_mib": 364.73
+        }
+      ]
+    },
+    {
+      "t": 3.76,
+      "type": "recovering",
+      "kind": "lost",
+      "from_deployment": "dep_d1e13aeecdc67b5b",
+      "streamed_tokens": 20,
+      "wait_s": 20
+    },
+    {
+      "t": 3.76,
+      "type": "failed",
+      "code": "WORKER_LOST",
+      "message": "A required device became unavailable and no other deployment could take the request over.",
+      "retryable": true
+    }
+  ],
+  "token_times": [
+    0.428,
+    0.473,
+    0.516,
+    0.559,
+    0.605,
+    0.649,
+    0.693,
+    0.734,
+    0.774,
+    0.814,
+    0.853,
+    0.891,
+    0.931,
+    0.973,
+    1.013,
+    1.056,
+    1.102,
+    1.146,
+    1.194,
+    1.232
+  ],
+  "answer": "1 2 3 4 5 6 7 8 9 10"
+}

@@ -115,7 +115,7 @@ def spec_from_gguf(name: str, meta: dict, tensors: list, max_context_tokens: int
         layers=layers, bytes_per_layer=round(sum(per_block) / layers), kv_bytes_per_token_per_layer=kv,
         runtime_overhead_bytes=max(64 * MIB, round(0.05 * weights)),
         max_context_tokens=min(max_context_tokens, int(meta.get(f"{arch}.context_length") or max_context_tokens)),
-        synthetic=False, head_bytes=head or embd, embedding_length=width, vocab_size=int(vocab))
+        synthetic=False, head_bytes=head or embd, embed_bytes=embd, embedding_length=width, vocab_size=int(vocab))
 
 
 def declared_license(meta: dict) -> str | None:

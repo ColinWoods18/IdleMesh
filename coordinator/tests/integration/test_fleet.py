@@ -128,7 +128,7 @@ def test_overnight_the_fleet_keeps_more_nodes_active(client, group, app, own_mod
     app.state.fleet["clock"] = lambda: datetime(2026, 12, 2, 23, 30)
     _deploy(alice, gid)
     _settle(client, app, nodes)
-    assert fleet.bounds(app) == {"min": 3, "max": 3, "warm_standbys": 0, "window": "overnight"}
+    assert fleet.bounds(app) == {"min": 3, "max": 3, "warm_standbys": 0, "window": "overnight", "min_copies": 1}
     assert len(_pass(app)) == 2  # no demand, but the overnight minimum is three nodes
     _settle(client, app, nodes)
     assert len(_ready(app, gid)) == 3

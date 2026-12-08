@@ -251,6 +251,8 @@ def cmd_deploy(a) -> None:
         body["replicas"] = a.replicas
     else:
         body |= {"require_all": not a.allow_subset, "prefetch": not a.no_prefetch}
+    if a.standby:
+        body["standby"] = True
     r = c.post(f"/api/v1/groups/{gid}/deployment", json=body)
     body = check(r)
     print(f"deployment {body['deployment_id']}: {body['state']}")
@@ -382,6 +384,8 @@ def main() -> None:
     d.add_argument("--route", choices=["split", "replica", "auto"], default="split",
                    help="split (the pilot's default), whole-model replicas on nodes (S7.1), or let the router choose")
     d.add_argument("--replicas", type=int, default=1, help="with --route replica: how many nodes get a copy")
+    d.add_argument("--standby", action="store_true",
+                   help="with --route split: also load a standby split on other nodes (S8.4)")
     sub.add_parser("status")
     sub.add_parser("network")
     bt = sub.add_parser("bandwidth-test")

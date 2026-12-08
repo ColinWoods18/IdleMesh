@@ -1,16 +1,18 @@
 """Yield, don't leave (S8.2): when a node's owner comes back, the node gets no new work, a reply it is generating
-moves if that is faster than finishing slowly, and once drained the node's deployment is released."""
+moves whenever another deployment has room (D-43: the owner first), and once drained the node's deployment is
+released. A node leaving for power (D-43) is handled the same way, within its handoff time."""
 import time
 
 from test_replicas import MODEL, _events, _nodes, _serve, app, own_model, tunnels  # noqa: F401 - fixtures
 
 
-def _owner(client, dev, back: bool, deployment_id: str):
+def _owner(client, dev, back: bool, deployment_id: str, contribution: dict | None = None):
     """A heartbeat from a node serving its replica, with the owner at the keyboard or not."""
     worker = {"state": "running", "endpoint": f"192.0.2.{dev['n']}:50443", "rss_bytes": 1, "peak_rss_bytes": 1,
               "cap_kills": 0, "transport": "mtls", "mode": "replica", "deployment_id": deployment_id,
               "can_replica": True}
-    contribution = {"level": 0.02, "reason": "user_activity"} if back else {"level": 1.0, "reason": "idle_ramp"}
+    contribution = contribution or ({"level": 0.02, "reason": "user_activity"} if back
+                                    else {"level": 1.0, "reason": "idle_ramp"})
     r = client.post(f"/api/v1/devices/{dev['device_id']}/heartbeat",
                     json={"capabilities": dev["capabilities"], "worker": worker, "contribution": contribution,
                           "replica": {"deployment_id": deployment_id, "state": "ready"}},
@@ -97,3 +99,20 @@ def test_if_the_owner_leaves_before_the_release_the_node_keeps_serving(client, g
     assert _events(alice, rid)[-1]["type"] == "completed"
     time.sleep(1.5)  # a liveness pass or two
     assert deps[0] in g.deployments
+
+
+def test_a_node_leaving_for_power_hands_off_at_once_and_is_released(client, group, app, own_model, tunnels):
+    """Unplugged, and not allowed to serve on battery (D-43): the agent keeps its worker up to battery_handoff_s and
+    reports `leaving`; every reply moves at once, even one that would finish sooner where it is."""
+    alice, gid, nodes, deps = _setup(client, group, app, 2)
+    g = app.state.scheduler.group(gid)
+    rid = _ask(alice, tokens=6)  # short: finishing here would be quicker than moving
+    assert _until(lambda: rid in g.serving)
+    i = deps.index(g.serving[rid])
+    _owner(client, nodes[i], True, deps[i], contribution={"level": 1.0, "reason": "leaving", "leaving_s": 15})
+    events = _events(alice, rid)
+    moved = next(e for e in events if e["type"] == "recovered")["payload"]
+    assert moved["kind"] == "handoff" and moved["to_deployment"] == deps[1 - i] and events[-1]["type"] == "completed"
+    assert _until(lambda: deps[i] not in g.deployments)
+    assert app.state.store.one("SELECT kind FROM departures WHERE deployment_id = ?", (deps[i],))["kind"] == "yield"
+    assert app.state.settings.battery_handoff_s == 15  # sent to agents with the governor settings

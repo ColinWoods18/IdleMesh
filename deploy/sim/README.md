@@ -112,17 +112,51 @@ back. A whole-model replica needs about 0.8 GB, so keep `cap_gb` at 0.9 on the n
 ## Stop
 
 ```bash
-python deploy/sim/sim.py down             # stop; enrollments and the database are kept; Docker's VM too
-python deploy/sim/sim.py down --release   # stop Docker's VM even if other projects' containers are running
-python deploy/sim/sim.py down --wipe      # also delete the database, enrollments and node disks
+python deploy/sim/sim.py down               # stop, and delete everything the run wrote
+python deploy/sim/sim.py down --keep-data   # keep node disks, database and enrollments for the next `up`
+python deploy/sim/sim.py down --release     # stop Docker's VM even if other projects' containers are running
+python deploy/sim/sim.py clean              # down, plus the fleet's images, build cache and agent test volumes
 ```
 
-`down` gives the laptop its memory back: once the fleet is down it stops Docker Desktop's VM, so `vmmemWSL`
-exits. Start Docker Desktop again before the next `up`. Containers with a restart policy from other projects start
-again with Docker.
+`down` deletes what the run wrote: the containers, every node's disk (its enrollment and its copy of the model),
+the coordinator's database, and the enrollments and session in `deploy/sim/.data`. The next `up` enrolls afresh.
+It also gives the laptop its memory back: once the fleet is down it stops Docker Desktop's VM, so `vmmemWSL`
+exits, unless other projects' containers are running. Start Docker Desktop again before the next `up`.
 
-Nothing starts at boot (D-21). Images (`idlemesh-sim/*`) and the model in `deploy/sim/.data/models` stay
-until you delete them.
+Nothing starts at boot (D-21). The images (`idlemesh-sim/*`, about 0.4 GB) and the model in
+`deploy/sim/.data/models` stay until `clean`.
+
+## Memory guard
+
+Most of what `vmmemWSL` holds during a build or a run is Linux's file cache, which the VM gives back to Windows
+only when idle (2026-12-08: 5.5 GB during a build, of which the build itself was capped at 2 GB). Every build runs
+under a guard that hands the cache back every 15 s and stops the build if `vmmemWSL` stays over 4.5 GB, other
+projects' containers included. Run the same guard beside tests on a running fleet; it takes the fleet down if
+memory stays over the limit, and returns once the fleet is down:
+
+```bash
+python deploy/sim/sim.py guard            # --limit-gb 4.5 by default
+```
+
+The power-off tests use a smaller fleet, `fleet-poweroff.yaml` (3.35 GB of limits, no `wifi-1`).
+
+## Disk
+
+Docker keeps everything in one disk file (`%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`) that only grows:
+deleting images frees space inside it, not on Windows. On 2026-12-08 it reached 237 GB, filled C:, and Docker's VM
+died mid-run. So:
+
+- `up` and every build refuse to start with less than 20 GB free.
+- Builds run in a builder of the fleet's own (`idlemesh-sim-builder`, 2 GB memory limit), whose cache is trimmed
+  to 6 GB after every build; the images a rebuild replaces are deleted; other projects' build cache is never
+  touched.
+- `down` deletes the run's data; `clean` deletes the rest.
+
+To give space inside the file back to Windows: quit Docker Desktop (`docker desktop stop --force`), run
+`wsl --shutdown`, then in an administrator PowerShell run `diskpart` and enter
+`select vdisk file="%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx"` and `compact vdisk`. Do not use
+`attach vdisk`: it leaves the file attached to Windows and Docker cannot start until it is detached
+(`Dismount-DiskImage`, as administrator).
 
 ## Sizing
 

@@ -27,7 +27,8 @@ CATALOG: dict[str, ModelSpec] = {
         name="qwen2.5-0.5b-q8", revision="Qwen/Qwen2.5-0.5B-Instruct-GGUF@q8_0", fmt="gguf", model_class="dense",
         total_params_b=0.63, active_params_b=0.63, layers=24, bytes_per_layer=int(15.12 * MIB),
         kv_bytes_per_token_per_layer=512, runtime_overhead_bytes=64 * MIB, max_context_tokens=4096,
-        synthetic=False, head_bytes=int(137.94 * MIB), embedding_length=896, vocab_size=151936),
+        synthetic=False, head_bytes=int(137.94 * MIB), embed_bytes=int(137.94 * MIB), embedding_length=896,
+        vocab_size=151936),
 }
 
 # Real model files, pinned by hash (FR 11, FR 12).

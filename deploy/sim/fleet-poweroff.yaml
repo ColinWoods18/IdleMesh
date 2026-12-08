@@ -1,0 +1,21 @@
+# The fleet for the power-off tests (deploy/sim/poweroff.py, docs/design/sudden-departure.md): fleet.yaml without
+# wifi-1, which only the network checks need. 3.35 GB of limits with the coordinator, so Docker's VM stays near
+# 4 GB with other projects' containers running too (the memory guard stops the work above 4.5 GB).
+#
+#   python deploy/sim/sim.py --fleet deploy/sim/fleet-poweroff.yaml up
+#   python deploy/sim/poweroff.py --fleet deploy/sim/fleet-poweroff.yaml --mode cut
+
+coordinator_port: 18765
+memory_budget_gb: 3.4
+coordinator_memory_gb: 0.75        # the coordinator, plus a split's head llama-server
+
+subnets:
+  lab-a: 10.201.1.0/24
+
+# The coordinator's own machine (D-42): holds the output layer of a split.
+coordinator_host: {name: coord-host, cpus: 1, memory_gb: 0.6, cap_gb: 0.45}
+
+# Two wired nodes, each able to hold a whole-model replica of the 0.5B model (about 0.8 GB).
+nodes:
+  - {name: lab-a-1, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.9, netem: "delay 0.3ms rate 1000mbit"}
+  - {name: lab-a-2, subnet: lab-a, cpus: 1, memory_gb: 1.0, cap_gb: 0.9, netem: "delay 0.3ms rate 1000mbit"}

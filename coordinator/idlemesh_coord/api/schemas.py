@@ -180,13 +180,20 @@ class EnrollIn(Strict):
     consent: Consent | None = None
 
 
-LevelReason = Literal["idle_ramp", "time_window", "policy", "user_activity", "local_load", "power"]
+LevelReason = Literal["idle_ramp", "time_window", "policy", "user_activity", "local_load", "power", "leaving"]
+LeavingFor = Literal["power", "shutdown", "sleep", "logoff", "stopped"]
+OS_NOTICES = ("shutdown", "sleep", "logoff", "stopped")  # the node goes now, not after a handoff
 
 
 class Contribution(Strict):
-    """The contribution governor's current level (S4.9, D-12)."""
+    """The contribution governor's current level (S4.9, D-12). `leaving`: the node must stop and keeps serving at
+    most `leaving_s` more seconds while its replies move (D-43). `leaving_for` says why: `power` (its power policy,
+    a handoff of up to 20 s) or a notice from its operating system (`shutdown`, `sleep`, `logoff`) or its agent stopping (`stopped`):
+    it stops now."""
     level: float = Field(ge=0, le=1)
     reason: LevelReason
+    leaving_s: float | None = Field(default=None, ge=0, le=60)
+    leaving_for: LeavingFor | None = None
 
 
 LogLevel = Literal["error", "warn", "info", "debug", "trace"]

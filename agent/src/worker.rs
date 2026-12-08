@@ -105,9 +105,21 @@ pub struct OsLimit {
     _job: win_job::Job,
 }
 
-/// Start `cmd` under a hard OS memory limit of `cap_bytes` where the platform has one. Returns the child and
-/// whether a limit applies (None: no OS limit on this platform, or it failed; the watchdog still enforces the cap).
+/// The OS backstop for a cap of `cap_bytes`: a quarter above it. The OS limits count memory the worker has
+/// reserved (Linux RLIMIT_DATA: private writable mappings; Windows: committed memory), which runs ahead of the
+/// memory it uses: an rpc-server holding a 0.29 GB stage reserved 446 MB and used 328 MB. A limit at the cap
+/// itself made the real cap lower than the owner's and the planner's, and aborted a stage that fit (D-43). The
+/// watchdog enforces the cap on memory in use; the backstop stops a runaway between its checks.
+pub fn os_limit_bytes(cap_bytes: u64) -> u64 {
+    cap_bytes.saturating_add(cap_bytes / 4)
+}
+
+/// Start `cmd` under a hard OS memory limit (`os_limit_bytes` of `cap_bytes`) where the platform has one. Returns
+/// the child and whether a limit applies (None: no OS limit on this platform, or it failed; the watchdog still
+/// enforces the cap).
 pub fn spawn_limited(mut cmd: Command, cap_bytes: u64) -> std::io::Result<(Child, Option<OsLimit>)> {
+    #[cfg(any(windows, target_os = "linux"))]
+    let cap_bytes = os_limit_bytes(cap_bytes);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -200,7 +212,8 @@ pub struct Worker {
     /// Times the worker exited on its own (crashed); each is followed by a restart when contribution allows.
     pub restarts: u32,
     pub last_stop: Option<String>,
-    /// After a cap kill, stay stopped until the owner raises the cap above what the worker needed.
+    /// After a cap kill, stay stopped until the owner raises the cap above what the worker needed, or the
+    /// coordinator changes the assignment (the work that outgrew the cap is gone).
     blocked_below: Option<u64>,
     /// The most recent worker output lines (stdout and stderr), for exit reports.
     tail: Arc<Mutex<VecDeque<String>>>,
@@ -330,6 +343,15 @@ impl Worker {
         self.mode = mode;
         self.restart_after = None;
         self.backoff = BACKOFF_MIN;
+    }
+
+    /// The coordinator changed this node's assignment. A block from an earlier cap kill was about the work that
+    /// outgrew the cap; that work is gone, so the worker may start again (an empty stage is small). Without this a
+    /// node killed at its cap stayed out of service until its owner raised the cap.
+    pub fn new_assignment(&mut self) {
+        if self.blocked_below.take().is_some() {
+            info!("worker may start again: the assignment that outgrew the memory cap has changed");
+        }
     }
 
     /// Throttle the worker at run time from now on (S7.8): duty cycling below `throttle::DUTY_BELOW`, and its CPU
@@ -588,6 +610,25 @@ mod tests {
     fn kills_above_cap_even_when_allowed() {
         assert!(matches!(decide(true, true, Some(101), 100), Decision::Kill(_)));
         assert_eq!(decide(true, true, Some(100), 100), Decision::Keep);
+    }
+
+    #[test]
+    fn a_new_assignment_lifts_the_block_from_a_cap_kill() {
+        let cfg = WorkerConfig { bin: PathBuf::from("/no/such/idlemesh-worker"), host: "127.0.0.1".into(), port: 1,
+                                 threads: 1, advertise: "127.0.0.1:1".into(), transport: "plaintext", cache_dir: None };
+        let mut w = Worker::new(cfg);
+        w.blocked_below = Some(587_000_000); // killed at 587 MB with a 550 MB cap
+        assert_eq!(w.tick(true, 550_000_000), Change::None, "blocked: no start below what it needed");
+        w.new_assignment();
+        // It tries to start now (and fails only because the binary does not exist here).
+        assert_eq!(w.tick(true, 550_000_000), Change::Failed);
+    }
+
+    #[test]
+    fn the_os_backstop_sits_a_quarter_above_the_cap() {
+        assert_eq!(os_limit_bytes(450_000_000), 562_500_000); // coord-host's stage reserved 446 MB under 450
+        assert_eq!(os_limit_bytes(64 << 20), 80 << 20);
+        assert_eq!(os_limit_bytes(u64::MAX), u64::MAX);
     }
 
     #[test]

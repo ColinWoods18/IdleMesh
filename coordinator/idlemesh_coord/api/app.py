@@ -30,13 +30,16 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, compat, federation, fleet, diagnostics, errors, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, compat, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
-                      HeartbeatIn, InviteIn, LoginIn, PolicyPatch, RecoverIn, RedeemIn, RequestIn, TelemetryBatchIn)
+                      HeartbeatIn, InviteIn, LoginIn, OS_NOTICES, PolicyPatch, RecoverIn, RedeemIn, RequestIn,
+                      TelemetryBatchIn)
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+_GOING = {"shutdown": "its operating system is shutting down", "sleep": "its operating system is going to sleep",
+          "logoff": "its owner is logging off", "stopped": "its agent is stopping"}
 
 log = logging.getLogger("idlemesh_coord.api")
 access_log = logging.getLogger("idlemesh_coord.access")
@@ -60,6 +63,9 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     async def lifespan(app: FastAPI):
         app.state.scheduler = Scheduler(app.state.store, runtime, settings, app.state.replica_runtime)
         app.state.scheduler.start()
+        # A silent reply has its nodes probed, and a node that does not answer is lost at once (D-43).
+        app.state.scheduler.watchdog = lambda gid, served, silent_s: liveness.check_deployment(app, gid, served,
+                                                                                              silent_s)
         from ..federation import PeerRuntime
         app.state.scheduler.peer_runtime = PeerRuntime(app)
         _restore_deployments(app)
@@ -89,6 +95,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.path_rtt = {}  # device_id -> (mean ms through the worker tunnel, monotonic time measured)
     netprobe.init(app)  # bandwidth tests through node tunnels (S5.2)
     replicas.init(app)  # whole-model replicas on nodes (S7.1)
+    liveness.init(app)  # nodes gone without a word (D-43)
     models.init(app)    # a group's own models (S7.5)
     app.state.passwords = Passwords(settings.argon2_fast)
     app.state.node_keys = telemetry.NodeKeys(os.path.dirname(os.path.abspath(settings.db_path)),
@@ -308,6 +315,10 @@ async def _liveness_monitor(app) -> None:
                 pending = app.state.prefetch.pop(gid, None)
                 if pending:
                     _fail_deployment(store, gid, pending["deployment_id"], "PREFETCH_ERROR", str(e)[:200])
+        try:  # nodes serving work whose heartbeat is late are probed now, not at the timeout (D-43)
+            liveness.maybe_probe_late(app)
+        except Exception:  # noqa: BLE001 - never let probes stop the liveness monitor
+            log.exception("cannot probe late nodes", extra={"error_code": "INTERNAL"})
         try:
             await replicas.advance(app)  # replicas whose node now serves them (S7.1)
             await yielding.advance(app)  # deployments drained after their node yielded (S8.2)
@@ -367,6 +378,8 @@ async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str, 
     if served and served.route == "split" and kind != "yield":
         sched.group(group_id).reloading.discard(served.model)
         standby.on_loss(app, group_id, served, reason)
+    if served and kind not in ("scale_down", "yield"):
+        fleet.soon(app)  # restore the copy soon (D-43), not at the next regular pass
 
 
 def _fail_deployment(store: Store, group_id: str, dep_id: str, code: str, detail: str | None = None) -> None:
@@ -504,15 +517,18 @@ def _planning_rtt(path_rtt: dict | None, device_id: str, heartbeat_rtt: float) -
 
 
 def _profiles(store: Store, group_id: str, settings: Settings, path_rtt: dict | None = None,
-              links: dict | None = None, availability=None) -> list[DeviceProfile]:
+              links: dict | None = None, availability=None, lost: dict | None = None) -> list[DeviceProfile]:
     """Placement inputs per device. `links` is {device_id: (mbps, source)} from bandwidth tests (S5.3).
-    `availability(device_id, node_state)` returns the predictor's (term, estimate) for a device (S6.3)."""
+    `availability(device_id, node_state)` returns the predictor's (term, estimate) for a device (S6.3). `lost`
+    is liveness's devices that failed a probe (D-43): not ready until they send a heartbeat again."""
     out = []
     for d in store.all("SELECT * FROM devices WHERE group_id = ?", (group_id,)):
         cap, pol = json.loads(d["capabilities"]), json.loads(d["policy"])
         fresh = bool(d["last_seen"]) and (now() - parse(d["last_seen"])).total_seconds() <= settings.heartbeat_unassign_s
         worker = cap.get("worker")
         reason = None if fresh else "device not ready (no valid heartbeat)"
+        if fresh and lost and liveness.is_lost(lost, d["id"], d["last_seen"]):
+            reason = "device did not answer a probe (D-43); waiting for its next heartbeat"
         if fresh and worker and worker["state"] != "running":
             reason = f"inference worker stopped: {worker.get('last_stop_reason') or 'not started'}"
         bandwidth, source = cap["mem_bandwidth_gbps"], "reported"
@@ -812,7 +828,7 @@ def register(app: FastAPI) -> None:
         if body.telemetry:
             caps["telemetry"] = body.telemetry.model_dump()
         if body.contribution:
-            caps["contribution"] = body.contribution.model_dump()
+            caps["contribution"] = body.contribution.model_dump(exclude_none=True)
         yielding.observe(request.app, device_id, caps.get("contribution"))  # S8.2: the owner is back, or left
         if body.log_level:
             caps["log_level"] = body.log_level
@@ -820,9 +836,18 @@ def register(app: FastAPI) -> None:
         if body.consent and consent != d["consent"]:
             obs.log(log, logging.INFO, "consent changed", idle_data=body.consent.idle_data,
                     diagnostics=body.consent.diagnostics, policy_version=body.consent.policy_version)
+        # A heartbeat is proof of life: a lost node is back (last_seen is kept to the second, too coarse to tell).
+        was_lost = request.app.state.lost_devices.pop(device_id, None) is not None
         with S(request).tx() as c:
             c.execute("UPDATE devices SET capabilities = ?, policy = ?, last_seen = ?, consent = ? WHERE id = ?",
                       (json.dumps(caps), json.dumps(policy), iso(now()), consent, device_id))
+        if was_lost:
+            fleet.retry_now(request.app)  # back after being lost: a restore waiting for room may have it now
+        if body.contribution and body.contribution.leaving_for in OS_NOTICES:
+            # Its operating system is shutting down, sleeping or logging off, or its agent is stopping (D-43 part
+            # D): it stops within a second or two, so it is gone now, as if it had failed a probe. Its next
+            # heartbeat brings it back.
+            await liveness.device_gone(request.app, device_id, _GOING[body.contribution.leaving_for])
         if telemetry.has_consent(json.loads(consent) if consent else None, {"net_edge"}):
             # The node's network and RTT to this coordinator (S5.1): diagnostics, recorded only on change.
             await run_in_threadpool(
@@ -854,7 +879,8 @@ def register(app: FastAPI) -> None:
                 # Contribution governor settings (S4.9): the agent applies them locally, under its owner's ceiling.
                 "contribution": {"idle_after_s": settings.idle_after_s, "ramp_s": settings.ramp_s,
                                  "yield_level": settings.yield_level, "max_cpu_fraction": settings.max_cpu_fraction,
-                                 "windows": settings.contribution_windows},
+                                 "windows": settings.contribution_windows,
+                                 "battery_handoff_s": settings.battery_handoff_s},  # D-43
                 **diagnostics.heartbeat_extras(S(request), d)}
 
     @app.post("/api/v1/devices/{device_id}/telemetry", tags=["devices"])
@@ -991,7 +1017,8 @@ def register(app: FastAPI) -> None:
         hardware = {d["id"]: json.loads(d["capabilities"]).get("hardware")
                     for d in S(request).all("SELECT id, capabilities FROM devices WHERE group_id = ?", (group_id,))}
         for prof in _profiles(S(request), group_id, settings, request.app.state.path_rtt,
-                              netprobe.figures(request.app), _availability(request.app)):
+                              netprobe.figures(request.app), _availability(request.app),
+                              request.app.state.lost_devices):
             state = ("unavailable" if not prof.ready else "paused" if prof.paused else
                      "incompatible" if prof.backend_digest not in (request.app.state.runtime.backend_digest,
                                                                    request.app.state.replica_runtime.backend_digest)
@@ -1020,7 +1047,8 @@ def register(app: FastAPI) -> None:
             raise ApiError(409, "DEPLOYMENT_BUSY", "Wait for queued and running requests to finish.", True)
         local = getattr(request.app.state.runtime, "local_device", None)
         profiles = _profiles(S(request), group_id, settings, request.app.state.path_rtt,
-                             await run_in_threadpool(netprobe.figures, request.app), _availability(request.app))
+                             await run_in_threadpool(netprobe.figures, request.app), _availability(request.app),
+                             request.app.state.lost_devices)
         caps = {r["id"]: json.loads(r["capabilities"]) for r in S(request).all(
             "SELECT id, capabilities FROM devices WHERE group_id = ?", (group_id,))}
         # Router v1 (S7.2): whole-model replicas when a node can hold the model alone, else a split.
@@ -1055,6 +1083,9 @@ def register(app: FastAPI) -> None:
                 c.execute("UPDATE deployments SET state = 'retired' WHERE group_id = ? AND state != 'retired'",
                           (group_id,))
                 c.execute("DELETE FROM autoscale WHERE group_id = ?", (group_id,))  # S8.9: the new deployment decides
+                c.execute("DELETE FROM kept_copies WHERE group_id = ?", (group_id,))  # D-43: likewise
+        fleet.keep(request.app, group_id, model.name, kind, len(plans) if kind == "replica" else 1 + body.standby,
+                   body.slots, p.member_id)
         if kind == "replica":
             ids = [replicas.start(request.app, group_id, model.name, e, meta, p.member_id) for e in plans]
             if body.autoscale:

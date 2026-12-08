@@ -132,6 +132,24 @@ def rtt_summary(times_ms: list[float]) -> dict:
             "samples": len(s)}
 
 
+def keepalive(sock: socket.socket, idle_s: int = 2, interval_s: int = 1, count: int = 3) -> None:
+    """TCP keepalive on a tunnel connection (D-43): a peer that vanished without a word (powered off, cut off) is
+    noticed by the OS in about idle + interval x count seconds, so a connection never hangs for ever even if
+    nothing else checks it. Best effort: an OS without these options keeps its defaults."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except OSError:
+        return
+    idle = getattr(socket, "TCP_KEEPIDLE", None) or getattr(socket, "TCP_KEEPALIVE", None)  # Linux, Windows / macOS
+    for opt, value in ((idle, idle_s), (getattr(socket, "TCP_KEEPINTVL", None), interval_s),
+                       (getattr(socket, "TCP_KEEPCNT", None), count)):
+        if opt is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, opt, value)
+            except OSError:
+                pass
+
+
 class _Forwarder:
     def __init__(self, remote: str, ctx: ssl.SSLContext, expected_der: bytes):
         host, _, port = remote.rpartition(":")
@@ -175,6 +193,9 @@ class _Forwarder:
             sock = w.get_extra_info("socket")
             if sock is not None:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock = rw.get_extra_info("socket")
+        if sock is not None:
+            keepalive(sock)
         self.writers.update((lw, rw))
         await asyncio.gather(self._pipe(lr, rw, outbound=True), self._pipe(rr, lw), return_exceptions=True)
         self.writers.difference_update((lw, rw))
@@ -225,6 +246,15 @@ class TunnelManager:
             raise TunnelError(f"TLS handshake with {remote} failed: {e.reason or e}") from None
         except (OSError, asyncio.TimeoutError, TimeoutError) as e:
             raise TunnelError(f"cannot reach the worker tunnel at {remote}: {e or 'timeout'}") from None
+
+    def alive(self, remote: str, device_cert_pem: str, timeout: float = 0.5) -> bool:
+        """Whether a node's agent completes a TLS handshake within `timeout` (D-43). Its own process must answer,
+        so a frozen or powered-off machine fails, even where a kernel would still accept the TCP connection."""
+        try:
+            self.probe(remote, device_cert_pem, timeout)
+            return True
+        except TunnelError:
+            return False
 
     def measure_rtt(self, remote: str, device_cert_pem: str, samples: int = 16, timeout: float = 5) -> dict:
         """Time llama.cpp RPC round trips to an idle worker through its tunnel (spec 7.2 RTT input).

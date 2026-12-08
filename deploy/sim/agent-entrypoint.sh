@@ -26,11 +26,10 @@ fi
 # Once state.json exists the agent ignores the enrollment fields, so a stale code is harmless.
 [ -f "$SRC" ] && cp "$SRC" "$NODE_DIR/node.yaml" && chmod 600 "$NODE_DIR/node.yaml"
 
-# The owner's cap is kept in state.json from enrollment on, and the agent has no command to change it, so a cap
-# edited in fleet.yaml is applied here (the simulated owner changing their setting).
+# A cap edited in fleet.yaml after enrollment is applied the way an owner changes it: `idlemesh-agent policy`.
 if [ -f "$NODE_DIR/state.json" ] && [ -f "$SRC" ]; then
-    CAP=$(awk '/^memory_cap_gb:/ {printf "%d", $2 * 1000000000}' "$SRC")
-    [ -n "$CAP" ] && sed -i "s/\"memory_cap_bytes\": [0-9]*/\"memory_cap_bytes\": $CAP/" "$NODE_DIR/state.json"
+    CAP=$(awk '/^memory_cap_gb:/ {sub(/\r$/, "", $2); print $2}' "$SRC")  # node.yaml may have Windows line ends
+    [ -n "$CAP" ] && idlemesh-agent --log-level warn policy --state "$NODE_DIR/state.json" --cap-gb "$CAP" >/dev/null
 fi
 
 # The interface that reaches the coordinator, and this node's address on it (the tunnel's advertised address).

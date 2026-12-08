@@ -72,6 +72,7 @@ fleet:                              # S8.9 (D-12): applies to models deployed wi
   min_active_nodes: 1
   max_active_nodes: 50
   warm_standbys: 1                  # replicas kept ready beyond what the queue needs, for recovery
+  min_copies: 1                     # D-43: copies of every model in use (a split's standby counts); windows raise it
   scale_down_after_s: 300           # demand must stay lower this long before a replica is released
   windows:                          # other bounds at times of the week (coordinator local time)
     - name: overnight
@@ -79,6 +80,11 @@ fleet:                              # S8.9 (D-12): applies to models deployed wi
       start: "20:00"
       end: "07:00"                  # an end before the start runs past midnight
       min_active_nodes: 4
+    - name: busy-waking-hours       # D-43 (Colin, 2026-12-08): two copies while students are about; one overnight.
+      days: [mon, tue, wed, thu, fri]  # set by hand for now; learned from each node's behaviour later
+      start: "08:00"
+      end: "22:00"
+      min_copies: 2
 
 federation:                         # S8.10 (D-24, D-38): other campus networks' coordinators
   name: engineering-lab             # how this coordinator appears to its peers
@@ -90,6 +96,14 @@ federation:                         # S8.10 (D-24, D-38): other campus networks'
   forward_after_s: 20               # a request that waited this long here may run on a peer
   serve_share: 0.5                  # peers together use at most half of a model's slots here
   summary_every_s: 30
+
+recovery:                           # D-43: a node gone without a word (docs/design/sudden-departure.md)
+  stall_after_s: 1.5                # a reply silent this long (or 5 x its usual gap between tokens) is checked:
+  stall_factor: 5.0
+  probe_timeout_s: 0.5              # the coordinator probes the node through its tunnel, and a node that does not
+  probe_tries: 2                    # answer is lost at once (about 2 to 3 s in all)
+  wait_s: 20                        # how long a moved reply waits for another copy
+  battery_handoff_s: 15             # a laptop leaving for battery keeps serving at most this long (0 to 20)
 
 queue:                              # applies now: the student fair queue
   per_user: 2                       # waiting requests per user

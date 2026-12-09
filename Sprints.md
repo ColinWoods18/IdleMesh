@@ -8,6 +8,9 @@ pace suits the moment.
 
 - **Sprints 1–10** are planned in detail.
 - **Sprints 11 and later** are placeholders, to be detailed about two sprints before they start.
+- **Phases** of [PROJECT_PLAN.md](PROJECT_PLAN.md) §5: Phase 1 is S1–S6, Phase 2 is S7–S11, Phase 3 is S12–S20;
+  Phase 4 is tracked under the long-lead items. PROJECT_PLAN's checklists carry the sprint IDs.
+- **Serving strategy (D-44):** replicas first; a split is for a model too large for one node, on wired nodes.
 
 ## Working agreement
 
@@ -107,7 +110,7 @@ logging foundation is in place before any new feature code, and every long-lead 
 | S1.2 | ✅ Merged to `main` (PR #1) with history kept |
 | S1.3 | ✅ Owner-only ACL on Windows for coordinator keys **and** the agent's state file; tests check the ACL |
 | S1.4 | ✅ Agent-driven tests now run on Windows (74 → 102 tests passing, 0 failing) |
-| S1.5 | 🟡 CI green on `main`, **Windows only**: macOS and Ubuntu were taken out of the matrix to get the first merge through. Still open: add them back now that a Mac and a Linux server are available for checking failures, and make CI required before merging (`main` is not protected yet) |
+| S1.5 | 🟡 CI runs on Ubuntu, Windows and macOS. Still open: make CI required before merging (`main` is not protected yet), and run the real llama.cpp tests in CI: they skip there (no llama.cpp build or model), which is how the replica bug fixed in 4ae2803 reached `main` |
 | S1.6 | ✅ Agent JSON log file with rotation, codes and IDs. IDs come from a process-wide context rather than `tracing` spans: one agent serves one node, and the context also covers the tunnel and prefetch threads |
 | S1.7 | ✅ Coordinator JSON logs; a request is followed from coordinator to agent by `request_id` (`scripts/trace.py`, tested end to end). Worker output is tagged with the deployment and active requests; checked on hardware once a llama.cpp build is on the dev machines |
 | S1.8 | ✅ `contracts/error-codes.json` + generated `docs/error-codes.md`; tests on both sides |
@@ -370,7 +373,7 @@ every node safely without a visit.
 
 | Sprint | Working goal | Notes to expand |
 |---|---|---|
-| 11 | Split deployments at scale; **Phase 2 exit** | A 70B-class model across ≥3 heterogeneous nodes; kill and drain tests with measured recovery |
+| 11 | **Phase 2 exit** (D-44) | Students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥3 heterogeneous wired nodes as the test of the split path; kill and drain tests with measured recovery |
 | 12 | Security hardening | Certificate rotation, gRPC + mTLS control (D-06), security review, **telemetry and diagnostic channel security**, state-file permissions |
 | 13 | Pilot 1 | 3–5 nodes and a small user group; acceptable-use policy; weekly health review using the dashboards |
 | 14 | Admin and support dashboard | Node map, cluster health, idle analytics, model catalog, request metrics, **error and crash browser, diagnostic bundle viewer, rollout status** |
@@ -404,3 +407,7 @@ Fill this in at each review.
 | 2 | S2.1, S2.3–S2.6 | S2.2 battery check (deferred), S2.7 collection | Pytest unit and smoke suites added alongside; they found an empty-hash login flaw. |
 | 3 | S3.2–S3.6 | S3.1 check on the MacBook | The campus network blocks servers from reaching Wi-Fi clients: test agents reach a coordinator on a laptop through SSH tunnels. |
 | 4 | S4.2–S4.5, S4.8, S4.9 (S4.1 design) | The governor's yield from a high level on hardware; the speed prediction (S5) | Real llama.cpp runs on two and three machines mispredicted speed by 35% and 43%: CPU workers need the decode probe too. |
+| 5 | S5.1–S5.6, all checked on the three machines (2026-12-09) | — | Real links found what loopback could not: macOS Local Network permission, a 127.0.0.0/8 subnet from tunnels, misleading bandwidth-test errors. On Wi-Fi, RTT cannot tell rooms apart. |
+| 6 | S6.1, S6.3, S6.5 | S6.2 and S6.4 on real data, S6.6 Phase 1 exit: need ≥5 nodes and two weeks of idle data | Phase 2 started before the Phase 1 exit, by choice: only time and machines are missing. |
+| 7 | S7.1–S7.5, S7.7 (A6000 run) | S7.6 Grafana row, S7.7 7B-class run, S7.8 Mac and a person at a replica node | A replica on one A6000 served 2206 tokens/s with 16 slots: replicas first (D-44). |
+| 8 | S8.1, S8.3, S8.5–S8.7, S8.9, S8.10 (code) | S8.2 person at a node, S8.4 reload with the Mac head, S8.10 on two real networks | The D-43 drop watch broke replicas on real machines; CI never ran those tests. |

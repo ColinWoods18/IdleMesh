@@ -59,6 +59,12 @@ table.
 - **S3.1 passes on the MacBook:** input, a lock (node idle at once) and a lid close and open all change the
   readings and the agent's log.
 
+### Decisions (D-xx)
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-44 | **Replicas are the main way to serve students; a split is for a model too large for any one node, on wired nodes.** The router already prefers replicas when a node holds the whole model (S7.2); this makes it the plan's intent. PROJECT_PLAN Phase 2's goal and the Sprint 11 exit are reworded to match; the 70B split stays as the test of the split path, not the headline. | The machines on 2026-12-09: the planner gave remote machines one layer each because a remote stage costs more than it saves over campus links, and Wi-Fi RTT jitter (11 to 700 ms) lands on every token of a split. A replica on one A6000 served 503 tokens/s with one slot and 2206 with 16 (0.5B q8). | Accepted (Colin, 2026-12-09) |
+
 ### Follow-ups
 
 - The macOS installer and Local Network permission (above), for the coordinator as well when it runs on a Mac.

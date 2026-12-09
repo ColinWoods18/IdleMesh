@@ -289,58 +289,72 @@ IdleMesh/                       # github.com/ColinWoods18/IdleMesh (fork of TheC
 
 ## 5. Phase Plan
 
+Each phase is delivered as numbered sprints in [Sprints.md](Sprints.md). Ticks below are kept in step with it;
+the sprint ID after an item says where it was built.
+
+| Phase | Sprints | Status (2026-12-09) |
+|---|---|---|
+| 1 · Nodes, profiler, coordinator | S1–S6 | Built and checked on the three machines. **Exit not met yet:** 3 nodes, not 5, and idle-data collection not started (S2.7, S6.6) |
+| 2 · Inference, fault tolerance, orchestration, student service | S7–S11 | Serving, recovery, yield and fleet scaling built (S7, S8); sign-in and web chat (S9) and installers (S10) not started; exit test S11 |
+| 3 · Dashboard, pilot, paper | S12–S20 | Not started |
+| 4 · Foundations and commercialisation | long-lead items in Sprints.md | Not started |
+
+**Serving strategy (D-44):** replicas, one whole model per node, are the main way to serve students; a split is
+for a model too large for any one node, on wired nodes. Tests on the three machines (2026-12-09) showed that a
+remote stage costs more than it saves over campus links, while one GPU node served thousands of tokens/s.
+
 ### Phase 1 — Nodes, Profiler, Coordinator
 **Goal:** Live map of all nodes and clusters; real idle data accumulating.
 
 Legend: **[~]** = partly provided by inherited DIFA code (what exists is noted in *italics*).
 
 **Agent**
-- [ ] Opt-in install flow; consent recorded locally + sent to coordinator
-- [~] Registration + heartbeat (gRPC, mTLS, every 5–10 s) — *exists: one-time-code enrollment and 5 s heartbeats over HTTPS with a pinned coordinator certificate; gRPC still to do*
-- [~] Hardware profiler: CPU, RAM, GPU model/VRAM, unified memory, OS — *exists: OS, arch, available memory, power (macOS/Linux; Windows reads "unknown"); no GPU/VRAM yet*
-- [ ] Backend detection: CUDA / Metal / Vulkan / CPU
-- [~] Micro-benchmark: tokens/sec per layer on a reference GGUF model — *exists: llama-bench decode probe per backend, fed into placement*
-- [ ] Idle monitor (per OS):
+- [~] Opt-in install flow; consent recorded locally + sent to coordinator — *consent record and enrollment (S2.6, S4.2); the one-click installer is S10*
+- [x] Registration + heartbeat — *one-time-code enrollment, 5 s heartbeats over HTTPS with a pinned certificate (S4.2); gRPC deferred (D-06, S12)*
+- [x] Hardware profiler: CPU, RAM, GPU model/VRAM, unified memory, OS — *S3.3*
+- [x] Backend detection: CUDA / Metal / Vulkan / CPU — *S3.4*
+- [x] Micro-benchmark: decode probe per backend on a reference GGUF, fed into placement — *S5.6*
+- [x] Idle monitor (per OS) — *S2.1, S3.1, S3.2; checked on all three machines*:
   - Windows: `GetLastInputInfo`
   - macOS: IOKit `HIDIdleTime`
   - Linux: logind `IdleHint` / X11 XScreenSaver / Wayland idle protocol
-- [~] Also track: CPU/GPU load, logged-in session, power/battery state, lid/sleep — *exists: power/battery with hysteresis*
-- [ ] Net prober: RTT to peers; scheduled bandwidth tests (rate-limited, off-hours preferred). Use a built-in bulk transfer through the tunnel rather than iperf3, so nodes need no extra software (D-07). *Lesson inherited: heartbeat RTT overstates the path 3–10×; time RTT on the real data path. With llama.cpp RPC only head↔worker edges matter, so all-pairs probing is only needed to choose heads.*
+- [x] Also track: CPU/GPU load, logged-in session, power/battery state, lid/sleep — *S2.2, S2.5, S3.1*
+- [x] Net prober: heartbeat RTT relayed through the coordinator, and a built-in bandwidth test through the tunnel, rate-limited and off-hours (S5.1, S5.2, D-25). Peer-to-peer probes deferred (D-25).
 
 **Coordinator**
-- [~] Node registry + telemetry ingestion — *exists: device registry with capabilities and heartbeats in SQLite; no time-series telemetry*
-- [ ] Network graph (nodes = machines; edges = RTT + bandwidth)
-- [ ] Clusterer v0: threshold graph on bandwidth/RTT → connected components / community detection
-- [x] Availability predictor v0: per-node hour-of-week idle probability histogram — *S6.1; real-data evaluation waits for S6.6*
-- [ ] Grafana view of nodes, clusters, idle heatmaps
+- [x] Node registry + telemetry ingestion — *S2.3, S2.4*
+- [x] Network graph (nodes = machines; edges = RTT + bandwidth) — *S5.4*
+- [x] Clusterer v0: threshold graph → connected components — *S5.4; on Wi-Fi, RTT cannot separate rooms (2026-12-09)*
+- [x] Availability predictor v0: per-node hour-of-week idle probability — *S6.1; real-data evaluation waits for S6.6*
+- [x] Grafana view of nodes, clusters, idle heatmaps — *S3.6, S5.5*
 
-**Exit criteria:** ≥ 5 nodes across ≥ 2 OSes reporting; graph + clusters auto-update; ≥ 2 weeks of idle data.
+**Exit criteria:** ≥ 5 nodes across ≥ 2 OSes reporting; graph + clusters auto-update; ≥ 2 weeks of idle data. — *Not met yet (S6.6): 3 nodes on 3 OSes; collection not started.*
 
 ### Phase 2 — Inference, Fault Tolerance, Orchestration
-**Goal:** A model split across heterogeneous nodes that survives forced departures.
+**Goal:** Students served by models on idle machines that survive forced departures: replicas first, splits for models too large for one node (D-44).
 
-- [~] Worker: agent manages `llama.cpp rpc-server` lifecycle on demand — *exists: supervised worker with memory-cap watchdog, lease, drain; add whole-model `llama-server` workers for the replica path*
-- [~] Gateway: Ollama/OpenAI-compatible endpoints (`/api/generate`, `/api/chat`, `/v1/chat/completions`) — *exists: `/v1/models` and `/v1/chat/completions` (streaming); Ollama endpoints to add*
-- [~] Model manager: pull GGUF from Ollama library; distribute shards to assigned nodes; local cache — *exists: per-node byte-range prefetch with SHA-256 into llama.cpp's weight cache*
+- [x] Worker: agent manages `rpc-server` and whole-model `llama-server` workers — *S4, S7.1*
+- [x] Gateway: Ollama/OpenAI-compatible endpoints (`/api/generate`, `/api/chat`, `/v1/chat/completions`) — *S7.4; the official Ollama client checked across machines*
+- [x] Model manager: models distributed by the coordinator with SHA-256 checks; per-node cache; byte-range prefetch for splits — *S7.1, S7.5*
   - **Customer-supplied models (D-10):** admins add models themselves through the Ollama-style interface (pull by name, or a GGUF file they provide). The product ships and preselects no models.
   - When a model is added, show its licence (Ollama licence layer / GGUF metadata), require the admin to accept it, and record who accepted which licence and when, per model revision. This extends the agent's existing `--accept-license` check.
   - Check the Ollama registry's terms for third-party pulls; support Hugging Face and local files as other sources.
-- [ ] Router: small models → full replicas on single nodes; large models → layer-split across a cluster
-- [~] Placement engine v1: layers ∝ measured throughput × predicted availability — *exists: filter-and-score placement + latency model within 6–22% on real links; availability term and contribution-weighted capacity added in S6.3.* Replication = whole standby deployments (llama.cpp RPC has one copy per layer).
-- [ ] **Graceful departure (C2), as yield-don't-leave (D-12):** user activity → the governor throttles the node to its minimal level within about 1 s and reports `yielding` → no new work → the coordinator lets it finish slowly or hands off at the next safe point → release memory. The memory-pressure kill remains the backstop. With llama.cpp RPC the handoff is between requests; see D-04.
-- [ ] **Contribution governor (D-12):** per-node levels from the idle-duration ramp, time windows (overnight or weekends), admin and owner settings, and live load and power. Applied through CPU priority and threads, GPU duty-cycling, and memory caps.
-- [ ] **Fleet scaling (D-12):** a minimum and maximum number of active nodes, scaled with queue demand and time windows, with warm standbys for recovery.
-- [ ] **Hard-failure recovery (request level):** on node loss, re-run the request on a replica / standby deployment, continuing from text already streamed. (Stage-level replay that rebuilds the KV cache needs a custom stage-server engine — Phase 3 research, D-04.)
-- [ ] Background re-planning; migrations only between requests
+- [x] Router: small models → full replicas on single nodes; large models → layer-split — *S7.2*
+- [x] Placement engine v1: layers ∝ measured throughput × predicted availability, with measured links — *S5.3, S6.3; within ±30% on the machines (S5.6)*. Replication = whole standby deployments (S8.4).
+- [~] **Graceful departure (C2), as yield-don't-leave (D-12)** — *built (S8.2); a person at a busy node still to check*. User activity → minimal level within about 1 s → `yielding` → no new work → finish slowly or hand off → release memory. The memory-pressure kill remains the backstop.
+- [x] **Contribution governor (D-12):** idle ramp, time windows, owner ceiling, CPU priority and threads, GPU duty-cycling, memory caps — *S4.9, S7.8 (2.9% GPU at 3% duty on an A6000)*
+- [x] **Fleet scaling (D-12):** minimum and maximum active nodes, scaled with queue demand and time windows, warm standbys — *S8.9*
+- [x] **Hard-failure recovery (request level):** re-run on another deployment, continuing from streamed text — *S8.3, D-43*. (Stage-level replay needs the Phase 3 stage engine, D-04.)
+- [~] Background re-planning; migrations only between requests — *a lost split is re-planned and reloaded (S8.4); planned moves for better placements not built*
 
 **Student service (queue + chat)**
-- [~] Fair queue: round-robin across users, FIFO within a user, queue position, cancellation, wait/run deadlines — *exists (`fairqueue.py`, `scheduler.py`) but sized for a small group (1 active generation, 2 per user, 10 total); scale up and dispatch across many deployments*
-- [ ] Concurrency: `llama-server -np N` continuous batching per deployment; measure throughput vs. N over RPC
-- [ ] University SSO; per-user quotas and rate limits; API keys for programmatic use (*credential scopes exist*)
-- [ ] Web chat UI with queue position and streaming
-- [ ] Replace DIFA groups/invitations with `org_id`/`site_id` + roles (student, staff, admin)
+- [x] Fair queue: round-robin across users, FIFO within a user, queue position, cancellation, deadlines; many deployments; per-user rate and daily limits — *S7.3, S8.1*
+- [x] Concurrency: `llama-server -np N` per replica; throughput vs. N measured on CPU and an A6000 — *S7.7; the slot default (D-34) waits for a 7B-class run*
+- [~] University SSO (S9.1); per-user quotas and rate limits (*S8.1*); API keys for programmatic use (*credentials exist; UI in S9.6*)
+- [ ] Web chat UI with queue position and streaming — *S9.3*
+- [ ] Replace DIFA groups/invitations with `org_id`/`site_id` + roles (student, staff, admin) — *S9.2*
 
-**Exit criteria:** 70B-class model running across ≥ 3 heterogeneous nodes; scripted kill/drain tests pass with measured recovery times.
+**Exit criteria:** students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥ 3 heterogeneous wired nodes as the test of the split path; scripted kill/drain tests pass with measured recovery times (S11).
 
 ### Phase 3 — Dashboard, Pilot, Paper
 - [ ] Admin dashboard: node map, cluster health, idle analytics, model catalog, request metrics

@@ -218,6 +218,14 @@ machine, so the two-machine layout is the Mac paused and no `--allow-subset`.
 worker once it had run about 20 s, like the agent. Started in Terminal.app (`open -a Terminal
 run-coord.command`), whose permission covers what it runs, it reached both workers.
 
+**S5.5 in Grafana, 2026-12-09** (Grafana 13.2.5 in Docker, the dashboard as committed): the **Network map renders**
+(Colin's screenshot): the coordinator in grey, the three nodes coloured by cluster with name, subnet and link
+figure, an edge from each to the coordinator (its RTT shows on hover). Every panel of the row returns frames of the
+expected shape through Grafana's query API (nodes 4 rows, edges 3; table 3; bandwidth 8; RTT 51; probe health).
+Stopping the Mac's agent and asking for a bandwidth test: `NET_PROBE_FAILED` (count 2) in Probe health at the
+next minute. Grafana draws its own legend over the bottom-left node (no option hides it). The map shows the
+laptop and the Linux VM on `127.0.0.0/8`: see S5.1.
+
 S5.2 on 2026-12-09: every node got a figure, `NET_PROBE_FAILED` 0. The limit is the coordinator laptop's Wi-Fi
 **upload** (`up_mbps`, 42 to 266 Mbps within 15 minutes, both links falling together at 10:00), while the nodes'
 uploads to it stayed at 216 to 299 Mbps. A coordinator on Wi-Fi makes every link figure follow its own radio:

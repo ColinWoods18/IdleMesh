@@ -46,7 +46,16 @@ table.
   uses the default route's subnet. All three subnets are now correct, and a subnet change made the coordinator
   retest the link at once (`network_changed`). On Wi-Fi, RTT jitter (11 to 142 ms between the laptop and the
   Mac in one room) means no RTT threshold maps rooms, so `clusters.max_rtt_ms` stays 5. Link degradation and a
-  laptop changing networks are still to do.
+  laptop changing networks: done below.
+- **S5.1 network change and link degradation:** Ethernet on another campus subnet: the agent and the coordinator
+  saw `10.10.0.0/16 -> 10.101.192.0/24` within seconds. With both interfaces up, Windows sent traffic for the Mac
+  out of Ethernet and the campus dropped it, while the Mac's heartbeats carried on: a site coordinator should
+  have one wired interface. Carrying the coordinator laptop away from the access point fired
+  `LINK_DEGRADED metric=rtt_ms` for both nodes; no bandwidth figure could be taken there (see the next item).
+- **Coordinator: bandwidth-test errors fixed** (`transport.py`, cb9ed91). A second test while the agent still
+  served a hung one was reported as "has no built-in bandwidth test; update the agent", and a timeout had an
+  empty reason. They now name a test still running and the time limit. Two tests against a real agent.
+  **Follow-up for the agent:** reply "busy" instead of closing, and end a test when the coordinator has gone.
 - **S3.1 passes on the MacBook:** input, a lock (node idle at once) and a lid close and open all change the
   readings and the agent's log.
 

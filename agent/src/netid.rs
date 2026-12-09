@@ -4,12 +4,23 @@
 //! OS which local address it would use to reach the coordinator (a UDP "connect", which sends nothing), then
 //! finds that address among the interfaces to learn its prefix. Only the network address and prefix are
 //! reported, never the host address.
+//!
+//! A coordinator reached on loopback (the node on the coordinator's own machine, or a node whose heartbeats go
+//! through an SSH tunnel) says nothing about the node's network: the node is then on the subnet of its default
+//! route, which is where its worker traffic goes. Found on the machines (2026-12-09): the coordinator's own
+//! laptop and the tunnelled Linux VM both reported 127.0.0.0/8, each a cluster of its own.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 
 /// The subnet, such as "10.10.132.0/24", used to reach `coordinator` (a URL), or None if it cannot be told.
 pub fn subnet_towards(coordinator: &str) -> Option<String> {
-    let local = local_addr_towards(coordinator)?;
+    let mut local = local_addr_towards(coordinator)?;
+    if local.is_loopback() {
+        // The default route's address, found by routing towards a documentation address (RFC 5737 / 3849;
+        // nothing is sent). A machine with no network keeps the loopback subnet.
+        let probe = if local.is_ipv4() { "udp://198.51.100.1:9" } else { "udp://[2001:db8::1]:9" };
+        local = local_addr_towards(probe).filter(|a| !a.is_loopback() && !a.is_unspecified()).unwrap_or(local);
+    }
     if local.is_loopback() {  // not listed as an interface on every OS (Windows)
         return Some(network(local, if local.is_ipv4() { 8 } else { 128 }));
     }
@@ -68,7 +79,16 @@ mod tests {
     fn the_loopback_coordinator_is_reached_from_loopback() {
         assert_eq!(local_addr_towards("https://127.0.0.1:8765"), Some("127.0.0.1".parse().unwrap()));
         assert_eq!(local_addr_towards("http://127.0.0.1"), Some("127.0.0.1".parse().unwrap()));
-        assert_eq!(subnet_towards("https://127.0.0.1:8765").as_deref(), Some("127.0.0.0/8"));
+    }
+
+    #[test]
+    fn a_loopback_coordinator_gives_the_default_route_subnet() {
+        let lan = local_addr_towards("udp://198.51.100.1:9").filter(|a| !a.is_loopback() && !a.is_unspecified());
+        let got = subnet_towards("https://127.0.0.1:8765").expect("a subnet");
+        match lan {
+            Some(_) => assert_ne!(got, "127.0.0.0/8", "a machine with a network must report it"),
+            None => assert_eq!(got, "127.0.0.0/8"),  // no network at all: loopback is all there is
+        }
     }
 
     #[test]

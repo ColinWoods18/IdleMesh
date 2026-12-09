@@ -188,6 +188,21 @@ Needs two coordinators on two subnets, for example the Linux server and the Mac,
 | Date | Machine | Connection | up Mbps | down Mbps | mbps | Notes |
 |---|---|---|---|---|---|---|
 | 2026-11-27 | dev PC loopback, relay capped at 60 / 150 Mbps | loopback | — | — | 59.6 / 148.3 | the relay check, not a real link |
+| 2026-12-09 09:44 | Linux VM env-colin | laptop Wi-Fi (5 GHz 802.11ax, SKYNET, tx 288 / rx 649 Mbps) → campus → server network | — | — | 266.1 | sweep, reason `first` |
+| 2026-12-09 09:56:20 | Linux VM env-colin | same | — | — | 133.0 | `degraded` (half of 266.1) |
+| 2026-12-09 09:56:26 | Linux VM env-colin | same | 193.0 | 299.1 | 193.0 | |
+| 2026-12-09 10:00:07 | Linux VM env-colin | same | 51.1 | 216.0 | 51.1 | `degraded` |
+| 2026-12-09 09:54 | MacBook Pro M1 Pro | Wi-Fi ↔ Wi-Fi (same access point network, 10.10.0.0/16) | — | — | 170.1 | sweep, reason `first` |
+| 2026-12-09 09:56:22 | MacBook Pro M1 Pro | same | — | — | 194.9 | |
+| 2026-12-09 09:56:28 | MacBook Pro M1 Pro | same | 101.5 | 287.9 | 101.5 | |
+| 2026-12-09 10:00:09 | MacBook Pro M1 Pro | same | 42.2 | 247.7 | 42.2 | `degraded` |
+| 2026-12-09 | scp of 200 MB from the laptop | as above | — | — | Linux 126, Mac 151 | sanity check: same order as the tunnel test |
+
+S5.2 on 2026-12-09: every node got a figure, `NET_PROBE_FAILED` 0. The limit is the coordinator laptop's Wi-Fi
+**upload** (`up_mbps`, 42 to 266 Mbps within 15 minutes, both links falling together at 10:00), while the nodes'
+uploads to it stayed at 216 to 299 Mbps. A coordinator on Wi-Fi makes every link figure follow its own radio:
+a real site coordinator belongs on a wired server. Rounds 1 and the sweep store only the final figure (`mbps`,
+the slower direction), so their up and down columns are empty.
 
 ## When done
 

@@ -1101,10 +1101,13 @@ def register(app: FastAPI) -> None:
         request.app.state.prefetch_errors.pop(group_id, None)
         if body.prefetch:
             return await _start_prefetch(request, group_id, dep_id, model.name, explanation, p.member_id)
+        g.deploying.add(model.name)  # the fleet counts it as a copy, so it does not restore one beside it
         try:
             loaded = await load_now(request.app, group_id, dep_id, explanation, p.member_id)
         except RuntimeFailure as e:
             raise ApiError(503 if e.retryable else 409, e.code, e.message, e.retryable)
+        finally:
+            g.deploying.discard(model.name)
         out = {"deployment_id": dep_id, "model": model.name, "state": "ready", "loaded": loaded,
                "explanation": explanation}
         if body.standby:  # S8.4: a second split on other nodes, ready to take over

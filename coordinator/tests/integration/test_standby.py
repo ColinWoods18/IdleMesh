@@ -96,3 +96,27 @@ def test_a_standby_whose_stage_connection_dropped_is_replaced_by_a_standby(clien
     app.state.tunnels.on_drop(sb, "10.0.0.9:50100")  # a late second report changes nothing
     rid = _ask(alice, tokens=4)
     assert _finished(alice, rid)["status"] == "completed"
+
+
+def test_the_fleet_does_not_restore_a_split_while_its_deploy_is_loading(client, group, app, runtime,
+                                                                        reference_devices):
+    """On the machines (2026-12-09) a 7B split took minutes to load; meanwhile the fleet saw no copy, restored
+    one on a single node, and that copy took the head's worker. A split loading through deploy is a copy."""
+    from idlemesh_coord.api import fleet
+    alice, gid = group["alice"], group["group"]["group_id"]
+    seen = {}
+    real = runtime.load_deployment
+
+    async def slow_load(dep_id, placement):
+        await fleet._keep_copies(app, gid)  # a fleet pass while this deploy is still loading
+        seen["restoring"] = dict(app.state.fleet["restoring"])
+        return await real(dep_id, placement)
+
+    runtime.load_deployment = slow_load
+    try:
+        r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small", "require_all": True})
+    finally:
+        runtime.load_deployment = real
+    assert r.status_code == 200, r.text
+    assert (gid, "fixture-small") not in seen["restoring"]
+    assert "fixture-small" not in app.state.scheduler.group(gid).deploying

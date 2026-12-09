@@ -118,6 +118,7 @@ class GroupRuntime:
     lost: set = field(default_factory=set)           # running requests interrupted by device loss
     moving: dict = field(default_factory=dict)       # running request id -> why it is being handed off (S8.2)
     reloading: set = field(default_factory=set)      # models whose lost split is being replaced (S8.4)
+    deploying: set = field(default_factory=set)      # models whose split an administrator is loading now
     peers: dict = field(default_factory=dict)        # peer deployment id -> Served: another network's (S8.10)
 
     def default(self) -> Served | None:

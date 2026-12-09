@@ -213,7 +213,8 @@ async def _keep_copies(app, gid: str) -> list[dict]:
         else:
             splits = [s for s in g.deployments.values() if s.model == model and s.route == "split"]
             pending = app.state.prefetch.get(gid)
-            have = len(splits) + (1 if model in g.reloading else 0) + (1 if pending else 0)
+            have = (len(splits) + (1 if model in g.reloading else 0) + (1 if model in g.deploying else 0)
+                    + (1 if pending else 0))
         r = {"model": model, "slots": row["slots"], "demand": sum(1 for m in g.models.values() if m == model),
              "need": want}
         if have < want:

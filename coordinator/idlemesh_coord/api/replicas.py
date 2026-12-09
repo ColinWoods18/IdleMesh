@@ -57,6 +57,11 @@ def model_entry(app, group_id: str, name: str) -> tuple[ModelSpec, dict] | None:
     return None
 
 
+def pinned_file(meta: dict) -> dict | None:
+    """The file and hash a split plan carries, so the llama.cpp runtime can load a group's own model (S7.5)."""
+    return {"file": meta["file"], "sha256": meta["sha256"]} if meta.get("file") and meta.get("sha256") else None
+
+
 def model_path(app, meta: dict) -> Path:
     """Where this coordinator keeps a model file: beside the llama.cpp runtime's models, else settings.model_dir."""
     runtime_dir = getattr(app.state.runtime, "model_dir", None)

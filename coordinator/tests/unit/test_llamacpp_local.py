@@ -17,3 +17,21 @@ def test_local_backend_defaults_to_metal_and_takes_rpc_or_a_device_name(monkeypa
 def test_local_backend_that_is_not_a_device_name_is_refused(tmp_path):
     with pytest.raises(ValueError, match="llama.cpp device name"):
         LlamaCppRuntime(str(tmp_path), str(tmp_path), "coord", {}, local_backend="MTL0,RPC0")
+
+
+def test_a_group_model_is_found_from_the_pin_the_plan_carries(tmp_path):
+    """A split of a model a group added (S7.5) is not in the built-in catalog: the plan carries its file and hash
+    (2026-12-09, Qwen2.5-7B was refused with "has no pinned model file")."""
+    import hashlib
+
+    from idlemesh_coord.runtime.base import RuntimeFailure
+    f = tmp_path / "own.gguf"
+    f.write_bytes(b"GGUF test bytes")
+    pin = {"file": "own.gguf", "sha256": hashlib.sha256(f.read_bytes()).hexdigest()}
+    rt = LlamaCppRuntime(str(tmp_path), str(tmp_path), "coord", {})
+    with pytest.raises(RuntimeFailure, match="no pinned model file"):
+        rt._model_path("own-model")
+    assert rt._model_path("own-model", pin) == f
+    with pytest.raises(RuntimeFailure) as e:
+        rt._model_path("own-model", {**pin, "sha256": "0" * 64})
+    assert e.value.code == "MODEL_HASH_MISMATCH"

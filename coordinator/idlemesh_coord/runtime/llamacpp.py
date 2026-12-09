@@ -118,15 +118,17 @@ class LlamaCppRuntime:
             self._tables[key] = gguf.read(path)
         return self._tables[key]
 
-    def stage_tensors(self, model_name: str, stages: list[dict]) -> list[list[dict]]:
+    def stage_tensors(self, model_name: str, stages: list[dict], pinned: dict | None = None) -> list[list[dict]]:
         """File ranges each stage will hold, in execution order (exactly as llama.cpp will place them)."""
-        meta, tensors = self.tensor_table(self._model_path(model_name))
+        meta, tensors = self.tensor_table(self._model_path(model_name, pinned))
         n_layer = int(meta[f"{meta['general.architecture']}.block_count"])
         shares = gguf.tensor_split([tuple(st["layers"]) for st in stages], n_layer)
         return gguf.stage_tensors(tensors, n_layer, shares)
 
-    def _model_path(self, name: str) -> Path:
-        meta = MODEL_FILES.get(name)
+    def _model_path(self, name: str, pinned: dict | None = None) -> Path:
+        """The verified file of `name`. `pinned` ({"file", "sha256"}) comes from the plan for a group's own model
+        (S7.5), which the built-in catalog does not list; without it the catalog's pin is used."""
+        meta = pinned if pinned and pinned.get("file") and pinned.get("sha256") else MODEL_FILES.get(name)
         if not meta:
             raise RuntimeFailure("UNSUPPORTED_MODEL", f"{name} has no pinned model file.", retryable=False)
         path = self.model_dir / meta["file"]
@@ -140,7 +142,8 @@ class LlamaCppRuntime:
 
     async def load_deployment(self, deployment_id: str, placement: dict) -> dict:
         model_name = placement["model"]["name"]
-        path = await asyncio.to_thread(self._model_path, model_name)
+        pinned = placement.get("model_file")
+        path = await asyncio.to_thread(self._model_path, model_name, pinned)
         devs, rpc, owners = [], [], {}
         for st in placement["stages"]:
             if st["name"] == self.local_device and self.local_backend != "rpc":
@@ -163,7 +166,7 @@ class LlamaCppRuntime:
             shares = gguf.tensor_split([tuple(st["layers"]) for st in placement["stages"]], n_layer)
         except ValueError as e:
             raise RuntimeFailure("PLACEMENT_UNSUPPORTED", str(e), retryable=False) from None
-        expected = self.stage_tensors(model_name, placement["stages"])
+        expected = self.stage_tensors(model_name, placement["stages"], pinned)
         port, key = _free_port(), secrets.token_urlsafe(24)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / f"{deployment_id}.log"

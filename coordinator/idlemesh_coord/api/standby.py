@@ -92,7 +92,7 @@ async def deploy_split(app, group_id: str, model_name: str, request: dict, stand
     entry = replicas.model_entry(app, group_id, model_name)
     if not entry:
         return None
-    model, _ = entry
+    model, meta = entry
     g = sched.group(group_id)
     exclude = set(exclude or ())
     if standby:  # a standby must not share a node with what it stands in for
@@ -110,7 +110,7 @@ async def deploy_split(app, group_id: str, model_name: str, request: dict, stand
                 model=model_name, kind=kind, reason=explanation.get("reason"))
         return None
     explanation.update({"route": "split", "route_reason": f"{kind}: {reason}"[:200], "standby": standby,
-                        "request": request})
+                        "request": request, "model_file": replicas.pinned_file(meta)})
     dep_id = new_id("dep")
     with store.tx() as c:
         c.execute("INSERT INTO deployments VALUES (?,?,?,?,?,?,?)",

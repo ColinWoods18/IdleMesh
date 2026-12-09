@@ -1074,7 +1074,7 @@ def register(app: FastAPI) -> None:
                 raise ApiError(409, "PLACEMENT_INFEASIBLE", explanation.get("reason", "No feasible placement."),
                                extra={"explanation": explanation})
             explanation.update({"route": "split", "route_reason": why, "standby": False,
-                                "request": body.model_dump()})
+                                "request": body.model_dump(), "model_file": replicas.pinned_file(meta)})
         if body.replace:  # release the previous backends before loading a new revision
             replicas.cancel(request.app, group_id)
             for old in list(g.deployments):

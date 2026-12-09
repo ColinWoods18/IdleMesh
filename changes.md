@@ -59,6 +59,13 @@ table.
 - **S3.1 passes on the MacBook:** input, a lock (node idle at once) and a lid close and open all change the
   readings and the agent's log.
 
+- **Qwen2.5-7B split across the three machines works**, prompted from the command line (runbook, "Qwen2.5-7B
+  split"): Linux layer 0, Mac layer 1, laptop layers 2-27 and the output layer; 4.65 tokens/s, first token in
+  1.3 s, 4% off the prediction. Three coordinator fixes on the way: a group's own model can now be split
+  (3b041bf, a909922), and the fleet no longer restores a copy beside a split that is still loading (99aea79).
+  **Follow-ups:** the agent keeps one worker thread after a pause until the worker restarts, and its default
+  thread ceiling (3) is low; split stages run on CPU only (`rpc-server -d CPU`), so GPUs take no part.
+
 ### Decisions (D-xx)
 
 | ID | Decision | Why | Status |

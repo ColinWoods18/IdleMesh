@@ -1,0 +1,231 @@
+{
+  "benchmark": "pilot-3machine",
+  "utc": "20261209T190917Z",
+  "network": "PC=wifi Linux=ethernet Mac=wifi",
+  "deployment": {
+    "deployment_id": "dep_99c8aa50e22c0ea9",
+    "model": "qwen2.5-0.5b-q8",
+    "state": "ready",
+    "explanation": {
+      "pipeline_version": "placement-pipeline/1",
+      "model": {
+        "name": "qwen2.5-0.5b-q8",
+        "revision": "Qwen/Qwen2.5-0.5B-Instruct-GGUF@q8_0",
+        "class": "dense",
+        "layers": 24,
+        "weights_bytes": 380507256,
+        "synthetic": false
+      },
+      "policy": {
+        "backend_digest": "llama.cpp-v0.9.0",
+        "headroom_fraction": 0.1,
+        "whole_model": true,
+        "active_sequences": 1,
+        "require_all": false,
+        "local_device": "Linux server (env-colin)",
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "weights": {
+          "bandwidth": 0.35,
+          "latency": 0.25,
+          "availability": 0.2,
+          "power": 0.1,
+          "stability": 0.1
+        }
+      },
+      "filtered_out": [],
+      "scores": [
+        {
+          "device_id": "dev_a212dbb56d06d52f",
+          "total": 0.9339,
+          "components": {
+            "bandwidth": 1.0,
+            "latency": 0.8691,
+            "availability": 0.8333,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 41.9,
+            "availability_basis": "fleet"
+          }
+        }
+      ],
+      "single_device_fit": [
+        "dev_a212dbb56d06d52f"
+      ],
+      "feasible": true,
+      "output_layer": {
+        "device_id": "dev_a212dbb56d06d52f",
+        "name": "Linux server (env-colin)",
+        "on_coordinator": false,
+        "reason": "a replica: its one node holds every layer and the output layer"
+      },
+      "stages": [
+        {
+          "device_id": "dev_a212dbb56d06d52f",
+          "name": "Linux server (env-colin)",
+          "layers": [
+            0,
+            24
+          ],
+          "holds_output_head": true,
+          "endpoint": "10.100.10.19:50100",
+          "bandwidth_gbps": 41.9,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 669788402,
+          "kv_bytes": 50331648,
+          "runtime_bytes": 67108864,
+          "headroom_bytes": 400000000,
+          "budget_bytes": 4000000000,
+          "margin_bytes": 2812771086,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 41.9,
+          "availability": 0.8333,
+          "availability_basis": "fleet",
+          "est_compute_ms": 15.99,
+          "rtt_ms": 7.0,
+          "rtt_source": "heartbeat",
+          "link_mbps": 323.9,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 623512,
+          "est_network_ms": 0.0,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:57725"
+        }
+      ],
+      "reservation_bytes": {
+        "dev_a212dbb56d06d52f": 50331648
+      },
+      "latency_budget": {
+        "compute_ms": 15.99,
+        "network_ms": 0.0,
+        "backend_overhead_ms": 0.0,
+        "remote_stages": 0,
+        "per_token_ms": 15.99,
+        "tokens_per_s": 62.54,
+        "dominant_stage": "dev_a212dbb56d06d52f",
+        "rtt_source": null,
+        "links_unmeasured": [],
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      },
+      "capacity_basis": "fits a single eligible device budget",
+      "route": "replica",
+      "route_reason": "fits one node: 2 eligible node(s) can hold the whole model (24 layers); 2 replica(s) requested",
+      "slots": 1,
+      "model_sha256": "ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e"
+    },
+    "deployments": [
+      {
+        "deployment_id": "dep_9a47aa63c430496a",
+        "model": "qwen2.5-0.5b-q8",
+        "state": "ready",
+        "route": "replica",
+        "nodes": [
+          "dev_d6f4cfac75900293"
+        ],
+        "slots": 1
+      },
+      {
+        "deployment_id": "dep_99c8aa50e22c0ea9",
+        "model": "qwen2.5-0.5b-q8",
+        "state": "ready",
+        "route": "replica",
+        "nodes": [
+          "dev_a212dbb56d06d52f"
+        ],
+        "slots": 1
+      }
+    ]
+  },
+  "summary": {
+    "requests": 10,
+    "completed": 10,
+    "median_elapsed_s": 0.614,
+    "median_tokens_per_s": 65.34,
+    "fit_ms_per_token": 2.15,
+    "fit_fixed_s": 0.556,
+    "predicted_ms_per_token": 15.99,
+    "rtt_source": null,
+    "prediction_error_pct": 643.8,
+    "within_30pct": false
+  },
+  "runs": [
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.822,
+      "completion_tokens": 60
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.208,
+      "completion_tokens": 12
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.614,
+      "completion_tokens": 64
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.414,
+      "completion_tokens": 20
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.614,
+      "completion_tokens": 60
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 1.639,
+      "completion_tokens": 12
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.82,
+      "completion_tokens": 64
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.411,
+      "completion_tokens": 20
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.629,
+      "completion_tokens": 60
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.212,
+      "completion_tokens": 12
+    }
+  ]
+}

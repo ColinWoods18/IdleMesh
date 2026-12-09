@@ -217,6 +217,46 @@ When they are needed (stage engine S15–17, or clusters that must separate room
   for the 7B-class run (none is on any machine yet) and the Mac. The rpc rows are llama-server with every layer
   on a loopback rpc-server, the split path's transport.
 
+## Qwen2.5-7B split across the three machines (2026-12-09)
+
+Colin's goal for now: a 7B-class model split across the three workstations, prompted from the command line.
+
+- **Model:** `Qwen2.5-7B-Instruct-Q4_K_M.gguf` (bartowski's single-file conversion; Qwen's own Q4_K_M is two
+  split files, which the model manager does not take), 4.68 GB, Apache-2.0, SHA-256 `65b8fcd9…a1423` as
+  Hugging Face lists it. Downloaded on the Linux VM, copied to the coordinator laptop, added as
+  `qwen2.5-7b-q4km` with `source: local:…`, the licence accepted.
+- **Deploy:** `pilot.py deploy --model qwen2.5-7b-q4km --route split --no-prefetch` (prefetch is catalog-only).
+  Planner: Linux layer 0, Mac layer 1, laptop layers 2-27 and the output layer (the coordinator's machine);
+  ready in 38-41 s. As in S5.6, remote machines get one layer each: a remote stage costs more than it saves.
+- **Prompt:** `pilot.py ask --max-tokens 200 "…"` prints the reply when it is done; the Ollama endpoint streams
+  (`ollama.Client(host="https://127.0.0.1:8765", headers=…, verify=coordinator-control.crt)`).
+
+| Run | Worker threads (laptop, Mac, Linux) | Reply | Time | Decode (llama-server) | Predicted |
+|---|---|---|---|---|---|
+| 1 | 1, 1, 3 | 71 tokens | 52.6 s, TTFT 6.0 s | 346 ms/token | 6.46 tokens/s |
+| 2 | 12, 6, 3 | 74 tokens | 17.3 s, TTFT 1.3 s | 215 ms/token (4.65 tokens/s) | 4.48 tokens/s |
+
+Every stage runs on CPU: the agent starts `rpc-server` with `-d CPU`, so the laptop's RTX 3500 Ada, the A6000 and
+the M1 Pro's GPU take no part in a split. Run 1 was slow because the laptop and Mac workers had one thread each
+(see the agent bug below); `--worker-threads 16` and `8` raised them to 12 and 6.
+
+Bugs found and fixed on the way (coordinator):
+
+- A group's own model (S7.5) could not be split: the llama.cpp runtime knew only the built-in catalog
+  (`UNSUPPORTED_MODEL`), and after loading it read the catalog again, raised `KeyError` and left `llama-server`
+  holding the laptop worker's only RPC connection. Split plans now carry the file and hash (3b041bf, a909922).
+- The fleet's copy keeper did not count a split loading through deploy, restored a copy on the laptop alone, and
+  that copy took the head's worker (99aea79).
+
+Still open:
+
+- **Agent: worker threads after a pause.** Pausing sets the worker's threads to 1; on resume the worker starts
+  before the level is recomputed, and keeps one thread until it restarts. Also, the default ceiling
+  (`--worker-threads 4` × `max_cpu_fraction` 0.75 = 3) is low for a 32-thread workstation.
+- **GPU stages in splits:** let `rpc-server` use the node's GPU (CUDA, Metal) with VRAM in its budget. This is
+  the largest speed-up left; the coordinator laptop could also run its own stage on CUDA (D-42) with a CUDA build.
+- `pilot.py ask` uses the group's default deployment and does not stream; `pilot.py status` shows one deployment.
+
 ## Sprint 8: federation across two real networks (S8.10)
 
 Needs two coordinators on two subnets, for example the Linux server and the Mac, each with at least one agent.

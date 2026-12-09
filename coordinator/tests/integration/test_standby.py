@@ -71,3 +71,28 @@ def test_a_standby_takes_over_at_once_and_a_new_one_is_planned(client, group, ap
     assert g.deployments[sb].placement["standby"] is False
     rid = _ask(alice, tokens=4)
     assert _finished(alice, rid)["status"] == "completed"
+
+
+def test_a_standby_whose_stage_connection_dropped_is_replaced_by_a_standby(client, group, app, runtime):
+    """D-43: a node cut while it held only a standby comes back, but llama.cpp never reconnects the stage. The
+    tunnel reports the drop; the broken standby goes out of service and a new standby is planned, so a reply
+    never moves onto a dead copy."""
+    alice, gid = group["alice"], group["group"]["group_id"]
+    [enroll(client, alice, f"Lab {i}", 8, 8, 50 + i, 2) for i in range(4)]
+    r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small", "standby": True})
+    assert r.status_code == 200, r.text
+    primary, sb = r.json()["deployment_id"], r.json()["standby"]["deployment_id"]
+    g = app.state.scheduler.group(gid)
+    app.state.tunnels.on_drop(sb, "10.0.0.9:50100")  # as the tunnel thread calls it
+    deadline = time.time() + 5
+    while (sb in g.deployments or not any(d.placement.get("standby") for d in g.deployments.values()))             and time.time() < deadline:
+        time.sleep(0.05)
+    assert sb not in g.deployments
+    assert primary in g.deployments and g.deployments[primary].placement.get("standby") is not True
+    new = [d for d in g.deployments.values() if d.placement.get("standby")]
+    assert len(new) == 1 and new[0].deployment_id != sb
+    gone = app.state.store.one("SELECT kind, reason FROM departures WHERE deployment_id = ?", (sb,))
+    assert gone["kind"] == "lost" and "stage connection" in gone["reason"]
+    app.state.tunnels.on_drop(sb, "10.0.0.9:50100")  # a late second report changes nothing
+    rid = _ask(alice, tokens=4)
+    assert _finished(alice, rid)["status"] == "completed"

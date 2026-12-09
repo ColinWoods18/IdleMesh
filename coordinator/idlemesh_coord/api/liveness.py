@@ -8,10 +8,18 @@ itself:
 - **A late heartbeat**: a node serving a deployment whose heartbeat is 1.5 intervals late is probed too, so the
   next request is not placed on a dead node.
 
-A probe is one TLS handshake with the node's tunnel (`probe_tries` tries of `probe_timeout_s`). The agent's own
+A probe is a TLS handshake with the node's tunnel (`TunnelManager.alive`): the TCP connect may take
+`probe_timeout_s` × (`probe_tries` + 1), and the handshake then gets three times what the connect took (at least
+`probe_timeout_s`, `probe_tries` times), so a node behind a slow link is not taken for dead. The agent's own
 process must answer it, so a frozen machine fails it even though its kernel still answers TCP. A node that answers
 is alive, only slow, and keeps its work. A node that does not is **lost**: every deployment on it goes out of
 service now (their replies move, S8.3), and placement leaves it out until it sends a heartbeat again.
+
+- **A dropped stage connection**: llama.cpp never reconnects a stage, so when the device's side of a tunnel
+  connection ends (TCP keepalive gave up during a cut, or the worker exited), that deployment is broken even if
+  the node is back a moment later. It goes out of service at once (`tunnel_dropped`) and is replaced. Before
+  this, a standby whose node was cut while idle stayed "ready" with a dead connection, and the reply moved to it
+  failed.
 
 The coordinator's own machine (D-42) is never probed: if it is gone, so is the coordinator.
 """
@@ -63,10 +71,7 @@ async def node_answers(app, device_id: str) -> bool:
         alive = getattr(app.state.tunnels, "alive", None)
         if alive is None:
             return True
-        for _ in range(s.probe_tries):
-            if await run_in_threadpool(alive, endpoint, d["public_key"], s.probe_timeout_s):
-                return True
-        return False
+        return await run_in_threadpool(alive, endpoint, d["public_key"], s.probe_timeout_s, s.probe_tries)
     host, _, port = endpoint.rpartition(":")  # plaintext worker (tests, a lab without tunnels): a TCP connect
     for _ in range(s.probe_tries):
         try:
@@ -111,6 +116,32 @@ async def device_gone(app, device_id: str, reason: str, silent_s: float | None =
         if p["device_id"] == device_id:
             replicas.fail(app, dep_id, "WORKER_LOST", reason)
     fleet.soon(app)
+
+
+def watch_tunnels(app, loop) -> None:
+    """Have the tunnel manager report dropped stage connections to `tunnel_dropped`, on the coordinator's loop."""
+    def report(owner: str, remote: str) -> None:
+        loop.call_soon_threadsafe(lambda: loop.create_task(tunnel_dropped(app, owner, remote)))
+    try:
+        app.state.tunnels.on_drop = report
+    except AttributeError:  # a stand-in without the hook (tests)
+        pass
+
+
+async def tunnel_dropped(app, deployment_id: str, remote: str) -> None:
+    """A stage connection of a loaded deployment was dropped by the device's side: take the deployment out of
+    service (its replies move; a split is replaced, a standby by a standby). Ignored once it is gone already."""
+    from .app import mark_unavailable
+    for gid, g in list(app.state.scheduler.groups.items()):
+        if deployment_id in g.deployments:
+            reason = f"its stage connection to {remote} was dropped by the device"
+            obs.log(log, logging.WARNING, "stage connection dropped", error_code="WORKER_LOST",
+                    deployment_id=deployment_id, remote=remote)
+            try:
+                await mark_unavailable(app, gid, deployment_id, reason, kind="lost")
+            except Exception:  # noqa: BLE001 - must never stop the coordinator's loop
+                log.exception("cannot take a broken deployment out of service", extra={"error_code": "INTERNAL"})
+            return
 
 
 def maybe_probe_late(app) -> None:

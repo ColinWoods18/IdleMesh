@@ -1,10 +1,12 @@
 """Sudden departure test: a node stops mid-reply with no warning (deploy/sim/README.md, "Power-off test").
 
-Starts a reply, waits for `--after` tokens, then takes the node serving it away in one of three ways:
+Starts a reply, waits for `--after` tokens, then takes the node serving it away in one of three ways, or slows it:
 
   freeze   docker pause: the machine hangs. Its kernel still answers TCP, so connections look alive.
   cut      a power cut: its link drops every packet (netem loss 100%), then it freezes. Nothing answers.
   kill     docker kill: the container and its network vanish.
+  slow     its link gets 500 ms of delay each way, and it stays up. The check that a slow node is not called lost:
+           the reply must finish there with no `recovered` event.
 
 It records every event of the reply with its time, then reports how long the reply stalled, when the coordinator
 noticed (the `recovered` event), whether the reply finished, whether text repeated, and whether the coordinator
@@ -32,10 +34,14 @@ sys.path.insert(0, str(HERE))
 import sim  # noqa: E402  (the fleet's helpers: sign-in, compose, the fleet file)
 
 RESULTS = sim.ROOT / "experiments" / "llamacpp-feasibility" / "results"
+SLOW = "delay 500ms"
 PROMPT = "Count from 1 to 300, separated by single spaces, and nothing else."
 
 
 def take_down(fleet: dict, node: str, mode: str) -> None:
+    if mode == "slow":
+        sim.compose("exec", "-T", node, "sim-link", SLOW, SLOW)  # both directions: a 1 s round trip
+        return
     if mode == "cut":
         sim.compose("exec", "-T", node, "sim-link", "loss 100%")
     sim.compose("kill" if mode == "kill" else "pause", node)
@@ -45,8 +51,9 @@ def bring_back(fleet: dict, node: str, mode: str) -> None:
     if mode == "kill":
         sim.compose("start", node, check=False)
         return
-    sim.compose("unpause", node, check=False)
-    if mode == "cut":
+    if mode != "slow":
+        sim.compose("unpause", node, check=False)
+    if mode in ("cut", "slow"):
         line = next(n for n in sim.all_nodes(fleet) if n["name"] == node).get("netem", "")
         sim.compose("exec", "-T", node, "sim-link", line or "off", check=False)
 
@@ -81,7 +88,7 @@ def head_processes() -> list[str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--mode", choices=["freeze", "cut", "kill"], default="cut")
+    ap.add_argument("--mode", choices=["freeze", "cut", "kill", "slow"], default="cut")
     ap.add_argument("--after", type=int, default=15, help="tokens streamed before the node goes")
     ap.add_argument("--max-tokens", type=int, default=160)
     ap.add_argument("--node", help="which node to take (default: a remote node serving the reply)")
@@ -178,7 +185,10 @@ def measure(a, fleet, c, gid, rid, t0, events, gone, on_token) -> dict:
     before = [e["t"] for e in tokens if t_down is not None and e["t"] <= t_down]
     after = [e["t"] for e in tokens if t_down is not None and e["t"] > t_down]
     recovered = [e for e in events if e["type"] == "recovered"]
-    nums = [w for w in answer.split() if w.isdigit()]
+    words = answer.split()
+    if words and not answer[-1:].isspace():
+        words = words[:-1]  # the token limit can cut the last number short ("56 5" for 57): not a repeat
+    nums = [w for w in words if w.isdigit()]
     repeats = sum(1 for x, y in zip(nums, nums[1:]) if int(y) <= int(x))
     gaps = [round(y - x, 3) for x, y in zip([e["t"] for e in tokens], [e["t"] for e in tokens][1:])]
 

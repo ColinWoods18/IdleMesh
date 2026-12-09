@@ -1,0 +1,128 @@
+{
+  "test": "sudden-departure",
+  "utc": "20261209T002324Z",
+  "mode": "cut",
+  "route": "split",
+  "nodes": [
+    "lab-a-2"
+  ],
+  "taken": "lab-a-2",
+  "error": null,
+  "summary": {
+    "status": "failed",
+    "error_code": "WORKER_LOST",
+    "tokens": 20,
+    "tokens_before": 15,
+    "down_at_s": 0.965,
+    "down_took_s": 0.45,
+    "stall_s": 0.049,
+    "noticed_after_s": 3.254,
+    "recovering_after_s": 3.254,
+    "recoveries": [
+      {
+        "kind": "lost",
+        "attempt": 2,
+        "streamed_tokens": 20,
+        "wait_ms": 2.3
+      }
+    ],
+    "repeated_numbers": 0,
+    "max_gap_s": 0.049,
+    "total_s": 1.196,
+    "coordinator_ok": false,
+    "next_request": {
+      "status": "failed",
+      "error_code": "WORKER_LOST",
+      "elapsed_s": 0.01
+    },
+    "deployment_after": "ready",
+    "head_llama_server_after": [],
+    "copies_before": 2,
+    "copies_restored_after_s": 16.1
+  },
+  "events": [
+    {
+      "t": 0.007,
+      "type": "queued",
+      "position": 1
+    },
+    {
+      "t": 0.007,
+      "type": "started",
+      "deployment_id": "dep_a7eb90ffa5e361d1",
+      "attempt": 1,
+      "route": "split",
+      "route_reason": "standby: keeping 2 copies (window busy-waking-hours)",
+      "nodes": [
+        "dev_a45c5c670ec9e718"
+      ],
+      "partition_map": [
+        {
+          "device_id": "dev_a45c5c670ec9e718",
+          "layers": [
+            0,
+            24
+          ],
+          "model_mib": 500.79,
+          "expected_mib": 500.79
+        }
+      ]
+    },
+    {
+      "t": 4.219,
+      "type": "recovering",
+      "kind": "lost",
+      "from_deployment": "dep_a7eb90ffa5e361d1",
+      "streamed_tokens": 20,
+      "wait_s": 20
+    },
+    {
+      "t": 4.219,
+      "type": "recovered",
+      "attempt": 2,
+      "kind": "lost",
+      "from_deployment": "dep_a7eb90ffa5e361d1",
+      "to_deployment": "dep_f74573f4d1e5da63",
+      "streamed_tokens": 20,
+      "wait_ms": 2.3
+    },
+    {
+      "t": 9.226,
+      "type": "recovering",
+      "kind": "lost",
+      "from_deployment": "dep_f74573f4d1e5da63",
+      "streamed_tokens": 20,
+      "wait_s": 20
+    },
+    {
+      "t": 9.226,
+      "type": "failed",
+      "code": "WORKER_LOST",
+      "message": "A required device became unavailable and no other deployment could take the request over.",
+      "retryable": true
+    }
+  ],
+  "token_times": [
+    0.366,
+    0.413,
+    0.456,
+    0.497,
+    0.54,
+    0.58,
+    0.624,
+    0.667,
+    0.709,
+    0.751,
+    0.795,
+    0.837,
+    0.879,
+    0.921,
+    0.964,
+    1.012,
+    1.056,
+    1.104,
+    1.153,
+    1.196
+  ],
+  "answer": "1 2 3 4 5 6 7 8 9 10"
+}

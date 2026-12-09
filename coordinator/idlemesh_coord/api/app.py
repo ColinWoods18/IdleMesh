@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
         from ..federation import PeerRuntime
         app.state.scheduler.peer_runtime = PeerRuntime(app)
         _restore_deployments(app)
+        liveness.watch_tunnels(app, asyncio.get_running_loop())
         monitor = asyncio.get_running_loop().create_task(_liveness_monitor(app))
         yield
         monitor.cancel()

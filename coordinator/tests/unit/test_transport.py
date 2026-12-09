@@ -9,7 +9,7 @@ import pytest
 
 from idlemesh_coord.fsperm import describe_acl, is_owner_only
 from idlemesh_coord.transport import (CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate,
-                            rpc_command, rtt_summary)
+                            probe_waits, rpc_command, rtt_summary)
 
 
 class EchoTLSServer:
@@ -23,8 +23,10 @@ class EchoTLSServer:
         ctx.load_verify_locations(cadata=client_cert_pem)
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.writers: set = set()
 
         async def handle(r, w):
+            self.writers.add(w)
             try:
                 while data := await r.read(65536):
                     w.write(data)
@@ -40,6 +42,11 @@ class EchoTLSServer:
 
     def close(self):
         self.loop.call_soon_threadsafe(self.server.close)
+
+    def drop_all(self):
+        """The device's side ends every connection (its worker exited, or its link was cut)."""
+        for w in list(self.writers):
+            self.loop.call_soon_threadsafe(w.close)
 
 
 @pytest.fixture
@@ -179,3 +186,79 @@ def test_measure_rtt_rejects_another_rpc_protocol_and_impostors(ids):
     finally:
         old.close()
         fake.close()
+
+
+def test_liveness_probe_tells_an_answering_agent_from_a_silent_or_absent_one(ids):
+    """D-43: the agent must answer the TLS handshake; a machine whose kernel accepts TCP but whose agent is frozen
+    fails after the handshake tries, and a closed port fails at once."""
+    import time
+    coord, device, _ = ids
+    tunnels = TunnelManager(coord)
+    up = EchoTLSServer(device, coord.cert_pem)
+    assert tunnels.alive(up.endpoint, device.cert_pem, timeout=0.2, tries=2)
+
+    frozen = socket.socket()
+    frozen.bind(("127.0.0.1", 0))
+    frozen.listen(8)  # the kernel completes the connect; nothing ever speaks TLS
+    t0 = time.perf_counter()
+    assert not tunnels.alive(f"127.0.0.1:{frozen.getsockname()[1]}", device.cert_pem, timeout=0.2, tries=2)
+    assert 0.35 < time.perf_counter() - t0 < 1.5
+    frozen.close()
+
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    port = closed.getsockname()[1]
+    closed.close()
+    t0 = time.perf_counter()
+    assert not tunnels.alive(f"127.0.0.1:{port}", device.cert_pem, timeout=0.2, tries=2)
+    assert time.perf_counter() - t0 < 1.0
+    up.close()
+
+
+def test_a_slow_connect_buys_the_handshake_more_time():
+    """A node behind 500 ms each way connects after about 1 s; its handshake needs about 1 s more. It gets 3 s
+    instead of the 0.5 s that would call it lost. A fast connect keeps the short wait, so a frozen node on a
+    fast link is still caught quickly."""
+    assert probe_waits(1.0, 0.5) == 3.0
+    assert probe_waits(0.002, 0.5) == 0.5
+
+
+def test_forwarder_reports_a_stage_connection_the_device_dropped(ids):
+    """D-43: llama.cpp never reconnects a stage, so a connection the device's side ends breaks the deployment.
+    llama-server closing its side, or the coordinator closing the tunnel, is not a drop."""
+    import time
+    coord, device, _ = ids
+    tunnels = TunnelManager(coord)
+    drops = []
+    tunnels.on_drop = lambda owner, remote: drops.append((owner, remote))
+    srv = EchoTLSServer(device, coord.cert_pem)
+    host, port = tunnels.open("dep_a", srv.endpoint, device.cert_pem).split(":")
+
+    def connected():
+        s = socket.create_connection((host, int(port)), timeout=5)
+        s.sendall(b"x")
+        assert s.recv(1) == b"x"
+        return s
+
+    def wait_for(n):
+        t0 = time.perf_counter()
+        while len(drops) < n and time.perf_counter() - t0 < 3:
+            time.sleep(0.02)
+        time.sleep(0.2)
+
+    connected().close()  # llama-server closes first: not a drop
+    wait_for(1)
+    assert drops == []
+
+    s = connected()
+    srv.drop_all()  # the device ends it
+    wait_for(1)
+    assert drops == [("dep_a", srv.endpoint)]
+    s.close()
+
+    s = connected()
+    tunnels.close("dep_a")  # an unload: not a drop
+    wait_for(2)
+    assert drops == [("dep_a", srv.endpoint)]
+    s.close()
+    srv.close()

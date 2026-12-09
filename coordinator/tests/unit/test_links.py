@@ -220,7 +220,7 @@ def test_without_an_eligible_coordinator_device_the_best_ranked_holds_it_and_say
     assert out["stages"][-1]["device_id"] == "fast" and not out["output_layer"]["on_coordinator"]
     assert "coord (the coordinator's machine) is not eligible: paused by owner" in out["output_layer"]["reason"]
     missing = plan(nodes[1:], QWEN, PlacementPolicy(backend_digest="fake-runtime-0.1", local_device="nobody"))
-    assert "no enrolled device has that name" in missing["output_layer"]["reason"]
+    assert "not among the devices for this plan" in missing["output_layer"]["reason"]
     unset = plan(nodes[1:], QWEN, PlacementPolicy(backend_digest="fake-runtime-0.1"))
     assert "no device on the coordinator's machine is configured" in unset["output_layer"]["reason"]
 

@@ -68,6 +68,11 @@ async def _replace(app, group_id: str, lost, reason: str, t0: float) -> None:
                                    kind="standby", t0=time.perf_counter(), reason="new standby after a promotion",
                                    lost=lost.deployment_id)
             return
+        if lost.placement.get("standby"):  # a broken standby is replaced by a standby, not a second primary
+            await deploy_split(app, group_id, model, lost.placement.get("request", {}), standby=True,
+                               kind="standby", t0=t0, reason=f"replacing a standby: {reason}",
+                               lost=lost.deployment_id)
+            return
         await deploy_split(app, group_id, model, lost.placement.get("request", {}), standby=False, kind="reload",
                            t0=t0, reason=reason, lost=lost.deployment_id)
     except Exception:  # noqa: BLE001 - a background replacement must never take the coordinator down

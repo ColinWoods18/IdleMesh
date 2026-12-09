@@ -44,7 +44,7 @@ class ProbedTunnels(Tunnels):
         self.dead: set[str] = set()
         self.probes: list[str] = []
 
-    def alive(self, remote, cert, timeout=0.5):
+    def alive(self, remote, cert, timeout=0.5, tries=2):
         self.probes.append(remote)
         return remote not in self.dead
 

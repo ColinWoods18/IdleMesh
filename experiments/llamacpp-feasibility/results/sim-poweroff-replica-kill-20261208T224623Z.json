@@ -26,7 +26,7 @@
         "wait_ms": 5.8
       }
     ],
-    "repeated_numbers": 1,
+    "repeated_numbers": 0,
     "max_gap_s": 1.003,
     "total_s": 8.995,
     "coordinator_ok": true,
@@ -38,7 +38,8 @@
     "deployment_after": "ready",
     "head_llama_server_after": [],
     "copies_before": 2,
-    "copies_restored_after_s": 42.4
+    "copies_restored_after_s": 42.4,
+    "repeated_numbers_note": "re-scored: the last number was cut short by the token limit"
   },
   "events": [
     {

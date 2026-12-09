@@ -302,8 +302,10 @@ def _output_layer(head: dict, host: DeviceProfile | None, chosen: list[DevicePro
                "within its budget: the best-ranked device holds it")
     else:
         out = next((f for f in filtered if f.get("name") == policy.local_device), None)
-        why = (f"{policy.local_device} (the coordinator's machine) is not eligible: "
-               f"{out['reason'] if out else 'no enrolled device has that name'}; the best-ranked device holds it")
+        missing = out["reason"] if out else ("not among the devices for this plan (not enrolled, or holding "
+                                             "another copy of the model)")
+        why = (f"{policy.local_device} (the coordinator's machine) is not eligible: {missing}; "
+               "the best-ranked device holds it")
     return {"device_id": head["device_id"], "name": head["name"],
             "on_coordinator": (bool(policy.local_device) and head["name"] == policy.local_device
                                and not policy.whole_model), "reason": why}

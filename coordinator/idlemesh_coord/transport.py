@@ -151,7 +151,7 @@ def keepalive(sock: socket.socket, idle_s: int = 2, interval_s: int = 1, count: 
 
 
 class _Forwarder:
-    def __init__(self, remote: str, ctx: ssl.SSLContext, expected_der: bytes):
+    def __init__(self, remote: str, ctx: ssl.SSLContext, expected_der: bytes, on_drop=None):
         host, _, port = remote.rpartition(":")
         self.host, self.port = host.strip("[]"), int(port)
         self.ctx, self.expected_der = ctx, expected_der
@@ -160,12 +160,17 @@ class _Forwarder:
         self.connections = 0
         self.bytes_to_device = 0
         self.writers: set[asyncio.StreamWriter] = set()
+        # Called when the device's side of a connection ends first while the forwarder is open (D-43): llama.cpp
+        # never reconnects a stage, so the deployment is broken even if the node is back by now.
+        self.on_drop = on_drop
+        self.stopping = False
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
         self.local_port = self.server.sockets[0].getsockname()[1]
 
-    async def _pipe(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, outbound: bool = False) -> None:
+    async def _pipe(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, outbound: bool = False,
+                    ended: list | None = None) -> None:
         try:
             while data := await r.read(1 << 16):
                 if outbound:
@@ -175,6 +180,8 @@ class _Forwarder:
         except (ConnectionError, ssl.SSLError, OSError):
             pass
         finally:
+            if ended is not None and not ended:
+                ended.append("local" if outbound else "device")  # before closing: that ends the other pipe too
             w.close()
 
     async def _handle(self, lr: asyncio.StreamReader, lw: asyncio.StreamWriter) -> None:
@@ -197,16 +204,31 @@ class _Forwarder:
         if sock is not None:
             keepalive(sock)
         self.writers.update((lw, rw))
-        await asyncio.gather(self._pipe(lr, rw, outbound=True), self._pipe(rr, lw), return_exceptions=True)
+        ended: list[str] = []
+        await asyncio.gather(self._pipe(lr, rw, outbound=True, ended=ended), self._pipe(rr, lw, ended=ended),
+                             return_exceptions=True)
         self.writers.difference_update((lw, rw))
+        # The device's side ended first (keepalive gave up, the worker exited): not llama-server closing it.
+        if ended[:1] == ["device"] and not self.stopping and self.on_drop is not None:
+            try:
+                self.on_drop()
+            except Exception:  # noqa: BLE001 - a callback must never break the tunnel thread
+                pass
 
     async def stop(self) -> None:
+        self.stopping = True
         if self.server:
             self.server.close()
         for w in list(self.writers):
             w.close()
         if self.server:
             await self.server.wait_closed()
+
+
+def probe_waits(connect_s: float, timeout: float) -> float:
+    """How long a liveness probe waits for the TLS handshake after a TCP connect that took `connect_s` (D-43):
+    the handshake needs about one more round trip, so three times the connect, and at least `timeout`."""
+    return max(timeout, 3 * connect_s)
 
 
 class TunnelManager:
@@ -218,6 +240,9 @@ class TunnelManager:
         self.thread = threading.Thread(target=self.loop.run_forever, name="difa-tunnels", daemon=True)
         self.thread.start()
         self._open: dict[str, list[_Forwarder]] = {}
+        # on_drop(owner, remote): a stage connection of deployment `owner` was dropped by the device's side. Called
+        # on the tunnel thread; the coordinator sets it (liveness.tunnel_dropped).
+        self.on_drop = None
 
     def _call(self, coro, timeout: float = 15):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
@@ -227,7 +252,8 @@ class TunnelManager:
         if not is_certificate(device_cert_pem):
             raise TunnelError("device has no enrolled certificate; re-enroll it with a current agent")
         der = x509.load_pem_x509_certificate(device_cert_pem.encode()).public_bytes(serialization.Encoding.DER)
-        fwd = _Forwarder(remote, self.identity.client_context(device_cert_pem), der)
+        fwd = _Forwarder(remote, self.identity.client_context(device_cert_pem), der,
+                         on_drop=lambda: self.on_drop and self.on_drop(owner, remote))
         self._call(fwd.start())
         self._open.setdefault(owner, []).append(fwd)
         return f"127.0.0.1:{fwd.local_port}"
@@ -247,13 +273,42 @@ class TunnelManager:
         except (OSError, asyncio.TimeoutError, TimeoutError) as e:
             raise TunnelError(f"cannot reach the worker tunnel at {remote}: {e or 'timeout'}") from None
 
-    def alive(self, remote: str, device_cert_pem: str, timeout: float = 0.5) -> bool:
-        """Whether a node's agent completes a TLS handshake within `timeout` (D-43). Its own process must answer,
-        so a frozen or powered-off machine fails, even where a kernel would still accept the TCP connection."""
+    def alive(self, remote: str, device_cert_pem: str, timeout: float = 0.5, tries: int = 2) -> bool:
+        """Whether a node's agent completes a TLS handshake (D-43). Its own process must answer, so a frozen or
+        powered-off machine fails, even where a kernel would still accept the TCP connection.
+
+        A slow link must not look dead: a handshake takes two round trips, and a node behind 500 ms of delay each
+        way needs 2 s. So the connect and the handshake are timed apart (`probe_waits`): the connect may take
+        `timeout * (tries + 1)` (1.5 s by default: a powered-off node never connects), and the handshake then
+        gets three times what the connect took, at least `timeout`. A frozen machine connects at once and never
+        answers: it fails after `tries` handshakes of `timeout`. A refused connection fails at once."""
+        connect_wait = timeout * (tries + 1)
+
+        async def once() -> bool:
+            host, _, port = remote.rpartition(":")
+            host = host.strip("[]")
+            for _ in range(max(1, tries)):
+                t0 = time.perf_counter()
+                try:
+                    _, w = await asyncio.wait_for(asyncio.open_connection(host, int(port)), connect_wait)
+                except (OSError, asyncio.TimeoutError, TimeoutError):
+                    return False  # powered off, cut off, or refused: no point trying again
+                try:
+                    await asyncio.wait_for(w.start_tls(self.identity.client_context(device_cert_pem),
+                                                       server_hostname=host),
+                                           probe_waits(time.perf_counter() - t0, timeout))
+                    return True
+                except (asyncio.TimeoutError, TimeoutError):
+                    continue  # connected but silent: frozen, or busy for a moment
+                except (OSError, ssl.SSLError):
+                    return False
+                finally:
+                    w.close()
+            return False
+
         try:
-            self.probe(remote, device_cert_pem, timeout)
-            return True
-        except TunnelError:
+            return self._call(once(), max(1, tries) * (connect_wait + probe_waits(connect_wait, timeout)) + 1)
+        except Exception:  # noqa: BLE001 - a probe answers yes or no
             return False
 
     def measure_rtt(self, remote: str, device_cert_pem: str, samples: int = 16, timeout: float = 5) -> dict:

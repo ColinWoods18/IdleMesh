@@ -41,6 +41,15 @@ table.
   (S4.7 was −42.8% and −34.5%). The coordinator on the Mac needed the same Local Network permission as the agent:
   its Python was cut off after about 20 s until started from Terminal.app.
 
+- **S5.1 on the machines (in part):** the agent gave `127.0.0.0/8` as its subnet when it reached the coordinator
+  over loopback (the coordinator's own machine, or a tunnel). Fixed in `agent/src/netid.rs` (a289584): it then
+  uses the default route's subnet. All three subnets are now correct, and a subnet change made the coordinator
+  retest the link at once (`network_changed`). On Wi-Fi, RTT jitter (11 to 142 ms between the laptop and the
+  Mac in one room) means no RTT threshold maps rooms, so `clusters.max_rtt_ms` stays 5. Link degradation and a
+  laptop changing networks are still to do.
+- **S3.1 passes on the MacBook:** input, a lock (node idle at once) and a lid close and open all change the
+  readings and the agent's log.
+
 ### Follow-ups
 
 - The macOS installer and Local Network permission (above), for the coordinator as well when it runs on a Mac.

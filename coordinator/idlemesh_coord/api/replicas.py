@@ -235,7 +235,9 @@ async def _load(app, dep_id: str, p: dict, worker: dict, cert: str) -> None:
     try:
         if st["transport"] == "mtls":
             try:
-                st["rpc_endpoint"] = await run_in_threadpool(app.state.tunnels.open, dep_id, worker["endpoint"], cert)
+                # HTTP: llama-server closes idle connections itself, which is not a lost worker.
+                st["rpc_endpoint"] = await run_in_threadpool(app.state.tunnels.open, dep_id, worker["endpoint"], cert,
+                                                             report_drops=False)
             except TunnelError as e:
                 raise RuntimeFailure("TUNNEL_FAILED", f"{st['name']}: {e}") from None
         else:

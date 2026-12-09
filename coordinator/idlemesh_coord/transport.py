@@ -247,13 +247,17 @@ class TunnelManager:
     def _call(self, coro, timeout: float = 15):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
 
-    def open(self, owner: str, remote: str, device_cert_pem: str) -> str:
-        """Start a forwarder for one remote stage of deployment `owner`; returns its loopback endpoint."""
+    def open(self, owner: str, remote: str, device_cert_pem: str, report_drops: bool = True) -> str:
+        """Start a forwarder for one remote stage of deployment `owner`; returns its loopback endpoint.
+
+        `report_drops` is for llama.cpp RPC stages, whose one connection lasts as long as the deployment. A
+        replica's llama-server speaks HTTP and closes idle keep-alive connections itself (after 5 s), so its
+        forwarder must not call that a lost worker; heartbeats and liveness probes catch a lost replica node."""
         if not is_certificate(device_cert_pem):
             raise TunnelError("device has no enrolled certificate; re-enroll it with a current agent")
         der = x509.load_pem_x509_certificate(device_cert_pem.encode()).public_bytes(serialization.Encoding.DER)
         fwd = _Forwarder(remote, self.identity.client_context(device_cert_pem), der,
-                         on_drop=lambda: self.on_drop and self.on_drop(owner, remote))
+                         on_drop=(lambda: self.on_drop and self.on_drop(owner, remote)) if report_drops else None)
         self._call(fwd.start())
         self._open.setdefault(owner, []).append(fwd)
         return f"127.0.0.1:{fwd.local_port}"

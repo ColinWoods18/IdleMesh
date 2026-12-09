@@ -43,7 +43,7 @@ class FakeTunnels:
     def measure_rtt(self, remote, cert, samples=16, timeout=5):
         return {"mean_ms": 1.5, "median_ms": 1.4, "min_ms": 1.2, "p90_ms": 1.9, "p95_ms": 2.0, "samples": 16}
 
-    def open(self, owner, remote, cert):
+    def open(self, owner, remote, cert, report_drops=True):
         return "127.0.0.1:1"
 
     def close(self, owner):

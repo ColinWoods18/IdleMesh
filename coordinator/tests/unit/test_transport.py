@@ -262,3 +262,24 @@ def test_forwarder_reports_a_stage_connection_the_device_dropped(ids):
     assert drops == [("dep_a", srv.endpoint)]
     s.close()
     srv.close()
+
+
+def test_a_replica_forwarder_does_not_report_the_device_closing(ids):
+    """A replica's llama-server closes idle HTTP keep-alive connections after 5 s. On the machines (2026-12-09)
+    each close was taken as a lost worker and the fleet replaced the replica every few seconds."""
+    import time
+    coord, device, _ = ids
+    tunnels = TunnelManager(coord)
+    drops = []
+    tunnels.on_drop = lambda owner, remote: drops.append((owner, remote))
+    srv = EchoTLSServer(device, coord.cert_pem)
+    host, port = tunnels.open("dep_r", srv.endpoint, device.cert_pem, report_drops=False).split(":")
+    s = socket.create_connection((host, int(port)), timeout=5)
+    s.sendall(b"x")
+    assert s.recv(1) == b"x"
+    srv.drop_all()  # the device ends it, as llama-server does with an idle connection
+    time.sleep(0.5)
+    assert drops == []
+    s.close()
+    tunnels.close("dep_r")
+    srv.close()

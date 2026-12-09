@@ -48,9 +48,11 @@ def own_model(app, group):
 class Tunnels:
     def __init__(self, real):
         self.identity, self.opened, self.closed = real.identity, [], []
+        self.reports_drops: dict[str, bool] = {}
 
-    def open(self, owner, remote, cert):
+    def open(self, owner, remote, cert, report_drops=True):
         self.opened.append((owner, remote))
+        self.reports_drops[owner] = report_drops
         return f"127.0.0.1:{60000 + len(self.opened)}"
 
     def close(self, owner):
@@ -145,6 +147,7 @@ def test_a_model_that_fits_one_node_becomes_replicas_and_serves(client, group, a
     deps = alice.get(f"/api/v1/groups/{gid}/deployment").json()["deployments"]
     assert [d["state"] for d in deps] == ["ready", "ready"] and {d["route"] for d in deps} == {"replica"}
     assert len(tunnels.opened) == 2
+    assert set(tunnels.reports_drops.values()) == {False}  # llama-server closes idle HTTP connections itself
 
     r = alice.post("/api/v1/requests", json={"model": MODEL, "visibility": "private", "max_output_tokens": 8,
                                              "messages": [{"role": "user", "content": "hi"}]})

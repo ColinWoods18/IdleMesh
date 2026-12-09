@@ -37,9 +37,13 @@ table.
   app bundle with that usage string and have the owner approve Local Network access once; an unsigned
   rebuild may count as a new app and need approving again.
 
+- **S5.3 and S5.6 pass on the machines:** three machines −18.2%, two −9.4%, the MacBook as head on Wi-Fi −25.2%
+  (S4.7 was −42.8% and −34.5%). The coordinator on the Mac needed the same Local Network permission as the agent:
+  its Python was cut off after about 20 s until started from Terminal.app.
+
 ### Follow-ups
 
-- The macOS installer and Local Network permission (above).
+- The macOS installer and Local Network permission (above), for the coordinator as well when it runs on a Mac.
 
 ---
 

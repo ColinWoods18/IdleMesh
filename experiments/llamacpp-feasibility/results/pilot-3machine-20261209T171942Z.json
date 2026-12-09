@@ -1,0 +1,361 @@
+{
+  "benchmark": "pilot-3machine",
+  "utc": "20261209T171942Z",
+  "network": "Mac=wifi Windows=wifi Linux=server-network",
+  "deployment": {
+    "deployment_id": "dep_ea20708bb28bb448",
+    "model": "qwen2.5-0.5b-q8",
+    "state": "ready",
+    "explanation": {
+      "pipeline_version": "placement-pipeline/1",
+      "model": {
+        "name": "qwen2.5-0.5b-q8",
+        "revision": "Qwen/Qwen2.5-0.5B-Instruct-GGUF@q8_0",
+        "class": "dense",
+        "layers": 24,
+        "weights_bytes": 380507256,
+        "synthetic": false
+      },
+      "policy": {
+        "backend_digest": "llama.cpp-v0.9.0",
+        "headroom_fraction": 0.1,
+        "whole_model": false,
+        "active_sequences": 1,
+        "require_all": true,
+        "local_device": "MacBook Pro (M1 Pro)",
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "weights": {
+          "bandwidth": 0.35,
+          "latency": 0.25,
+          "availability": 0.2,
+          "power": 0.1,
+          "stability": 0.1
+        }
+      },
+      "filtered_out": [],
+      "scores": [
+        {
+          "device_id": "dev_7034598f6250b621",
+          "total": 0.8856,
+          "components": {
+            "bandwidth": 1.0,
+            "latency": 0.9423,
+            "availability": 0.5,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 92.5,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_d38871946483c771",
+          "total": 0.5954,
+          "components": {
+            "bandwidth": 0.5978,
+            "latency": 0.3448,
+            "availability": 0.5,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 55.3,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_5f1bad8411a1ad2e",
+          "total": 0.5507,
+          "components": {
+            "bandwidth": 0.3557,
+            "latency": 0.5049,
+            "availability": 0.5,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 32.9,
+            "availability_basis": "fleet"
+          }
+        }
+      ],
+      "single_device_fit": [
+        "dev_7034598f6250b621",
+        "dev_d38871946483c771",
+        "dev_5f1bad8411a1ad2e"
+      ],
+      "feasible": true,
+      "output_layer": {
+        "device_id": "dev_7034598f6250b621",
+        "name": "MacBook Pro (M1 Pro)",
+        "on_coordinator": true,
+        "reason": "the coordinator's own machine: the logits stay off the network"
+      },
+      "stages": [
+        {
+          "device_id": "dev_5f1bad8411a1ad2e",
+          "name": "Windows laptop",
+          "layers": [
+            0,
+            1
+          ],
+          "holds_output_head": false,
+          "endpoint": "10.10.128.64:50100",
+          "bandwidth_gbps": 32.9,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 15854469,
+          "kv_bytes": 2097152,
+          "runtime_bytes": 67108864,
+          "headroom_bytes": 800000000,
+          "budget_bytes": 8000000000,
+          "margin_bytes": 7114939515,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 32.9,
+          "availability": 0.5,
+          "availability_basis": "fleet",
+          "est_compute_ms": 0.48,
+          "rtt_ms": 8.24,
+          "rtt_source": "tunnel",
+          "link_mbps": 267.4,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 15768,
+          "est_network_ms": 8.88,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:63605",
+          "planned_rtt_ms": 47.6,
+          "rtt_measurement": {
+            "mean_ms": 8.24,
+            "median_ms": 7.38,
+            "min_ms": 4.12,
+            "p90_ms": 11.93,
+            "p95_ms": 12.67,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_d38871946483c771",
+          "name": "Linux server (env-colin)",
+          "layers": [
+            1,
+            2
+          ],
+          "holds_output_head": false,
+          "endpoint": "10.100.10.19:50100",
+          "bandwidth_gbps": 55.3,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 15854469,
+          "kv_bytes": 2097152,
+          "runtime_bytes": 67108864,
+          "headroom_bytes": 400000000,
+          "budget_bytes": 4000000000,
+          "margin_bytes": 3514939515,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 55.3,
+          "availability": 0.5,
+          "availability_basis": "fleet",
+          "est_compute_ms": 0.29,
+          "rtt_ms": 6.31,
+          "rtt_source": "tunnel",
+          "link_mbps": 142.9,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 15768,
+          "est_network_ms": 7.32,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:63608",
+          "planned_rtt_ms": 92.3,
+          "rtt_measurement": {
+            "mean_ms": 6.31,
+            "median_ms": 5.64,
+            "min_ms": 3.96,
+            "p90_ms": 9.41,
+            "p95_ms": 11.49,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_7034598f6250b621",
+          "name": "MacBook Pro (M1 Pro)",
+          "layers": [
+            2,
+            24
+          ],
+          "holds_output_head": true,
+          "endpoint": "127.0.0.1:50052",
+          "bandwidth_gbps": 92.5,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 493438891,
+          "kv_bytes": 46137344,
+          "runtime_bytes": 67108864,
+          "headroom_bytes": 800000000,
+          "budget_bytes": 8000000000,
+          "margin_bytes": 6593314901,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 92.5,
+          "availability": 0.5,
+          "availability_basis": "fleet",
+          "est_compute_ms": 5.33,
+          "rtt_ms": 3.0,
+          "rtt_source": "heartbeat",
+          "link_mbps": null,
+          "link_source": null,
+          "traffic_bytes_per_token": 623512,
+          "est_network_ms": 0.0
+        }
+      ],
+      "reservation_bytes": {
+        "dev_5f1bad8411a1ad2e": 2097152,
+        "dev_d38871946483c771": 2097152,
+        "dev_7034598f6250b621": 46137344
+      },
+      "latency_budget": {
+        "compute_ms": 6.1,
+        "network_ms": 16.2,
+        "backend_overhead_ms": 4.32,
+        "remote_stages": 2,
+        "per_token_ms": 26.62,
+        "tokens_per_s": 37.57,
+        "dominant_stage": "dev_5f1bad8411a1ad2e",
+        "rtt_source": "tunnel",
+        "links_unmeasured": [],
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      },
+      "capacity_basis": "fits a single eligible device budget",
+      "route": "split",
+      "route_reason": "split requested",
+      "standby": false,
+      "request": {
+        "model": "qwen2.5-0.5b-q8",
+        "require_all": true,
+        "prefetch": true,
+        "route": "split",
+        "replicas": 1,
+        "slots": 1,
+        "replace": true,
+        "standby": false,
+        "autoscale": false
+      },
+      "planned_latency_budget": {
+        "compute_ms": 6.1,
+        "network_ms": 144.05,
+        "backend_overhead_ms": 4.32,
+        "remote_stages": 2,
+        "per_token_ms": 154.47,
+        "tokens_per_s": 6.47,
+        "dominant_stage": "dev_d38871946483c771",
+        "rtt_source": "heartbeat",
+        "links_unmeasured": [],
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      }
+    },
+    "deployments": [
+      {
+        "deployment_id": "dep_ea20708bb28bb448",
+        "model": "qwen2.5-0.5b-q8",
+        "state": "ready",
+        "route": "split",
+        "nodes": [
+          "dev_5f1bad8411a1ad2e",
+          "dev_d38871946483c771",
+          "dev_7034598f6250b621"
+        ],
+        "slots": 1
+      }
+    ]
+  },
+  "summary": {
+    "requests": 10,
+    "completed": 10,
+    "median_elapsed_s": 1.446,
+    "median_tokens_per_s": 25.1,
+    "fit_ms_per_token": 35.59,
+    "fit_fixed_s": 0.125,
+    "predicted_ms_per_token": 26.62,
+    "rtt_source": "tunnel",
+    "prediction_error_pct": -25.2,
+    "within_30pct": true
+  },
+  "runs": [
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 2.273,
+      "completion_tokens": 60
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.627,
+      "completion_tokens": 12
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 2.896,
+      "completion_tokens": 64
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.834,
+      "completion_tokens": 20
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 2.065,
+      "completion_tokens": 60
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.415,
+      "completion_tokens": 12
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 2.055,
+      "completion_tokens": 64
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.836,
+      "completion_tokens": 20
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 2.288,
+      "completion_tokens": 60
+    },
+    {
+      "status": "completed",
+      "error_code": null,
+      "elapsed_s": 0.63,
+      "completion_tokens": 12
+    }
+  ]
+}

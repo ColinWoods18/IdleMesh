@@ -198,6 +198,26 @@ Needs two coordinators on two subnets, for example the Linux server and the Mac,
 | 2026-12-09 10:00:09 | MacBook Pro M1 Pro | same | 42.2 | 247.7 | 42.2 | `degraded` |
 | 2026-12-09 | scp of 200 MB from the laptop | as above | — | — | Linux 126, Mac 151 | sanity check: same order as the tunnel test |
 
+**S5.3 and S5.6 acceptance runs, 2026-12-09** (`pilot bench --n 10`, Qwen2.5-0.5B Q8, llama.cpp v0.9.0):
+
+| Layout | Stages | Links at deploy | Predicted (tunnel RTT) | Measured (fit) | Error | Results file |
+|---|---|---|---|---|---|---|
+| Three machines, laptop as head | Linux 0, Mac 1, laptop 2-23 + output | Linux 51.1, Mac 42.2 Mbps | 45.13 ms/token | 55.19 | **−18.2%** | `pilot-3machine-20261209T170129Z.json` |
+| Two machines (Mac paused) | Linux 0, laptop 1-23 + output | Linux 51.1 Mbps | 25.86 | 28.54 | **−9.4%** | `pilot-3machine-20261209T170227Z.json` |
+| Mac as head on Wi-Fi (coordinator on the Mac) | laptop 0, Linux 1, Mac 2-23 + output (Metal) | laptop 267.4, Linux 142.9 Mbps | 26.62 | 35.59 | **−25.2%** | `pilot-3machine-20261209T171942Z.json` |
+| (laptop alone: `--allow-subset` chose one machine) | laptop 0-23 | — | 15.49 | 20.10 | −22.9% | `pilot-3machine-20261209T170201Z.json` |
+
+All three layouts pass (S4.7: −42.8% on three machines, −34.5% on two). Every remote stage showed
+`link=... (tunnel_test)` and `bw=... (decode_probe)`. The planner gives the remote machines one layer each: on
+these links a remote stage costs more than it saves. In the Mac-as-head round the plan from heartbeat round trips
+said 154 ms/token, because the Linux VM's heartbeats were relayed twice over Wi-Fi (VM → SSH tunnel → laptop →
+Mac); the round trips timed through the tunnels at load gave 26.6. With `--allow-subset` the planner prefers one
+machine, so the two-machine layout is the Mac paused and no `--allow-subset`.
+
+**The Mac as coordinator needs Local Network permission too.** Its Python got `No route to host` to the laptop's
+worker once it had run about 20 s, like the agent. Started in Terminal.app (`open -a Terminal
+run-coord.command`), whose permission covers what it runs, it reached both workers.
+
 S5.2 on 2026-12-09: every node got a figure, `NET_PROBE_FAILED` 0. The limit is the coordinator laptop's Wi-Fi
 **upload** (`up_mbps`, 42 to 266 Mbps within 15 minutes, both links falling together at 10:00), while the nodes'
 uploads to it stayed at 216 to 299 Mbps. A coordinator on Wi-Fi makes every link figure follow its own radio:

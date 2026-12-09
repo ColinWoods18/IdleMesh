@@ -226,6 +226,24 @@ Stopping the Mac's agent and asking for a bandwidth test: `NET_PROBE_FAILED` (co
 next minute. Grafana draws its own legend over the bottom-left node (no option hides it). The map shows the
 laptop and the Linux VM on `127.0.0.0/8`: see S5.1.
 
+**S5.1 on 2026-12-09** (items 1, 2 and the coordinator half of 4; items 3 and 4 need a laptop moved):
+
+- **Subnets.** The first run showed the laptop and the Linux VM on `127.0.0.0/8`: each reaches the coordinator
+  over loopback (the coordinator itself, or the reverse tunnel). Fixed in the agent (a289584): a loopback
+  coordinator gives the default route's subnet. Now: laptop `10.10.0.0/16`, Mac `10.10.0.0/16`, Linux VM
+  `10.100.0.0/18`, all correct.
+- **Network change, coordinator side.** The Linux agent's subnet change (127/8 to 10.100.0.0/18) made the
+  coordinator test its link at once: `link bandwidth measured`, `reason=network_changed`, 323.9 Mbps.
+- **Clusters.** Three clusters, one per machine. Linux is on another subnet, so it never joins (D-24, as
+  designed). The laptop and the Mac share a subnet and a room, but their relayed RTT is 29.4 ms (laptop 2.9 +
+  Mac 26.5), far above `max_rtt_ms: 5`. A direct ping from the laptop to the Mac on the same Wi-Fi gave 11 to
+  142 ms (average 72, 20 pings, no loss).
+- **Finding: on Wi-Fi, RTT cannot place machines in rooms.** Its jitter (tens of ms) swamps any room-to-room
+  difference, so no `max_rtt_ms` value gives clusters that match rooms. The default was not changed: 5 ms is
+  right for wired LANs (D-22), and keeping Wi-Fi machines apart suits placement, because a split across two
+  Wi-Fi radios pays that jitter on every token. If Wi-Fi rooms ever need to be grouped, it needs another signal
+  (the access point's BSSID, or an owner-set location), not a larger threshold.
+
 S5.2 on 2026-12-09: every node got a figure, `NET_PROBE_FAILED` 0. The limit is the coordinator laptop's Wi-Fi
 **upload** (`up_mbps`, 42 to 266 Mbps within 15 minutes, both links falling together at 10:00), while the nodes'
 uploads to it stayed at 216 to 299 Mbps. A coordinator on Wi-Fi makes every link figure follow its own radio:

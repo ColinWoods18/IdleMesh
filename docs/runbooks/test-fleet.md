@@ -94,6 +94,14 @@ Two lessons from the checks:
 - Before `pilot deploy`, wait until `pilot devices` shows `worker=running` for every machine. A deployment
   started earlier leaves out the machine that is still starting.
 
+**macOS Local Network permission.** macOS lets the agent reach a coordinator on the local network only with
+the owner's permission, and its settings take only apps. So on the Mac the agent runs from a minimal app bundle,
+`~/Applications/IdleMesh Agent.app` (the binary in `Contents/MacOS/`, bundle ID `org.fairlab.idlemesh.agent`,
+`NSLocalNetworkUsageDescription` in `Info.plist`, signed with `codesign --force --sign -`), which the owner
+switches on under System Settings, Privacy & Security, Local Network (the + button; ⌘⇧G to `~/Applications`).
+After a rebuild, copy the new binary into the bundle and sign it again; if macOS treats it as a new app, switch
+it on again. Without the permission, heartbeats fail with `No route to host (os error 65)` about 20 s after start.
+
 On the Mac, the agent is built from a `git archive` copy of `main` in `~/idlemesh-main`. llama.cpp is built with
 the default Metal backend (`-DGGML_RPC=ON -DLLAMA_CURL=OFF -DLLAMA_USE_PREBUILT_UI=OFF`), and CMake comes from
 `uv tool install cmake`.

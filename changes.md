@@ -15,6 +15,34 @@ and why.
 
 ---
 
+## 2026-12-09 — Hardware checks on the three machines (Sprints 5, 7 and 8)
+
+Status: **in progress on branch `sprint-8`**. The checks in
+[docs/runbooks/sprint5-hardware-checks.md](docs/runbooks/sprint5-hardware-checks.md), in order, on the Windows
+laptop (coordinator and node, Wi-Fi), the MacBook Pro M1 Pro (Wi-Fi) and the Linux VM env-colin (server
+network, reached through an SSH reverse tunnel for its heartbeats only). Results are in the runbook's Results
+table.
+
+### Found
+
+- **macOS blocks the agent's connections unless it has Local Network permission.** On the MacBook (macOS
+  27.2) the agent's first heartbeats worked; about 20 s later macOS cut its connection (`Broken pipe`) and
+  refused every new one with `No route to host (os error 65)`, while `curl`, `nc` and a third-party Python on
+  the same Mac reached the coordinator. This was the cause of the 2026-12-01 failure, found with the error
+  chain the agent now logs. A bare executable cannot be granted the permission: the Local Network settings
+  list only takes apps. Fixed for the test fleet by running the agent from a minimal app bundle
+  (`~/Applications/IdleMesh Agent.app`: bundle ID `org.fairlab.idlemesh.agent`, `NSLocalNetworkUsageDescription`,
+  ad-hoc signed), added by Colin under Privacy & Security, Local Network. Then 0 failures.
+  **Follow-up for the installer (Sprint 9 or 10):** the macOS node installer must ship the agent as a signed
+  app bundle with that usage string and have the owner approve Local Network access once; an unsigned
+  rebuild may count as a new app and need approving again.
+
+### Follow-ups
+
+- The macOS installer and Local Network permission (above).
+
+---
+
 ## 2026-12-08 — Sudden departures: a node can go at any moment (D-43)
 
 Status: **on branch `sudden-departure`** (from `sim-fleet`; not pushed). D-43 reviewed by Colin (2026-12-08) and

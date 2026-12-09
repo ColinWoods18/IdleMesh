@@ -70,7 +70,16 @@ than planned (175 of 229 MB; 419 of 481 MB). The agent built for Windows passed 
 
 ### Follow-ups
 
-- The slowed-node check, and five repeats of each case, when the machine has memory to spare.
+- Five runs of the split with a standby, with the broken-standby fix (needs 4.35 GB free; the machine had 3.6 GB).
+
+### Acceptance runs (2026-12-09)
+
+Replicas, five runs of each: cut 3.6 s, freeze 3.0 s, kill 0.6 s, every reply completed with nothing repeated
+and its copy back in 12 s (42 s after a kill); a node slowed to 500 ms each way was never called lost. Two bugs
+found and fixed: the probe took a slow node for dead (it now times the connect and the handshake apart), and a
+standby whose node was cut while idle stayed "ready" with a dead connection (the tunnel now reports a connection
+the device dropped, and the deployment is replaced). `poweroff.py` has a `slow` mode, and no longer counts a
+number cut short by the token limit as repeated.
 - The OS notices on a real Windows laptop (checked here with the messages sent by a script).
 - macOS and Linux sleep notices.
 

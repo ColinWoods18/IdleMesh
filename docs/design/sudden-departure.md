@@ -159,9 +159,22 @@ and a running agent applies it at its next heartbeat. Two more found in the runs
 | Split with a standby (lab-a-1 + coordinator's machine; standby on lab-a-2), cut | no standby could be tested | completed, nothing repeated, **3.2 s** pause; next request fine. The new standby took 72 s: its first load crashed (bug 6), then waited out the 30 s retry. With bug 6 fixed: **3.1 s** pause, completed, new standby ready after **12.0 s** |
 | Split, no other copy (lab-a-1 + lab-a-2), cut | failed after 34 s; the re-plan crashed the coordinator's machine | **failed in under 0.5 s** (WORKER_LOST), nothing crashed, the next request refused at once (MODEL_UNAVAILABLE); the split was back 14.1 s later |
 
-Each case ran once, not five times (results in `experiments/llamacpp-feasibility/results/sim-poweroff-*-20261208T22*` and
-`T23*`). Memory on this machine was too tight for repeats: the fleet ran with 2 or 3 nodes under a 4.5 GB limit on
-Docker's VM. Still to run: the slowed-node check and the repeats.
+Each case above ran once. Then the acceptance runs, five of each (2026-12-09, results `sim-poweroff-*-20261209T*`),
+with bugs 7 and 8 fixed:
+
+| Case (2 replicas) | Must | Five runs |
+|---|---|---|
+| cut | completes, nothing repeated, pause ≤ 4 s | all completed, nothing repeated; pause 3.55 to 3.59 s; copy back after 12.0 to 12.1 s |
+| freeze | the same | all completed, nothing repeated; pause 3.01 to 3.07 s; copy back after 12.1 s |
+| kill | completes, pause ≤ 1 s | all completed; pause 0.53 to 0.58 s; copy back after 42.2 s (cold boot and model load) |
+| slowed, 500 ms each way | no false "lost" | never called lost; all completed on the slowed node; the next request completed |
+
+A cut now pauses 3.6 s, not 3.3 s: the probe waits up to 1.5 s for a connect (bug 7), still under the 4 s target.
+
+Split with a standby, five cuts: three valid runs completed with a 3.6 to 3.7 s pause and the standby back in 14 s.
+One failed: an earlier cut of the node holding only the standby had broken the standby's stage connection, and
+the reply moved onto it (bug 8, fixed since). The split runs are to be repeated with that fix: the three-node fleet
+needs 4.35 GB free on this machine, and it had 3.6 GB.
 
 Stage memory of a split, measured against the plan (bug 2): layers 0-8 planned at 229 MB, peaked at 175 MB; layers
 9-23 with the output layer planned at 481 MB, peaked at 419 MB. Placement no longer under-counts.
@@ -204,6 +217,16 @@ dropping. These wait for the real machines.
    450 MB cap. A third load in the same process went over and the worker aborted (`std::bad_alloc`), so the
    standby's first restore failed. With the fix the same stage reserved 450.6 MB and loaded. The OS limit now sits a quarter above the cap (`worker::os_limit_bytes`); the
    watchdog still holds memory in use to the cap. Windows' job limit counts committed memory and gets the same margin.
+7. *(Fixed.)* **A node behind a slow link was declared lost.** With 500 ms of delay each way, a reply's first token
+   took over 1.5 s, the watchdog probed, and the probe (a TLS handshake: two round trips, 2 s) gave up after 1 s.
+   The probe now times the TCP connect and the handshake apart (`TunnelManager.alive`): the connect may take
+   1.5 s, since a powered-off node never connects, and the handshake then gets three times what the connect took.
+   A frozen node connects at once and never answers, so it still fails in about 1 s.
+8. *(Fixed.)* **A standby broken while idle stayed "ready".** A node cut while it held only a standby came back,
+   but the coordinator's TCP keepalive had already closed the standby's stage connection, and llama.cpp never
+   reconnects one. Nothing noticed until a reply moved onto it and failed. The tunnel forwarder now reports a
+   connection the device's side ended (`liveness.tunnel_dropped`): the deployment goes out of service at once and
+   a broken standby is replaced by a standby.
 
 ## Decided (Colin, 2026-12-08)
 

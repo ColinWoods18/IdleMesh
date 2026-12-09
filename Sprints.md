@@ -275,8 +275,8 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 | S7.4 | Ollama endpoints `/api/chat`, `/api/generate`, `/api/tags`, `/api/pull` | Works with an unmodified Ollama client |
 | S7.5 | Customer-supplied models (D-10): licence shown, accepted and audited when a model is added | Pulling without accepting is refused |
 | S7.6 | **`InferenceEvent` for every request:** queue wait, time to first token, tokens per second, tokens in and out, per-stage timings, predicted vs. actual latency, outcome and error code, model, nodes, versions | Grafana panels for p50/p95/p99 by model and route |
-| S7.7 | Measure `-np` batching on one node and over RPC (D-04 follow-up) | Throughput against N, recorded in `experiments/` |
-| S7.8 | **Throttle control in the worker (D-12):** change thread count at run time and pause between decode steps (GPU duty-cycling). Check upstream llama.cpp options first; otherwise use a small patch or wrapper, built in CI with the rest. | At the minimal level GPU use is ≈2–5% while the request still progresses; a measured foreground app stays smooth |
+| S7.7 | Measure `-np` batching on one node and over RPC (D-04 follow-up) | Throughput against N, recorded in `experiments/` **A6000 (runbook, Sprint 7 step 4):** 0.5B q8 on GPU 1: 1, 8 and 16 slots give 503, 1860 and 2206 tokens/s, each reply still 241 tokens/s at 8 slots, so D-34's rule points to more slots on GPU replicas; 7B-class and Mac runs to come. |
+| S7.8 | **Throttle control in the worker (D-12):** change thread count at run time and pause between decode steps (GPU duty-cycling). Check upstream llama.cpp options first; otherwise use a small patch or wrapper, built in CI with the rest. | At the minimal level GPU use is ≈2–5% while the request still progresses; a measured foreground app stays smooth **A6000 (runbook, Sprint 7 step 3):** a CUDA replica on GPU 1 throttled to 3% duty: GPU use 2.9% (59% before), 71 W (166 W), replies kept coming at 15.3 tokens/s. Mac `powermetrics` and a person at a replica laptop still to do. |
 
 **Demo:** an Ollama client chatting through IdleMesh, with its request visible in the metrics.
 

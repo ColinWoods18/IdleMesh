@@ -185,6 +185,37 @@ When they are needed (stage engine S15–17, or clusters that must separate room
   gives 401. The control certificate names only `difa-coordinator`, `localhost` and 127.0.0.1: a client using
   the coordinator's LAN address (the Mac, at 10.10.128.64) cannot verify it. Follow-up: add the coordinator's
   addresses, or a site name, to the certificate.
+- **Step 3, throttle on the A6000: the GPU part passes.** The Linux agent now runs the CUDA build
+  (`build-cuda`, `llama-server` and `ggml-rpc-server` built with `-j 4`) under `CUDA_VISIBLE_DEVICES=1 nice -n 10`
+  (`start-cuda.sh`); GPU 0 stayed at the other project's 31986 MiB throughout. Mac and laptop paused, one replica
+  on Linux (`-ngl 999`, 896 MiB on GPU 1), 400-token requests sent one after another from the laptop.
+  `idlemesh-agent throttle --pid <llama-server> --duty 0.03 --seconds 60`, `nvidia-smi -i 1` every 0.5 s:
+
+  | Phase | GPU 1 use (mean, max) | Power | Replies |
+  |---|---|---|---|
+  | before (15 s) | 59.2%, 87% | 166 W | about 530 tokens/s, 0.8 s each |
+  | throttled (60 s) | **2.9%**, 19% | 71 W | **15.3 tokens/s** (two of 400 tokens in 27.8 and 26.8 s) |
+  | after (10 s) | 60.9%, 86% | 147 W | back to about 540 tokens/s |
+
+  Tokens kept arriving at 3% duty. Still to do: the Mac with `powermetrics` (needs sudo at the Mac) and a person
+  at a laptop that serves a replica. Found on the way: the agent reports both A6000s in its hardware line
+  although `CUDA_VISIBLE_DEVICES` gives the worker one; one request's `tokens_per_s` read 5488 (400 tokens,
+  0.80 s, TTFT 728 ms), so the rate seems to leave out the first-token wait.
+- **Step 4, batching on the A6000 (0.5B q8, 128 tokens each, GPU 1)**
+  (`experiments/batching/results/np-20261209T191454Z.md`):
+
+  | Slots | node: aggregate | node: per reply | rpc (loopback): aggregate | rpc: per reply |
+  |---|---|---|---|---|
+  | 1 | 503 | 512 | 71 | 74 |
+  | 2 | 802 | 414 | 74 | 38 |
+  | 4 | 1410 | 362 | 101 | 26 |
+  | 8 | 1860 | 241 | 149 | 20 |
+  | 16 | 2206 | 142 | 158 | 10 |
+
+  With 8 slots each reply is still at 241 tokens/s, far above D-34's 20 tokens/s line, and 16 slots give 4.4x
+  the throughput of one. So by D-34's own rule the slot default should rise for GPU replicas; the decision waits
+  for the 7B-class run (none is on any machine yet) and the Mac. The rpc rows are llama-server with every layer
+  on a loopback rpc-server, the split path's transport.
 
 ## Sprint 8: federation across two real networks (S8.10)
 

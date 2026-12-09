@@ -218,7 +218,8 @@ class LlamaCppRuntime:
         partition_map.sort(key=lambda p: order[p["device_id"]])
         self._deployments[deployment_id] = {"proc": proc, "client": client, "partition_map": partition_map,
                                             "log": str(log_path), "model": model_name}
-        return {"manifest_digest": MODEL_FILES[model_name]["sha256"][:16], "partition_map": partition_map,
+        digest = self._verified[str(path)]  # the hash _model_path checked: the catalog's or the plan's pin
+        return {"manifest_digest": digest[:16], "partition_map": partition_map,
                 "backend_digest": self.backend_digest}
 
     def partition_map(self, deployment_id: str) -> list[dict]:

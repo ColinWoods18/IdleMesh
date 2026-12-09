@@ -19,10 +19,15 @@ coordinator's certificate fingerprint, and everything travels inside SSH. Worker
 ```bash
 # On the dev PC; reconnects by itself, stop it with Ctrl-C
 while true; do
-  ssh -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes -N -R 8766:127.0.0.1:8766 -R 8767:127.0.0.1:8767 linux
+  ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -N -R 8766:127.0.0.1:8766 -R 8767:127.0.0.1:8767 linux
   sleep 3
 done
 ```
+
+If the dev PC loses its network (roaming, sleep), the VM can keep the old session and its port for minutes, and
+every retry fails with `remote port forwarding failed for listen port 8766`. End the old session on the VM: the
+`sshd: <user>` process not attached to a terminal (`ps -o pid,lstart,cmd -u $USER | grep [s]shd`), started when
+the tunnel was opened.
 
 `ssh macbook` and `ssh linux` are set up in `~/.ssh/config` on the dev PC, with key login. A Windows Firewall
 rule for ports 8765–8766 from the two machines exists but is not what makes it work. Remove it when testing is

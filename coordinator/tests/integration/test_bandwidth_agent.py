@@ -90,3 +90,27 @@ def test_rpc_still_passes_through_the_tunnel(tunnel):
     tm.measure_bandwidth(direct, cert, nbytes=1 << 20)
     after = tm.measure_rtt(direct, cert, samples=8)
     assert before["samples"] == after["samples"] == 8
+
+
+def test_a_second_test_while_one_runs_names_the_likely_cause(tunnel):
+    """The agent serves one test at a time and closes a second without answering. On a weak Wi-Fi link the
+    first can hang for the agent's 120 s limit, so the error must not claim the agent is too old (2026-12-09)."""
+    tm, addr, cert, _, _ = tunnel
+    host, port = addr.rsplit(":", 1)
+    raw = socket.create_connection((host, int(port)), timeout=5)
+    held = tm.identity.client_context(cert).wrap_socket(raw, server_hostname=None)
+    try:
+        held.sendall(bytes([0xB7, 1]))
+        assert held.recv(2) == bytes([0xB7, 1])  # the first test is open and the agent is busy
+        with pytest.raises(TunnelError, match="finishing another test") as e:
+            tm.measure_bandwidth(addr, cert, nbytes=1 << 20, timeout=10)
+        assert "update the agent" in str(e.value)  # the old-agent case is still named, as the second cause
+    finally:
+        held.close()
+
+
+def test_a_timeout_says_so(tunnel):
+    """A test that runs out of time names the limit instead of an empty reason (2026-12-09)."""
+    tm, _, cert, relay, _ = tunnel
+    with pytest.raises(TunnelError, match=r"no answer within 2 s"):
+        tm.measure_bandwidth(relay(1), cert, nbytes=8 << 20, timeout=2)

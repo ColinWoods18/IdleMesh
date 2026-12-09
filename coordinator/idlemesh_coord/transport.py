@@ -271,7 +271,7 @@ class TunnelManager:
         except ssl.SSLError as e:
             raise TunnelError(f"TLS handshake with {remote} failed: {e.reason or e}") from None
         except (OSError, asyncio.TimeoutError, TimeoutError) as e:
-            raise TunnelError(f"cannot reach the worker tunnel at {remote}: {e or 'timeout'}") from None
+            raise TunnelError(f"cannot reach the worker tunnel at {remote}: {str(e) or 'no answer in time'}") from None
 
     def alive(self, remote: str, device_cert_pem: str, timeout: float = 0.5, tries: int = 2) -> bool:
         """Whether a node's agent completes a TLS handshake (D-43). Its own process must answer, so a frozen or
@@ -347,7 +347,7 @@ class TunnelManager:
         except ssl.SSLError as e:
             raise TunnelError(f"TLS handshake with {remote} failed: {e.reason or e}") from None
         except (OSError, asyncio.TimeoutError, TimeoutError, asyncio.IncompleteReadError) as e:
-            raise TunnelError(f"no RPC reply through the tunnel at {remote}: {e or 'timeout'}") from None
+            raise TunnelError(f"no RPC reply through the tunnel at {remote}: {str(e) or 'no answer in time'}") from None
         return rtt_summary(times)
 
     def measure_bandwidth(self, remote: str, device_cert_pem: str, nbytes: int = BULK_DEFAULT_BYTES,
@@ -403,7 +403,11 @@ class TunnelManager:
                 try:
                     hello = await asyncio.wait_for(r.readexactly(2), 10)
                 except asyncio.IncompleteReadError:
-                    raise TunnelError(f"the agent at {remote} has no built-in bandwidth test; update the agent") from None
+                    # An agent closes without answering when it is still serving another test (it allows one
+                    # at a time, up to 120 s), and an agent older than S5.2 does the same.
+                    raise TunnelError(f"the agent at {remote} closed the connection without answering: it may be "
+                                      "finishing another test (wait two minutes), or it predates the built-in "
+                                      "bandwidth test (update the agent)") from None
                 if hello != bytes([BULK_MAGIC, BULK_VERSION]):
                     raise TunnelError(f"the agent at {remote} answered the bandwidth test with {hello.hex()}")
                 warm = min(BULK_WARMUP_BYTES, nbytes)
@@ -423,8 +427,12 @@ class TunnelManager:
             raise TunnelError(f"TLS handshake with {remote} failed: {e.reason or e}") from None
         except TunnelError:
             raise
-        except (OSError, asyncio.TimeoutError, TimeoutError, asyncio.IncompleteReadError, struct.error) as e:
-            raise TunnelError(f"bandwidth test through the tunnel at {remote} failed: {e or 'timeout'}") from None
+        except (asyncio.TimeoutError, TimeoutError):
+            raise TunnelError(f"bandwidth test through the tunnel at {remote} failed: no answer within "
+                              f"{timeout:g} s") from None
+        except (OSError, asyncio.IncompleteReadError, struct.error) as e:
+            raise TunnelError(f"bandwidth test through the tunnel at {remote} failed: "
+                              f"{str(e) or type(e).__name__}") from None
         return {"up_mbps": round(up, 1), "down_mbps": round(down, 1), "mbps": round(min(up, down), 1),
                 "bytes": nbytes, "duration_ms": round(ms, 1)}
 

@@ -255,6 +255,22 @@ laptop and the Linux VM on `127.0.0.0/8`: see S5.1.
   carried on, because the Mac opens them over Wi-Fi. So a coordinator with two networks can look healthy in
   heartbeats while it cannot reach a node's tunnel. A site coordinator should have one wired interface; the
   empty error detail should name the timeout (follow-up).
+- **Link degradation (item 3), 11:00 to 11:15.** Baseline at Colin's desk (signal 89%, 1201 Mbps): the Mac's link
+  280.8 and 313.8 Mbps. Colin then carried the coordinator laptop away from the access point; it roamed to another
+  access point (channel 153 to 44, then 48 and 120) and fell to 65%, 34% and 37% signal (216, 72 and 9 Mbps).
+  **`LINK_DEGRADED metric=rtt_ms` fired** for the Mac (24.6 to 44.0 to 113.6 ms) and the Linux VM (44.8 to 69.5
+  to 395.1 ms); pings to the Mac ran 42 to 699 ms. **No bandwidth figure was taken away from the desk:** the first
+  test hung, and the agent, which serves one test at a time, held it for its 120 s limit and closed the next ones
+  without answering. The coordinator reported those as "has no built-in bandwidth test; update the agent", and
+  the timed-out test with an empty reason; both messages are fixed (they now name a test still running and the
+  time limit). The fleet manager then moved the deployment onto the Mac, which blocks link tests. The bandwidth
+  form of `LINK_DEGRADED` was seen earlier the same day when the coordinator's upload fell (S5.2 rows: Linux
+  193.0 to 51.1, Mac 101.5 to 42.2). The reverse tunnel to the VM dropped while the laptop roamed and could not
+  come back while the VM still held the old session's port; the tunnel command now has `ConnectTimeout=15` and
+  `ServerAliveCountMax=3` (test-fleet.md).
+- **Follow-up for the agent:** answer a second bandwidth test with a "busy" reply instead of closing, so the
+  coordinator can say so directly; and end a test early when the coordinator has gone (no bytes for 15 s)
+  instead of holding the slot for 120 s.
 
 **S3.1 on the MacBook, 2026-12-09** (agent without `--assume-idle`; `idlemesh-agent idle --watch` once a second):
 

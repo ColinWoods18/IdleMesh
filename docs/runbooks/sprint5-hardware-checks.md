@@ -243,6 +243,18 @@ laptop and the Linux VM on `127.0.0.0/8`: see S5.1.
   right for wired LANs (D-22), and keeping Wi-Fi machines apart suits placement, because a split across two
   Wi-Fi radios pays that jitter on every token. If Wi-Fi rooms ever need to be grouped, it needs another signal
   (the access point's BSSID, or an owner-set location), not a larger threshold.
+- **Network change, agent side (item 4), 10:56.** Colin plugged the Windows laptop into Ethernet on another
+  campus subnet with Wi-Fi left on. Windows identified the network at 10:56:14. The agent logged
+  `network changed: 10.10.0.0/16 -> 10.101.192.0/24` and the coordinator logged `node changed network` at
+  10:56:11, a few seconds after the cable went in (well inside the minute). There was no retest: this laptop is the
+  coordinator's own machine and has no tunnel, so its link is never tested (`due=first`, blocked). The Linux VM's
+  change earlier in the day showed the retest (`reason=network_changed`).
+- **Found: a second interface can cut the coordinator off from its nodes.** With the Ethernet cable in, Windows
+  routed traffic for the Mac (10.10.128.18) out of Ethernet from 10.101.192.223, and the campus network dropped
+  it: bandwidth tests failed (`NET_PROBE_FAILED`, empty detail), and so did ping and ssh. The Mac's heartbeats
+  carried on, because the Mac opens them over Wi-Fi. So a coordinator with two networks can look healthy in
+  heartbeats while it cannot reach a node's tunnel. A site coordinator should have one wired interface; the
+  empty error detail should name the timeout (follow-up).
 
 **S3.1 on the MacBook, 2026-12-09** (agent without `--assume-idle`; `idlemesh-agent idle --watch` once a second):
 

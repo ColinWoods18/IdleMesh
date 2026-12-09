@@ -166,6 +166,26 @@ When they are needed (stage engine S15–17, or clusters that must separate room
    each reply above about 20 tokens/s.
 5. **Grafana:** the **Requests (S7)** row (latency percentiles, by model and route, newest requests).
 
+**Sprint 7 on 2026-12-09** (coordinator on the Windows laptop, Wi-Fi; MacBook Wi-Fi; Linux VM through the tunnel):
+
+- **Step 1, replicas across machines: passes after a fix.** The first `deploy --route replica --replicas 2` never
+  settled: each replica was marked lost (`stage connection dropped`, `WORKER_LOST`) about 5 s after `replica
+  ready`, and the fleet manager made a new one (`fleet scale-restore`), five deployments in 20 s. Cause: the
+  D-43 drop watch on the coordinator's forwarder takes any connection the device closes as a broken stage. True
+  for llama.cpp RPC, but llama-server closes idle HTTP keep-alive connections after 5 s. Fixed in 4ae2803:
+  replica forwarders do not report drops (a lost replica node is still found by heartbeats and probes). The
+  real-agent replica and fleet tests (`test_replica_agent.py`, `test_fleet_agent.py`), which had failed the same
+  way on the dev PC, pass with it. After the fix: Mac replica ready in 6.0 s and Linux in 8.2 s, no drops.
+  `pilot.py bench --n 10`: 10 of 10 completed, median 65 tokens/s, all on the Mac (requests one at a time go to
+  the faster free replica). Four at a time, twice: 8 of 8 completed, 5 on the Mac (153 tokens/s) and 3 on Linux
+  (72 tokens/s). `pilot.py status` shows only the first deployment; the API lists both.
+- **Step 2, the Ollama client across machines: passes.** `ollama` 0.6.4 on the Linux VM, `https://127.0.0.1:8766`
+  (the tunnel) with `verify=` the coordinator's control certificate and a credential made for the test: `list`
+  (`qwen2.5-0.5b-q8:latest`), `chat` streamed (20 chunks, first after 0.18 s), `pull` (`success`), and no key
+  gives 401. The control certificate names only `difa-coordinator`, `localhost` and 127.0.0.1: a client using
+  the coordinator's LAN address (the Mac, at 10.10.128.64) cannot verify it. Follow-up: add the coordinator's
+  addresses, or a site name, to the certificate.
+
 ## Sprint 8: federation across two real networks (S8.10)
 
 Needs two coordinators on two subnets, for example the Linux server and the Mac, each with at least one agent.

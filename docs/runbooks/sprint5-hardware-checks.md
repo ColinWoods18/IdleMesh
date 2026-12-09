@@ -244,6 +244,20 @@ laptop and the Linux VM on `127.0.0.0/8`: see S5.1.
   Wi-Fi radios pays that jitter on every token. If Wi-Fi rooms ever need to be grouped, it needs another signal
   (the access point's BSSID, or an owner-set location), not a larger threshold.
 
+**S3.1 on the MacBook, 2026-12-09** (agent without `--assume-idle`; `idlemesh-agent idle --watch` once a second):
+
+| Time | Action | Reading | Agent log |
+|---|---|---|---|
+| 10:46:04 | locked, untouched (auto-lock) | `session_locked: true`, 712 s since input, `idle` | |
+| 10:46:45 | Colin unlocks and uses it | `session_locked: false`, 0 s, `active` | `node state: idle -> active`, contribution 0.06 -> 0.02 (`user_activity`) |
+| 10:47:21 | Ctrl+Cmd+Q | `session_locked: true`, 0 s, `idle` at once | `node state: active -> idle` |
+| 10:47:25 | lid closed | `lid_closed: true` | `lid closed` |
+| 10:49:43 | lid opened | `lid_closed: false`, still locked, `idle` | `lid opened` |
+
+A lock makes the node idle at once, without waiting `idle_after_s`. Caffeine was running, so the Mac stayed awake
+with the lid closed and heartbeats went on. Without it, a closed lid on power and with no external display puts the
+Mac to sleep: the agent stops, and the coordinator sees missing heartbeats (the S2.5 wall-clock gap on waking).
+
 S5.2 on 2026-12-09: every node got a figure, `NET_PROBE_FAILED` 0. The limit is the coordinator laptop's Wi-Fi
 **upload** (`up_mbps`, 42 to 266 Mbps within 15 minutes, both links falling together at 10:00), while the nodes'
 uploads to it stayed at 216 to 299 Mbps. A coordinator on Wi-Fi makes every link figure follow its own radio:

@@ -117,3 +117,6 @@ queue:                              # applies now: the student fair queue
   max_context_tokens: 32768         # prompt, history and reply together; a model keeps the value it was added with
   max_output_tokens: 16384          # the longest reply a request may ask for, hidden reasoning included
   default_output_tokens: 8192       # when it does not ask
+
+model_temperatures:                 # sampling temperature by model name or pattern; any other model runs at 0
+  "gpt-oss-*": 1.8                  # at 0, gpt-oss loops in its hidden reasoning

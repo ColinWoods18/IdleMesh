@@ -61,9 +61,9 @@ class ReplicaRuntime:
         return {"ok": True, "deployments": list(self._deployments)}
 
     async def generate_stream(self, deployment_id, messages, max_tokens, seed, cancel: asyncio.Event,
-                              result: Generation):
+                              result: Generation, temperature: float = 0):
         dep = self._deployments.get(deployment_id)
         if not dep:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The replica is not loaded.")
-        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result):
+        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result, temperature):
             yield piece

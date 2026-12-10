@@ -36,7 +36,7 @@ class FakeRuntime:
         return self._loaded[deployment_id]["partition_map"]
 
     async def generate_stream(self, deployment_id, messages, max_tokens, seed, cancel: asyncio.Event,
-                              result: Generation):
+                              result: Generation, temperature: float = 0):
         if deployment_id not in self._loaded:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The deployment is not loaded.")
         start = 0

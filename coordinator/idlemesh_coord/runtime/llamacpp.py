@@ -264,11 +264,11 @@ class LlamaCppRuntime:
                 "deployments": list(self._deployments)}
 
     async def generate_stream(self, deployment_id, messages, max_tokens, seed, cancel: asyncio.Event,
-                              result: Generation):
+                              result: Generation, temperature: float = 0):
         dep = self._deployments.get(deployment_id)
         if not dep or dep["proc"].poll() is not None:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The inference server is not running.")
-        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result):
+        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result, temperature):
             yield piece
 
 
@@ -279,10 +279,10 @@ TIMING_KEYS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "predicte
 
 
 async def stream_chat(client: httpx.AsyncClient, messages, max_tokens, seed, cancel: asyncio.Event,
-                      result: Generation):
+                      result: Generation, temperature: float = 0):
     """Stream one chat completion from a llama-server (the split head, or a replica on a node, S7.1). Fills
     `result`, including llama-server's own timings when it sends them (S7.6)."""
-    body = {"messages": messages, "max_tokens": max_tokens, "stream": True, "temperature": 0,
+    body = {"messages": messages, "max_tokens": max_tokens, "stream": True, "temperature": temperature,
             "cache_prompt": False, "timings_per_token": False}
     if seed is not None:
         body["seed"] = seed

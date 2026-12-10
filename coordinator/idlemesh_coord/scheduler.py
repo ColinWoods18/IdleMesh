@@ -566,7 +566,10 @@ class Scheduler:
         budget = req["max_output_tokens"]
         pending, matched = "", not skip
         result = Generation()
-        stream = runtime.generate_stream(served.deployment_id, prompt, budget, req["seed"], cancel, result)
+        # A peer network uses its own setting (S8.10). Everything else, the health checks included, stays at 0.
+        t = 0 if served.route == "peer" else self.settings.temperature_of(served.model)
+        stream = runtime.generate_stream(served.deployment_id, prompt, budget, req["seed"], cancel, result,
+                                         **({"temperature": t} if t else {}))
         it = stream.__aiter__()
         cancelled = asyncio.ensure_future(cancel.wait())
         nxt: asyncio.Future | None = None

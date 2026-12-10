@@ -1,10 +1,18 @@
 """Proposed defaults from spec v0.3. Every value here is a baseline to be revised in the decision log."""
 import os
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 
 
 def _env_float(name: str, default: float) -> float:
     return float(os.environ.get(name, default))
+
+
+
+def _env_temperatures(name: str) -> dict:
+    """"gpt-oss-*=1.8,other=0.7" as {"gpt-oss-*": 1.8, "other": 0.7}."""
+    pairs = (p.split("=", 1) for p in os.environ.get(name, "").split(",") if p.strip())
+    return {k.strip(): float(v) for k, v in pairs}
 
 
 # Seconds an idle control connection stays open. Must exceed the agents' heartbeat interval (5 s) so
@@ -100,6 +108,9 @@ class Settings:
     max_context_tokens: int = 32_768
     max_output_tokens: int = 16_384    # the most a request may ask for
     default_output_tokens: int = 8192  # when it does not say; less if the context has no room for it
+    # Sampling temperature per model name or pattern; any other model runs at 0 (the same prompt, the same reply).
+    # gpt-oss loops in its hidden reasoning at 0.
+    model_temperatures: dict = field(default_factory=lambda: _env_temperatures("IDLEMESH_MODEL_TEMPERATURES"))
     # Device liveness (spec 9.4)
     heartbeat_interval_s: float = 5
     heartbeat_unassign_s: float = 15
@@ -148,6 +159,9 @@ class Settings:
     predictor_every_s: int = 3600
     predictor_accuracy_every_h: float = 6
 
+    def temperature_of(self, model: str) -> float:
+        return next((t for pattern, t in self.model_temperatures.items() if fnmatchcase(model, pattern)), 0.0)
+
     @classmethod
     def from_site(cls, site, **overrides) -> "Settings":
         """Settings with the site file's values applied (see config/example.site.yaml)."""
@@ -172,6 +186,7 @@ class Settings:
                       "recovery_wait_s": site.recovery.wait_s, "yield_finish_s": site.recovery.yield_finish_s,
                       "max_context_tokens": q.max_context_tokens, "max_output_tokens": q.max_output_tokens,
                       "default_output_tokens": q.default_output_tokens,
+                      "model_temperatures": dict(site.model_temperatures),
                       "battery_handoff_s": site.recovery.battery_handoff_s,
                       "federation_name": site.federation.name, "federation_group": site.federation.group_id,
                       "federation_peers": [p.model_dump() for p in site.federation.peers],

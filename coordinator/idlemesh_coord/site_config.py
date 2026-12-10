@@ -8,7 +8,7 @@ validated and kept now so the file format is stable; ``Settings.from_site`` appl
 import os
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -223,6 +223,7 @@ class SiteConfig(_Strict):
     queue: Queue = Queue()
     federation: Federation = Federation()
     recovery: Recovery = Recovery()
+    model_temperatures: dict[str, Annotated[float, Field(ge=0, le=2)]] = {}  # model name or pattern; others: 0
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."
 

@@ -119,3 +119,23 @@ def test_a_plan_records_the_context_its_memory_was_reserved_for(client, group, a
     placement = app.state.scheduler.group(gid).default().placement
     assert placement["model"]["max_context_tokens"] == want
     assert _owner(client, nodes[0], False, deps[0])["assignment"]["replica"]["ctx"] == want * placement["slots"]
+
+
+def test_only_a_listed_model_gets_a_temperature(client, group, app, own_model, tunnels, monkeypatch):  # noqa: F811
+    from idlemesh_coord.config import Settings
+    monkeypatch.setenv("IDLEMESH_MODEL_TEMPERATURES", "gpt-oss-*=1.8")
+    s = Settings()
+    assert s.temperature_of("gpt-oss-120b") == 1.8 and s.temperature_of("qwen2.5-7b-q4km") == 0
+
+    alice, _, _, _ = _setup(client, group, app, 1)
+    seen = []
+
+    async def gen(deployment_id, messages, max_tokens, seed, cancel, result, temperature=0):
+        seen.append(temperature)
+        yield "hi"
+        result.finish_reason = "stop"
+    app.state.replica_runtime.generate_stream = gen
+    for temps in ({}, {MODEL: 1.8}):
+        app.state.settings.model_temperatures = temps
+        assert _events(alice, _ask(alice))[-1]["type"] == "completed"
+    assert seen == [0, 1.8]

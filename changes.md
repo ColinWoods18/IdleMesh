@@ -93,6 +93,10 @@ table.
   reasoning looked like a stalled reply; a reply over 4096 tokens would have lost its text. A reply interrupted during
   hidden reasoning starts its reasoning again.
 
+- **gpt-oss runs at temperature 1.8 (Colin, 2026-12-10).** Every model ran at 0, where gpt-oss loops in its hidden
+  reasoning: "what is pi squared?" took 295 s and 3323 tokens. `model_temperatures` sets it by model; other models
+  and the canary checks stay at 0.
+
 ### Decisions (D-xx)
 
 | ID | Decision | Why | Status |

@@ -10,7 +10,8 @@ pace suits the moment.
 - **Sprints 11 and later** are placeholders, to be detailed about two sprints before they start.
 - **Phases** of [PROJECT_PLAN.md](PROJECT_PLAN.md) §5: Phase 1 is S1–S6, Phase 2 is S7–S11, Phase 3 is S12–S20;
   Phase 4 is tracked under the long-lead items. PROJECT_PLAN's checklists carry the sprint IDs.
-- **Serving strategy (D-44):** replicas first; a split is for a model too large for one node, on wired nodes.
+- **Goal (D-45):** a model too large for one machine, spread over about 10 of them, as the first proof.
+- **Serving small models (D-44):** replicas first; a split is for a model too large for one node, on wired nodes.
 
 ## Working agreement
 

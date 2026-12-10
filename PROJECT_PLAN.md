@@ -299,7 +299,10 @@ the sprint ID after an item says where it was built.
 | 3 · Dashboard, pilot, paper | S12–S20 | Not started |
 | 4 · Foundations and commercialisation | long-lead items in Sprints.md | Not started |
 
-**Serving strategy (D-44):** replicas, one whole model per node, are the main way to serve students; a split is
+**Goal (D-45):** one model too large for any single machine, spread over many modest ones with a light load on each;
+answers may take minutes to hours. First proof: about 10 machines.
+
+**Serving small models (D-44):** replicas, one whole model per node, are the main way to serve students; a split is
 for a model too large for any one node, on wired nodes. Tests on the three machines (2026-12-09) showed that a
 remote stage costs more than it saves over campus links, while one GPU node served thousands of tokens/s.
 

@@ -236,6 +236,11 @@ Colin's goal for now: a 7B-class model split across the three workstations, prom
 | 1 | 1, 1, 3 | 71 tokens | 52.6 s, TTFT 6.0 s | 346 ms/token | 6.46 tokens/s |
 | 2 | 12, 6, 3 | 74 tokens | 17.3 s, TTFT 1.3 s | 215 ms/token (4.65 tokens/s) | 4.48 tokens/s |
 
+| 3 (2026-12-10, layers spread, D-45) | 12, 6, 3 | 200 tokens, twice | 39.9 s, 43.6 s | 192 ms/token (5.20 tokens/s) | 8.74 tokens/s |
+
+Run 3: Linux layers 0-4, Mac 5-16, laptop 17-27 and the output layer; ready in 41 s with the weights already on each
+machine. Threads for run 3 are those of run 2, not read again.
+
 Every stage runs on CPU: the agent starts `rpc-server` with `-d CPU`, so the laptop's RTX 3500 Ada, the A6000 and
 the M1 Pro's GPU take no part in a split. Run 1 was slow because the laptop and Mac workers had one thread each
 (see the agent bug below); `--worker-threads 16` and `8` raised them to 12 and 6.

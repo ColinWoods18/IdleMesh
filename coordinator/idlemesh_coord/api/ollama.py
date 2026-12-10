@@ -23,6 +23,7 @@ from ..catalog import CATALOG
 from ..domain.access import Principal, Visibility
 from ..scheduler import DEFAULT_MODEL
 from .auth import current
+from .compat import KEEPALIVE_S
 from .errors import ApiError
 from .schemas import RequestIn
 
@@ -68,7 +69,7 @@ def _request(body: dict, messages: list[dict]) -> RequestIn:
         return RequestIn(model=_name(body.get("model")),
                          messages=[{"role": m.get("role", "user"), "content": m["content"]} for m in messages],
                          visibility=Visibility.PRIVATE,
-                         max_output_tokens=num_predict if isinstance(num_predict, int) and num_predict > 0 else 256,
+                         max_output_tokens=num_predict if isinstance(num_predict, int) and num_predict > 0 else None,
                          temperature=opts.get("temperature"), seed=opts.get("seed"))
     except (ValidationError, ValueError) as e:
         raise ApiError(400, "INVALID_FIELDS", "Invalid field values: " + "; ".join(
@@ -110,7 +111,16 @@ async def _respond(request: Request, p: Principal, req: RequestIn, stream: bool,
 
     if stream:
         async def lines():
-            async for ev in ch.iterate():
+            i = 0
+            while True:
+                if i >= len(ch.events):
+                    if ch.done:
+                        return
+                    if not await ch.wait_for_new(KEEPALIVE_S):
+                        yield json.dumps(piece("")) + "\n"  # a long silence would let a firewall drop the connection
+                    continue
+                ev = ch.events[i]
+                i += 1
                 if ev["type"] == "token":
                     yield json.dumps(piece(ev["payload"]["text"])) + "\n"
                 elif ev["type"] == "completed":

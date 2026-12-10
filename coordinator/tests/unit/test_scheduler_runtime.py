@@ -137,7 +137,7 @@ def test_settings_defaults_match_the_spec_baseline(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     s = Settings()
     assert (s.per_member_queue, s.group_queue, s.active_generations) == (2, 10, 1)
-    assert s.wait_deadline_s == 600 and s.active_deadline_s == 300
+    assert s.wait_deadline_s == s.active_deadline_s == 12 * 3600  # D-47
     assert s.heartbeat_unassign_s > s.heartbeat_interval_s
     assert s.min_passphrase_len >= 15 and s.cookie_secure is False
     assert s.pseudonymize_nodes is True and s.telemetry_retention_days == 90

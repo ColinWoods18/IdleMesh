@@ -47,7 +47,7 @@ def _parse(body: dict, p: Principal) -> tuple[RequestIn, bool]:
     try:
         req = RequestIn(model=body.get("model", ""), messages=[{"role": m["role"], "content": m["content"]} for m in msgs],
                         visibility=Visibility(visibility),
-                        max_output_tokens=body.get("max_completion_tokens") or body.get("max_tokens") or 256,
+                        max_output_tokens=body.get("max_completion_tokens") or body.get("max_tokens") or None,
                         branch_id=body.get("difa_branch_id"), temperature=body.get("temperature"),
                         seed=body.get("seed"), client_request_id=body.get("difa_client_request_id"))
     except (ValidationError, ValueError) as e:

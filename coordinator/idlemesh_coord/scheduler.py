@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -29,7 +30,8 @@ from .security import new_id
 from .store import Store, iso, now
 from .tokens import context_tokens
 
-MAX_EVENTS = 4096
+MAX_EVENTS = 40_000  # above the longest reply (schemas.MAX_OUTPUT_TOKENS): one event per token
+HANDOFF_WAIT_S = 20    # a handed-off reply can also stay where it is, so it does not wait long for room elsewhere
 DEFAULT_MODEL = "group-default"
 
 log = logging.getLogger("idlemesh_coord.scheduler")
@@ -469,11 +471,13 @@ class Scheduler:
                     if attempt < self.settings.max_attempts:
                         # Tell the client at once that the reply is being moved, so a student sees "restoring"
                         # rather than a frozen reply while another copy is found or loaded (D-43).
+                        wait_s = min(HANDOFF_WAIT_S if moved else math.inf, self.settings.recovery_wait_s)
                         ch.emit("recovering", {"kind": kind, "from_deployment": served.deployment_id,
                                                "streamed_tokens": state["tokens"],
-                                               "wait_s": self.settings.recovery_wait_s})
+                                               "wait_s": wait_s})
                         nxt = await self._recovery_target(g, cancel, model, dead | {served.deployment_id},
-                                                         deadline, peers_ok=rid not in self.local_only)
+                                                         min(deadline, time.perf_counter() + wait_s),
+                                                         peers_ok=rid not in self.local_only)
                     outcome = "moved" if nxt else "gave_up"
                     if nxt is None and moved and (served.deployment_id in g.deployments
                                                   or served.deployment_id in g.peers):
@@ -586,6 +590,8 @@ class Scheduler:
                     if not first:
                         served.gaps.append(t - last)
                     first, last = False, t
+                    if not piece:
+                        continue  # hidden reasoning: the model is working, so not a stall
                     if not matched:
                         pending += piece
                         if skip.startswith(pending):  # still inside the echoed text
@@ -643,15 +649,14 @@ class Scheduler:
     async def _recovery_target(self, g: GroupRuntime, cancel: asyncio.Event, model: str, failed: set[str],
                                deadline: float, peers_ok: bool = True):
         """Another ready deployment of `model`, not one of `failed`, with a free slot, waiting up to
-        `recovery_wait_s` while one exists but is busy. None at once when no other deployment of the model exists."""
-        until = min(deadline, time.perf_counter() + self.settings.recovery_wait_s)
+        `deadline` while one exists but is busy, or is being loaded. None at once when there is neither."""
         while True:
             free, others = g.candidates(model, exclude=failed, forward=True, peers_ok=peers_ok)
             if free:
                 return min(free, key=lambda s: len(s.running))
             if cancel.is_set():
                 raise Cancelled()  # the user cancelled while it waited
-            if not (others or model in g.reloading) or time.perf_counter() >= until:
+            if not (others or model in g.reloading) or time.perf_counter() >= deadline:
                 return None
             await asyncio.sleep(0.1)
 

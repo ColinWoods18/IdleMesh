@@ -210,7 +210,7 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
         "pipeline_version": PIPELINE_VERSION,
         "model": {"name": model.name, "revision": model.revision, "class": model.model_class,
                   "layers": model.layers, "weights_bytes": model.layers * model.bytes_per_layer,
-                  "synthetic": model.synthetic},
+                  "max_context_tokens": model.max_context_tokens, "synthetic": model.synthetic},
         "policy": asdict(policy),
         "filtered_out": [],
         "scores": [],

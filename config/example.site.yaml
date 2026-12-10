@@ -102,7 +102,8 @@ recovery:                           # D-43: a node gone without a word (docs/des
   stall_factor: 5.0
   probe_timeout_s: 0.5              # the coordinator probes the node through its tunnel, and a node that does not
   probe_tries: 2                    # answer is lost at once (about 2 to 3 s in all)
-  wait_s: 20                        # how long a moved reply waits for another copy
+  wait_s: 1800                      # how long a moved reply waits for another copy, or for a reload (D-47)
+  yield_finish_s: 300               # replies with nowhere to go run on a node whose owner is back this long at most
   battery_handoff_s: 15             # a laptop leaving for battery keeps serving at most this long (0 to 20)
 
 queue:                              # applies now: the student fair queue
@@ -111,5 +112,8 @@ queue:                              # applies now: the student fair queue
   active_generations: 1             # requests generating at once on a split deployment (replicas have slots, S7.3)
   rate_per_minute: 30               # applies now (S8.1): requests one user may submit per minute
   daily_output_tokens: 0            # applies now (S8.1): output tokens one user may use per UTC day; 0 = no quota
-  wait_deadline_s: 600
-  active_deadline_s: 300
+  wait_deadline_s: 43200            # a request may wait 12 hours to start, and run for 12 (D-47)
+  active_deadline_s: 43200
+  max_context_tokens: 32768         # prompt, history and reply together; a model keeps the value it was added with
+  max_output_tokens: 16384          # the longest reply a request may ask for, hidden reasoning included
+  default_output_tokens: 8192       # when it does not ask

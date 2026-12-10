@@ -27,6 +27,8 @@ from ..store import iso, now
 
 log = logging.getLogger("idlemesh_coord.standby")
 
+RELOAD_TRIES, RELOAD_RETRY_S = 3, 5.0
+
 
 def track(app, group_id: str, task: asyncio.Task) -> None:
     """Keep a background split load of a group until it ends, so a new deployment can withdraw it."""
@@ -49,7 +51,10 @@ def on_loss(app, group_id: str, served, reason: str) -> None:
     """From mark_unavailable: replace a lost split deployment in the background."""
     if not app.state.settings.split_reload:
         return
+    app.state.scheduler.group(group_id).reloading.add(served.model)  # no gap in which a waiting request gives up
     task = asyncio.get_running_loop().create_task(_replace(app, group_id, served, reason, time.perf_counter()))
+    # Here too: a task cancelled before its first step never reaches its own clean-up.
+    task.add_done_callback(lambda _: app.state.scheduler.group(group_id).reloading.discard(served.model))
     track(app, group_id, task)
 
 
@@ -89,8 +94,15 @@ async def _replace(app, group_id: str, lost, reason: str, t0: float) -> None:
                                kind="standby", t0=t0, reason=f"replacing a standby: {reason}",
                                lost=lost.deployment_id)
             return
-        await deploy_split(app, group_id, model, lost.placement.get("request", {}), standby=False, kind="reload",
-                           t0=t0, reason=reason, lost=lost.deployment_id)
+        for again in range(RELOAD_TRIES):
+            if await deploy_split(app, group_id, model, lost.placement.get("request", {}), standby=False,
+                                  kind="reload", t0=t0, reason=reason, lost=lost.deployment_id):
+                break
+            row = app.state.store.one("SELECT outcome FROM reloads WHERE group_id = ? AND model = ? ORDER BY rowid DESC",
+                                      (group_id, model))
+            if not row or row["outcome"] != "failed" or again == RELOAD_TRIES - 1:
+                break  # no placement: the fleet pass keeps trying; requests in flight stop waiting
+            await asyncio.sleep(RELOAD_RETRY_S)  # a load failed, perhaps as another node left: plan again (D-47)
     except Exception:  # noqa: BLE001 - a background replacement must never take the coordinator down
         log.exception("cannot replace the lost deployment", extra={"error_code": "INTERNAL"})
     finally:

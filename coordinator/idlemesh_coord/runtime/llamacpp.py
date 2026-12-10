@@ -272,6 +272,9 @@ class LlamaCppRuntime:
             yield piece
 
 
+# Silence allowed while a reply is generated: reading a long prompt on slow machines can take many minutes. A dead
+# node or server is noticed long before, by the stall watchdog (D-43) and the closed connection.
+GENERATE_TIMEOUT = httpx.Timeout(3600, connect=5)
 TIMING_KEYS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "predicted_per_token_ms", "cache_n")
 
 
@@ -284,7 +287,7 @@ async def stream_chat(client: httpx.AsyncClient, messages, max_tokens, seed, can
     if seed is not None:
         body["seed"] = seed
     try:
-        async with client.stream("POST", "/v1/chat/completions", json=body) as resp:
+        async with client.stream("POST", "/v1/chat/completions", json=body, timeout=GENERATE_TIMEOUT) as resp:
             if resp.status_code != 200:
                 raise RuntimeFailure("BACKEND_ERROR", f"Inference server returned {resp.status_code}.")
             async for line in resp.aiter_lines():
@@ -296,10 +299,12 @@ async def stream_chat(client: httpx.AsyncClient, messages, max_tokens, seed, can
                 if isinstance(chunk.get("timings"), dict):
                     result.timings = {k: chunk["timings"][k] for k in TIMING_KEYS if k in chunk["timings"]}
                 for choice in chunk.get("choices", []):
-                    piece = (choice.get("delta") or {}).get("content")
-                    if piece:
+                    delta = choice.get("delta") or {}
+                    if piece := delta.get("content"):
                         result.completion_tokens += 1
                         yield piece
+                    elif delta.get("reasoning_content"):
+                        yield ""  # hidden reasoning: progress, but nothing to show
                     if choice.get("finish_reason"):
                         result.finish_reason = "length" if choice["finish_reason"] == "length" else "stop"
     except (httpx.HTTPError, json.JSONDecodeError):

@@ -192,7 +192,8 @@ class Recovery(_Strict):
     stall_factor: float = Field(5.0, ge=1, le=100)
     probe_timeout_s: float = Field(0.5, ge=0.05, le=10)
     probe_tries: int = Field(2, ge=1, le=5)
-    wait_s: float = Field(20, ge=0, le=600)       # how long a moved reply waits for another copy
+    wait_s: float = Field(1800, ge=0, le=86_400)  # how long a moved reply waits for another copy, or a reload (D-47)
+    yield_finish_s: float = Field(300, ge=0, le=86_400)  # replies left on a node whose owner is back (D-47)
     battery_handoff_s: float = Field(15, ge=0, le=20)  # a node leaving for battery keeps serving this long at most
 
 
@@ -202,8 +203,11 @@ class Queue(_Strict):
     active_generations: int = Field(1, ge=1, le=10_000)
     rate_per_minute: int = Field(30, ge=1, le=10_000)       # S8.1: requests a user may submit per minute
     daily_output_tokens: int = Field(0, ge=0)               # S8.1: output tokens a user may use per UTC day; 0 = none
-    wait_deadline_s: float = Field(600, gt=0)
-    active_deadline_s: float = Field(300, gt=0)
+    wait_deadline_s: float = Field(43_200, gt=0)
+    active_deadline_s: float = Field(43_200, gt=0)
+    max_context_tokens: int = Field(32_768, ge=512, le=1_048_576)  # D-47
+    max_output_tokens: int = Field(16_384, ge=1, le=32_768)
+    default_output_tokens: int = Field(8192, ge=1, le=32_768)
 
 
 class SiteConfig(_Strict):

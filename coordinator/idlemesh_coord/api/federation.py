@@ -26,6 +26,7 @@ from ..tokens import context_tokens
 from ..transport import grouped
 from .auth import current, require_admin, require_metrics
 from .errors import ApiError
+from .schemas import MAX_OUTPUT_TOKENS
 
 log = logging.getLogger("idlemesh_coord.federation")
 
@@ -40,7 +41,7 @@ class FedRequestIn(BaseModel):
     model: str = Field(min_length=1, max_length=128)
     model_sha256: str | None = Field(None, max_length=64)
     messages: list[_Message] = Field(min_length=1, max_length=500)
-    max_output_tokens: int = Field(ge=1, le=32_768)
+    max_output_tokens: int = Field(ge=1, le=MAX_OUTPUT_TOKENS)
     seed: int | None = None
     user: str = Field(min_length=1, max_length=64, pattern="^[A-Za-z0-9_-]+$")
 

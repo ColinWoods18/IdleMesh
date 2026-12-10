@@ -373,11 +373,14 @@ class MessageIn(Strict):
     content: str = Field(max_length=200_000)
 
 
+MAX_OUTPUT_TOKENS = 32_768  # the hard limit; a site's own is settings.max_output_tokens (D-47)
+
+
 class RequestIn(Strict):
     model: str
     messages: list[MessageIn] = Field(min_length=1)
     visibility: Visibility
-    max_output_tokens: int = Field(ge=1, le=512)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)  # None: the site's default
     branch_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     seed: int | None = None

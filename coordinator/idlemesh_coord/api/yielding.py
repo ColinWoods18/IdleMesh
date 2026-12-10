@@ -10,6 +10,10 @@ its worker at that small share of the time (S7.8 throttle), and reports at once.
 3. once nothing runs on it, releases the deployment, so the node's agent stops serving it and frees its
    memory. The memory-pressure kill stays the backstop.
 
+Replies with nowhere to go run on, throttled, for at most `yield_finish_s`. Then a deployment is taken off the owner's
+machine anyway: a split is re-planned without it and its replies continue there (D-47; with answers that may take
+hours, "finish slowly" would otherwise hold the machine for hours).
+
 If the owner leaves again before the release, the deployment simply takes work again.
 
 **The owner first (D-43, part E).** A returning owner is also a sign the machine may soon be switched off, so a
@@ -96,7 +100,8 @@ def decide(app, gid: str, g, served) -> list[str]:
 
 
 async def advance(app) -> None:
-    """From the liveness monitor: release each yielding deployment once nothing runs on it."""
+    """From the liveness monitor: release each yielding deployment once nothing runs on it, or once its replies have
+    had `yield_finish_s` (D-47)."""
     from .app import mark_unavailable  # local import avoids a cycle
     for gid, g in list(app.state.scheduler.groups.items()):
         for served in list(g.deployments.values()):
@@ -106,3 +111,11 @@ async def advance(app) -> None:
                                        kind="yield", state="released", yield_ms=waited * 1000)
                 obs.log(log, logging.INFO, "deployment released to its node's owner",
                         deployment_id=served.deployment_id, after_s=round(waited, 2))
+            elif served.yielding is not None:
+                waited = time.perf_counter() - served.yielding
+                if waited >= app.state.settings.yield_finish_s:
+                    obs.log(log, logging.WARNING, "taking a deployment off its owner's machine mid-reply",
+                            deployment_id=served.deployment_id, after_s=round(waited, 1), running=len(served.running))
+                    await mark_unavailable(app, gid, served.deployment_id,
+                                           "drained: its node's owner is back and its replies had nowhere to go",
+                                           kind="drained")

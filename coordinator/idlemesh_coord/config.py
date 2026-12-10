@@ -44,7 +44,7 @@ class Settings:
     # Per-user limits at admission (S8.1): requests per rolling minute, and output tokens per UTC day (0: none).
     rate_per_minute: int = 30
     # Recovery (S8.3): attempts per request in all, and how long a moved request waits for another deployment.
-    max_attempts: int = 3
+    max_attempts: int = 10
     # Replace a lost split deployment automatically: promote its standby, or re-plan and reload (S8.4).
     split_reload: bool = True
     # A node gone without a word (D-43; site config section `recovery`): a silent reply makes the coordinator
@@ -88,14 +88,18 @@ class Settings:
     federation_summary_s: float = 30
     federation_stale_s: float = 90
     federation_allow_http: bool = False  # tests only: never in a deployment
-    recovery_wait_s: float = 20
+    recovery_wait_s: float = 1800  # only while a replacement is loading, or the other copies are busy (D-47)
+    # How long replies with nowhere to go may keep running, throttled, on a node whose owner is back (D-47).
+    yield_finish_s: float = 300
     daily_output_tokens: int = 0
-    wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 600))
-    active_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_ACTIVE_DEADLINE_S", 300))
+    wait_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_WAIT_DEADLINE_S", 12 * 3600))
+    active_deadline_s: float = field(default_factory=lambda: _env_float("IDLEMESH_ACTIVE_DEADLINE_S", 12 * 3600))
     # Request limits (spec 9.2)
     max_body_bytes: int = 1 << 20
-    max_context_tokens: int = 4096
-    max_output_tokens: int = 512
+    # Long answers (D-47). A model added keeps the context set when it was added (its KV memory is planned for it).
+    max_context_tokens: int = 32_768
+    max_output_tokens: int = 16_384    # the most a request may ask for
+    default_output_tokens: int = 8192  # when it does not say; less if the context has no room for it
     # Device liveness (spec 9.4)
     heartbeat_interval_s: float = 5
     heartbeat_unassign_s: float = 15
@@ -165,7 +169,9 @@ class Settings:
                       "fleet_min_copies": site.fleet.min_copies,
                       "stall_after_s": site.recovery.stall_after_s, "stall_factor": site.recovery.stall_factor,
                       "probe_timeout_s": site.recovery.probe_timeout_s, "probe_tries": site.recovery.probe_tries,
-                      "recovery_wait_s": site.recovery.wait_s,
+                      "recovery_wait_s": site.recovery.wait_s, "yield_finish_s": site.recovery.yield_finish_s,
+                      "max_context_tokens": q.max_context_tokens, "max_output_tokens": q.max_output_tokens,
+                      "default_output_tokens": q.default_output_tokens,
                       "battery_handoff_s": site.recovery.battery_handoff_s,
                       "federation_name": site.federation.name, "federation_group": site.federation.group_id,
                       "federation_peers": [p.model_dump() for p in site.federation.peers],

@@ -1371,12 +1371,22 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
         history = [m for m in store.branch_messages(branch_id) if m["completion_state"] == "complete"]
 
     new_msgs = [m.model_dump() for m in body.messages]
-    used = context_tokens([{"content": m["content"]} for m in history] + new_msgs) + body.max_output_tokens
-    if used > settings.max_context_tokens:
+    # What every deployment of the model can hold: a model keeps the context it was added with.
+    limit = min([settings.max_context_tokens] + [int(m["max_context_tokens"]) for s in serving
+                                                 if isinstance(m := s.placement.get("model"), dict)
+                                                 and m.get("max_context_tokens")])
+    prompt = context_tokens([{"content": m["content"]} for m in history] + new_msgs)
+    max_output = body.max_output_tokens
+    if max_output is None:
+        max_output = min(settings.default_output_tokens, settings.max_output_tokens, max(256, limit - prompt))
+    elif max_output > settings.max_output_tokens:
+        raise ApiError(400, "INVALID_FIELDS", f"max_output_tokens can be at most {settings.max_output_tokens} here.")
+    used = prompt + max_output
+    if used > limit:
         raise ApiError(422, "CONTEXT_TOO_LONG",
                        f"Prompt, history, and reserved output need {used} tokens; the limit is "
-                       f"{settings.max_context_tokens}. Start a new conversation or shorten the message.")
-    _check_limits(request.app, p, body.max_output_tokens)
+                       f"{limit}. Start a new conversation or shorten the message.")
+    _check_limits(request.app, p, max_output)
     try:
         sched.check_capacity(p.group_id, p.member_id)
     except QueueFull as e:
@@ -1401,14 +1411,14 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
                   "context_message_ids, max_output_tokens, temperature, seed, client_request_id, payload_fingerprint, "
                   "created_at, updated_at, model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (rid, p.group_id, p.member_id, branch_id, serving[-1].deployment_id, body.visibility.value, "queued",
-                   json.dumps(ids), body.max_output_tokens, body.temperature, body.seed, body.client_request_id,
+                   json.dumps(ids), max_output, body.temperature, body.seed, body.client_request_id,
                    payload_fp, iso(now()), iso(now()), model))
         store.audit(c, p.group_id, p.member_id, "request.admit", rid)
     sched.admit(p.group_id, p.member_id, rid, model)
     request.app.state.request_times.setdefault((p.group_id, p.member_id), deque()).append(time.monotonic())
     with obs.bound(request_id=rid, deployment_id=serving[-1].deployment_id):
         obs.log(log, logging.INFO, "request admitted", visibility=body.visibility.value,
-                max_output_tokens=body.max_output_tokens, context_messages=len(ids))
+                max_output_tokens=max_output, context_messages=len(ids))
     return _admission_out(store.one("SELECT * FROM requests WHERE id = ?", (rid,)))
 
 

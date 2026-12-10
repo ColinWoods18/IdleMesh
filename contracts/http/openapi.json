@@ -1834,10 +1834,17 @@
             "title": "Client Request Id"
           },
           "max_output_tokens": {
-            "maximum": 512.0,
-            "minimum": 1.0,
-            "title": "Max Output Tokens",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 32768.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
           },
           "messages": {
             "items": {
@@ -1882,8 +1889,7 @@
         "required": [
           "model",
           "messages",
-          "visibility",
-          "max_output_tokens"
+          "visibility"
         ],
         "title": "RequestIn",
         "type": "object"

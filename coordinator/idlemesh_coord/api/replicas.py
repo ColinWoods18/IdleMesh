@@ -177,8 +177,10 @@ def _assignment(app, dep_id: str, model: str, meta: dict, explanation: dict, dev
     return {"deployment_id": dep_id, "layers": explanation["stages"][0]["layers"], "route": "replica",
             "replica": {"deployment_id": dep_id, "model": model, "file": meta["file"], "sha256": meta["sha256"],
                         "nbytes": nbytes, "url": f"/api/v1/devices/{device_id}/replica-model",
-                        "api_key": key, "ctx": app.state.settings.max_context_tokens,
-                        "slots": explanation.get("slots", 1)}}
+                        "api_key": key, "slots": explanation.get("slots", 1),
+                        # llama-server shares its context among its slots; the plan reserved the KV for this much
+                        "ctx": int((explanation.get("model") or {}).get("max_context_tokens") or 4096)
+                        * explanation.get("slots", 1)}}
 
 
 def fail(app, dep_id: str, code: str, detail: str) -> None:

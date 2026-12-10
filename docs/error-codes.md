@@ -80,6 +80,7 @@ one code can be followed across components and counted in metrics.
 | `MEMORY_CAP_EXCEEDED` | — | no | Agent: the worker used more memory than the owner's cap and was killed. It stays stopped until the cap is raised. |
 | `NO_ENDPOINT` | — | no | No llama.cpp endpoint is configured for a node in the placement. |
 | `OS_MEMORY_LIMIT_FAILED` | — | no | Agent: the operating-system memory limit for the worker could not be applied; the 250 ms watchdog still enforces the cap. |
+| `TUNNEL_DIAL_FAILED` | — | yes | Agent: it could not open its worker tunnel to the coordinator; it keeps trying. |
 | `TUNNEL_FAILED` | 503 | yes | Coordinator: the tunnel to a node's worker could not be opened or verified. |
 | `TUNNEL_HANDSHAKE_FAILED` | — | no | Agent: a connection to the worker tunnel failed mutual-TLS verification and was refused. |
 | `TUNNEL_HANDSHAKE_TIMEOUT` | — | yes | Agent: a tunnel connection did not finish its TLS handshake in time. |

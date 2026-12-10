@@ -56,6 +56,7 @@
     {"code": "WORKER_LOST", "area": "worker", "http": 503, "retryable": true, "meaning": "A worker or the inference server stopped responding during a request."},
     {"code": "TUNNEL_HANDSHAKE_FAILED", "area": "worker", "http": null, "retryable": false, "meaning": "Agent: a connection to the worker tunnel failed mutual-TLS verification and was refused."},
     {"code": "TUNNEL_HANDSHAKE_TIMEOUT", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: a tunnel connection did not finish its TLS handshake in time."},
+    {"code": "TUNNEL_DIAL_FAILED", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: it could not open its worker tunnel to the coordinator; it keeps trying."},
     {"code": "TUNNEL_WORKER_UNREACHABLE", "area": "worker", "http": null, "retryable": true, "meaning": "Agent: the tunnel accepted a connection but the local worker was not listening."},
     {"code": "TUNNEL_FAILED", "area": "worker", "http": 503, "retryable": true, "meaning": "Coordinator: the tunnel to a node's worker could not be opened or verified."},
     {"code": "ENDPOINT_REFUSED", "area": "worker", "http": null, "retryable": false, "meaning": "A non-loopback llama.cpp worker would be used without the tunnel, so it was refused."},

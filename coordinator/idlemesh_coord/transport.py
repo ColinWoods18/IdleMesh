@@ -4,13 +4,15 @@ llama.cpp RPC is unencrypted and unauthenticated, so llama-server only ever talk
 remote stage the coordinator opens a local forwarder on 127.0.0.1 that carries the RPC stream over TLS
 1.3 to the device agent's tunnel. Both ends pin certificates exchanged at enrollment: the device's
 certificate is its enrolled public key, and the coordinator's certificate is sent in the enrollment
-reply. The forwarders run on their own event loop thread so request handling cannot delay token
+reply. A node's tunnel either listens for the coordinator (`host:port`), or dials out to it (`dial:<device>`,
+D-46) where the network drops connections to nodes. The forwarders run on their own event loop thread so request handling cannot delay token
 round trips.
 """
 import asyncio
 import datetime
 import hashlib
 import ipaddress
+import re
 import socket
 import ssl
 import statistics
@@ -112,6 +114,40 @@ BULK_WARMUP_BYTES = 1 << 20
 BULK_DEFAULT_BYTES = 8 << 20
 
 
+# A node that dials out (D-46; agent/src/tunnel.rs): it sends this line with its device ID, then both ends run the
+# same handshake as ever, with the coordinator as the TLS client. Verified connections wait, parked, until needed.
+# A ping on a parked connection shows that the node's agent still answers. Like BULK_MAGIC, it is no RPC command.
+DIAL_PREFIX = "dial:"
+DIAL_HELLO = re.compile(rb"IDLEMESH-DIAL/1 ([A-Za-z0-9_]{1,64})\n")
+DIAL_PING = 0xB8
+DIAL_MAX_PARKED = 6       # per node; the agent keeps 3
+DIAL_MAX_HANDSHAKES = 64  # unverified connections at once
+
+
+class _DialProtocol(asyncio.StreamReaderProtocol):
+    """Streams over an accepted connection on which this side is the TLS client. asyncio.start_server cannot do
+    that: StreamWriter.start_tls takes the server side on every connection that has a connected callback."""
+
+    def __init__(self, handler):
+        self.reader = asyncio.StreamReader()  # kept here: the base class only holds a weak reference
+        super().__init__(self.reader)
+        self.handler = handler
+
+    def connection_made(self, transport) -> None:
+        super().connection_made(transport)
+        loop = asyncio.get_running_loop()
+        self.task = loop.create_task(self.handler(self.reader, asyncio.StreamWriter(transport, self, self.reader, loop)))
+
+
+class _Parked:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, der: bytes):
+        self.reader, self.writer, self.der = reader, writer, der
+
+    @property
+    def open(self) -> bool:
+        return not (self.reader.at_eof() or self.writer.is_closing())
+
+
 def rpc_command(cmd: int, payload: bytes) -> bytes:
     return bytes([cmd]) + struct.pack("<Q", len(payload)) + payload
 
@@ -151,9 +187,9 @@ def keepalive(sock: socket.socket, idle_s: int = 2, interval_s: int = 1, count: 
 
 
 class _Forwarder:
-    def __init__(self, remote: str, ctx: ssl.SSLContext, expected_der: bytes, on_drop=None):
-        host, _, port = remote.rpartition(":")
-        self.host, self.port = host.strip("[]"), int(port)
+    def __init__(self, remote: str, ctx: ssl.SSLContext, expected_der: bytes, connect, on_drop=None):
+        # connect(remote, ctx, expected_der) -> (reader, writer): TunnelManager._connect
+        self.remote, self.connect = remote, connect
         self.ctx, self.expected_der = ctx, expected_der
         self.server: asyncio.AbstractServer | None = None
         self.local_port = 0
@@ -186,7 +222,7 @@ class _Forwarder:
 
     async def _handle(self, lr: asyncio.StreamReader, lw: asyncio.StreamWriter) -> None:
         try:
-            rr, rw = await asyncio.wait_for(asyncio.open_connection(self.host, self.port, ssl=self.ctx), 10)
+            rr, rw = await asyncio.wait_for(self.connect(self.remote, self.ctx, self.expected_der), 10)
         except (OSError, ssl.SSLError, asyncio.TimeoutError):
             lw.close()
             return
@@ -243,9 +279,103 @@ class TunnelManager:
         # on_drop(owner, remote): a stage connection of deployment `owner` was dropped by the device's side. Called
         # on the tunnel thread; the coordinator sets it (liveness.tunnel_dropped).
         self.on_drop = None
+        # Nodes that dial out (D-46): device ID -> verified connections waiting for use. Tunnel loop only.
+        self._parked: dict[str, list[_Parked]] = {}
+        self._arrived: dict[str, asyncio.Event] = {}
+        self._handshakes = 0
+        self._dial_server: asyncio.AbstractServer | None = None
 
     def _call(self, coro, timeout: float = 15):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
+    def listen(self, host: str, port: int, cert_for) -> int:
+        """Accept nodes that dial out (D-46); returns the port. `cert_for(device_id)` gives an enrolled device's
+        certificate, or None; it is called on a worker thread."""
+        async def go():
+            self._dial_server = await self.loop.create_server(
+                lambda: _DialProtocol(lambda r, w: self._dialed(r, w, cert_for)), host, port)
+            return self._dial_server.sockets[0].getsockname()[1]
+        return self._call(go())
+
+    async def _dialed(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, cert_for) -> None:
+        if self._handshakes >= DIAL_MAX_HANDSHAKES:
+            w.close()
+            return
+        self._handshakes += 1
+        kept = False
+        try:
+            async with asyncio.timeout(15):
+                hello = DIAL_HELLO.fullmatch(await r.readuntil(b"\n"))
+                if not hello:
+                    return
+                device = hello.group(1).decode()
+                pem = await self.loop.run_in_executor(None, cert_for, device)
+                if not pem or not is_certificate(pem):
+                    return
+                der = x509.load_pem_x509_certificate(pem.encode()).public_bytes(serialization.Encoding.DER)
+                sock = w.get_extra_info("socket")
+                await w.start_tls(self.identity.client_context(pem), server_hostname="idlemesh-node")
+                if w.get_extra_info("ssl_object").getpeercert(binary_form=True) != der:
+                    return
+            if sock is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                keepalive(sock)
+            self._park(device, _Parked(r, w, der))
+            kept = True
+        except (OSError, ssl.SSLError, asyncio.TimeoutError, TimeoutError, asyncio.IncompleteReadError,
+                asyncio.LimitOverrunError):
+            pass
+        finally:
+            self._handshakes -= 1
+            if not kept:
+                w.close()
+
+    def _park(self, device: str, conn: _Parked) -> None:
+        pool = [c for c in self._parked.get(device, []) if c.open] + [conn]
+        for old in pool[:-DIAL_MAX_PARKED]:  # the newest are the likeliest to work after a network change
+            old.writer.close()
+        self._parked[device] = pool[-DIAL_MAX_PARKED:]
+        self._arrived.setdefault(device, asyncio.Event()).set()
+
+    async def _take(self, device: str, der: bytes, timeout: float) -> _Parked:
+        """A connection on which the node's agent has just answered a ping."""
+        deadline = self.loop.time() + timeout
+        while (left := deadline - self.loop.time()) > 0:
+            pool = self._parked.get(device) or []
+            if not pool:
+                arrived = self._arrived.setdefault(device, asyncio.Event())
+                arrived.clear()
+                try:
+                    await asyncio.wait_for(arrived.wait(), left)
+                except (asyncio.TimeoutError, TimeoutError):
+                    break
+                continue
+            conn = pool.pop()
+            ok = False
+            try:
+                if conn.open and conn.der == der:
+                    conn.writer.write(bytes([DIAL_PING]))
+                    ok = await asyncio.wait_for(conn.reader.readexactly(1), left) == bytes([DIAL_PING])
+                if ok:
+                    return conn
+            except (OSError, ssl.SSLError, asyncio.TimeoutError, TimeoutError, asyncio.IncompleteReadError):
+                pass
+            finally:
+                if not ok:
+                    conn.writer.close()
+        raise OSError("the node has no working connection to this coordinator")
+
+    async def _connect(self, remote: str, ctx: ssl.SSLContext, der: bytes, timeout: float = 9):
+        """A verified connection to a node's tunnel: dialled now, or one the node dialled earlier (D-46)."""
+        if remote.startswith(DIAL_PREFIX):
+            conn = await self._take(remote[len(DIAL_PREFIX):], der, timeout)
+            return conn.reader, conn.writer
+        host, _, port = remote.rpartition(":")
+        return await asyncio.wait_for(asyncio.open_connection(host.strip("[]"), int(port), ssl=ctx), timeout)
+
+    async def _connect_pem(self, remote: str, device_cert_pem: str, timeout: float):
+        der = x509.load_pem_x509_certificate(device_cert_pem.encode()).public_bytes(serialization.Encoding.DER)
+        return await self._connect(remote, self.identity.client_context(device_cert_pem), der, timeout)
 
     def open(self, owner: str, remote: str, device_cert_pem: str, report_drops: bool = True) -> str:
         """Start a forwarder for one remote stage of deployment `owner`; returns its loopback endpoint.
@@ -256,20 +386,25 @@ class TunnelManager:
         if not is_certificate(device_cert_pem):
             raise TunnelError("device has no enrolled certificate; re-enroll it with a current agent")
         der = x509.load_pem_x509_certificate(device_cert_pem.encode()).public_bytes(serialization.Encoding.DER)
-        fwd = _Forwarder(remote, self.identity.client_context(device_cert_pem), der,
+        fwd = _Forwarder(remote, self.identity.client_context(device_cert_pem), der, self._connect,
                          on_drop=(lambda: self.on_drop and self.on_drop(owner, remote)) if report_drops else None)
         self._call(fwd.start())
         self._open.setdefault(owner, []).append(fwd)
         return f"127.0.0.1:{fwd.local_port}"
 
+    def _give_back(self, remote: str, device_cert_pem: str, r, w) -> None:
+        """Park a pinged connection again; close one this side dialled."""
+        if remote.startswith(DIAL_PREFIX):
+            der = x509.load_pem_x509_certificate(device_cert_pem.encode()).public_bytes(serialization.Encoding.DER)
+            self._park(remote[len(DIAL_PREFIX):], _Parked(r, w, der))
+        else:
+            w.close()
+
     def probe(self, remote: str, device_cert_pem: str, timeout: float = 5) -> None:
         """Complete one handshake to check reachability and identity before a deployment loads."""
         async def go():
-            host, _, port = remote.rpartition(":")
-            _, w = await asyncio.wait_for(asyncio.open_connection(host.strip("[]"), int(port),
-                                                                  ssl=self.identity.client_context(device_cert_pem)),
-                                          timeout)
-            w.close()
+            r, w = await self._connect_pem(remote, device_cert_pem, timeout)
+            self._give_back(remote, device_cert_pem, r, w)
         try:
             self._call(go(), timeout + 1)
         except ssl.SSLError as e:
@@ -289,6 +424,13 @@ class TunnelManager:
         connect_wait = timeout * (tries + 1)
 
         async def once() -> bool:
+            if remote.startswith(DIAL_PREFIX):  # the node's agent answers a ping on a connection it opened
+                try:
+                    r, w = await self._connect_pem(remote, device_cert_pem, connect_wait)
+                except (OSError, ssl.SSLError, ValueError):
+                    return False
+                self._give_back(remote, device_cert_pem, r, w)
+                return True
             host, _, port = remote.rpartition(":")
             host = host.strip("[]")
             for _ in range(max(1, tries)):
@@ -325,9 +467,7 @@ class TunnelManager:
         call this only while no deployment is connected to it.
         """
         async def go():
-            host, _, port = remote.rpartition(":")
-            r, w = await asyncio.wait_for(asyncio.open_connection(
-                host.strip("[]"), int(port), ssl=self.identity.client_context(device_cert_pem)), timeout)
+            r, w = await self._connect_pem(remote, device_cert_pem, timeout)
             sock = w.get_extra_info("socket")
             if sock is not None:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -398,9 +538,7 @@ class TunnelManager:
             return timed * 8 / 1e6 / seconds
 
         async def go():
-            host, _, port = remote.rpartition(":")
-            r, w = await asyncio.wait_for(asyncio.open_connection(
-                host.strip("[]"), int(port), ssl=self.identity.client_context(device_cert_pem)), 10)
+            r, w = await self._connect_pem(remote, device_cert_pem, 10)
             try:
                 w.write(bytes([BULK_MAGIC, BULK_VERSION]))
                 await w.drain()
@@ -448,6 +586,18 @@ class TunnelManager:
                 pass
 
     def close_all(self) -> None:
+        async def stop_dialing():
+            if self._dial_server:
+                self._dial_server.close()
+                self._dial_server = None
+            for pool in self._parked.values():
+                for c in pool:
+                    c.writer.close()
+            self._parked.clear()
+        try:
+            self._call(stop_dialing(), 5)
+        except Exception:  # noqa: BLE001 - best effort on teardown
+            pass
         for owner in list(self._open):
             self.close(owner)
 

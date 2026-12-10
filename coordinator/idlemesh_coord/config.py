@@ -21,6 +21,8 @@ class Settings:
     db_sync: str = field(default_factory=lambda: os.environ.get("IDLEMESH_DB_SYNC", "full"))
     # Coordinator tunnel key and certificate; defaults to the database's directory.
     tunnel_dir: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_TUNNEL_DIR"))
+    # host:port where nodes that dial out open their worker tunnels (D-46); None: every node must be reachable.
+    node_listen: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_NODE_LISTEN") or None)
     # Certificate the control API is served with over HTTPS (set by scripts/dev_server.py). Its fingerprint
     # is returned with every enrollment code so agents can pin it before sending the code.
     control_cert: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_CONTROL_CERT"))

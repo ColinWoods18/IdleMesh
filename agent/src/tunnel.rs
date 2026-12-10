@@ -20,6 +20,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Asks whether this agent still answers (D-46). Like `bulk::MAGIC`, it is no llama.cpp RPC command and no HTTP.
+const PING: u8 = 0xB8;
+/// Connections a dialling agent keeps ready: one each for a model, a liveness probe and a speed test.
+const SPARES: usize = 3;
+
 pub struct Identity {
     pub cert_pem: String,
     pub key_pem: String,
@@ -136,26 +141,8 @@ pub fn spawn(listen: &str, worker_port: u16, config: ServerConfig) -> Result<Arc
                                 return;
                             }
                         };
-                        // The first byte says whether this is a bandwidth test (S5.2) or the worker's RPC stream.
-                        let first = match tls.read_u8().await {
-                            Ok(b) => b,
-                            Err(_) => return,
-                        };
-                        if first == bulk::MAGIC {
-                            serve_bandwidth_test(&mut tls, &c).await;
-                            return;
-                        }
-                        match tokio::net::TcpStream::connect(("127.0.0.1", worker_port)).await {
-                            Ok(mut upstream) => {
-                                c.accepted.fetch_add(1, Ordering::Relaxed);
-                                let _ = upstream.set_nodelay(true);
-                                if upstream.write_all(&[first]).await.is_err() {
-                                    return;
-                                }
-                                let _ = tokio::io::copy_bidirectional(&mut tls, &mut upstream).await;
-                            }
-                            Err(e) => tracing::warn!(error_code = "TUNNEL_WORKER_UNREACHABLE",
-                                                     "tunnel: worker not reachable on loopback: {e}"),
+                        if let Some(first) = first_byte(&mut tls).await {
+                            serve(&mut tls, first, worker_port, &c).await;
                         }
                     });
                 }
@@ -163,6 +150,123 @@ pub fn spawn(listen: &str, worker_port: u16, config: ServerConfig) -> Result<Arc
         })
         .map_err(|e| e.to_string())?;
     Ok(counters)
+}
+
+/// The first byte of a connection's use, after answering any pings; None when the other end closed it.
+async fn first_byte<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(s: &mut S) -> Option<u8> {
+    loop {
+        match s.read_u8().await {
+            Ok(PING) => {
+                if s.write_u8(PING).await.is_err() || s.flush().await.is_err() {
+                    return None;
+                }
+            }
+            Ok(b) => return Some(b),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// The first byte says whether this is a bandwidth test (S5.2) or the worker's stream.
+async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(tls: &mut S, first: u8, worker_port: u16,
+                                                                        c: &Counters) {
+    if first == bulk::MAGIC {
+        serve_bandwidth_test(tls, c).await;
+        return;
+    }
+    match tokio::net::TcpStream::connect(("127.0.0.1", worker_port)).await {
+        Ok(mut upstream) => {
+            c.accepted.fetch_add(1, Ordering::Relaxed);
+            let _ = upstream.set_nodelay(true);
+            if upstream.write_all(&[first]).await.is_err() {
+                return;
+            }
+            let _ = tokio::io::copy_bidirectional(tls, &mut upstream).await;
+        }
+        Err(e) => tracing::warn!(error_code = "TUNNEL_WORKER_UNREACHABLE",
+                                 "tunnel: worker not reachable on loopback: {e}"),
+    }
+}
+
+/// Dial out to the coordinator at `addr` (host:port) instead of listening (D-46), for networks that drop connections
+/// to nodes. `SPARES` verified connections wait for the coordinator to use one; each used one is replaced at once.
+/// The handshake is the same as on the listener: this end is still the TLS server and accepts only the pinned
+/// coordinator certificate, so a machine in the coordinator's place gets nothing.
+pub fn spawn_dial(addr: &str, device_id: &str, worker_port: u16, config: ServerConfig) -> Result<Arc<Counters>, String> {
+    if addr.rsplit_once(':').is_none_or(|(h, p)| h.is_empty() || p.parse::<u16>().is_err()) {
+        return Err(format!("--tunnel-dial {addr}: expected HOST:PORT"));
+    }
+    let counters = Arc::new(Counters::default());
+    let c = counters.clone();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let (addr, hello) = (addr.to_string(), format!("IDLEMESH-DIAL/1 {device_id}\n"));
+    std::thread::Builder::new()
+        .name("idlemesh-tunnel".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()
+                .expect("tunnel runtime");
+            rt.block_on(async move {
+                let slots: Vec<_> = (0..SPARES)
+                    .map(|n| tokio::spawn(dial_slot(n, addr.clone(), hello.clone(), acceptor.clone(), worker_port, c.clone())))
+                    .collect();
+                for s in slots {
+                    let _ = s.await;
+                }
+            });
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(counters)
+}
+
+/// Keep one spare connection open for ever.
+async fn dial_slot(n: usize, addr: String, hello: String, acceptor: tokio_rustls::TlsAcceptor, worker_port: u16,
+                   c: Arc<Counters>) {
+    let mut wait = Duration::from_secs(1);
+    let mut failing = false;
+    loop {
+        match dial_once(&addr, &hello, &acceptor).await {
+            Ok(mut tls) => {
+                if n == 0 {
+                    tracing::info!("tunnel: connected to the coordinator at {addr}");
+                }
+                failing = false;
+                let since = std::time::Instant::now();
+                if let Some(first) = first_byte(&mut tls).await {
+                    wait = Duration::from_secs(1);
+                    let c = c.clone();
+                    tokio::spawn(async move { serve(&mut tls, first, worker_port, &c).await });
+                    continue; // in use now: open its replacement at once
+                }
+                if since.elapsed() > Duration::from_secs(10) {
+                    wait = Duration::from_secs(1); // it worked, then the link or the coordinator went away
+                }
+            }
+            Err(e) => {
+                c.rejected.fetch_add(1, Ordering::Relaxed);
+                if n == 0 && !failing {
+                    tracing::warn!(error_code = "TUNNEL_DIAL_FAILED",
+                                   "tunnel: cannot connect to the coordinator at {addr}: {e}; will keep trying");
+                }
+                failing = true;
+            }
+        }
+        tokio::time::sleep(wait + Duration::from_millis(137 * n as u64)).await;
+        wait = (wait * 2).min(Duration::from_secs(15));
+    }
+}
+
+async fn dial_once(addr: &str, hello: &str, acceptor: &tokio_rustls::TlsAcceptor)
+                   -> Result<tokio_rustls::server::TlsStream<tokio::net::TcpStream>, String> {
+    let limit = Duration::from_secs(10);
+    let mut stream = tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr)).await
+        .map_err(|_| "no answer in time".to_string())?.map_err(|e| e.to_string())?;
+    let _ = stream.set_nodelay(true);
+    // Notice a coordinator that vanished without a word, or a connection the network dropped.
+    let alive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(10)).with_interval(Duration::from_secs(5));
+    let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&alive);
+    stream.write_all(hello.as_bytes()).await.map_err(|e| e.to_string())?;
+    tokio::time::timeout(limit, acceptor.accept(stream)).await
+        .map_err(|_| "TLS handshake timeout".to_string())?.map_err(|e| format!("TLS handshake: {e}"))
 }
 
 /// One bandwidth test at a time: a second is refused rather than splitting the link between two figures.

@@ -70,6 +70,14 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
         app.state.scheduler.peer_runtime = PeerRuntime(app)
         _restore_deployments(app)
         liveness.watch_tunnels(app, asyncio.get_running_loop())
+        if settings.node_listen:  # nodes that dial out (D-46)
+            host, _, port = settings.node_listen.rpartition(":")
+
+            def cert_for(device_id: str) -> str | None:
+                row = app.state.store.one("SELECT public_key FROM devices WHERE id = ? AND status != 'revoked'",
+                                          (device_id,))
+                return row["public_key"] if row else None
+            app.state.node_port = app.state.tunnels.listen(host.strip("[]"), int(port), cert_for)
         monitor = asyncio.get_running_loop().create_task(_liveness_monitor(app))
         yield
         monitor.cancel()

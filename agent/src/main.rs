@@ -167,6 +167,10 @@ enum Cmd {
         /// Address the coordinator should dial for the tunnel (for example 192.168.1.20:50100).
         #[arg(long)]
         tunnel_advertise: Option<String>,
+        /// Open the mutual-TLS tunnel from this side, to the coordinator's node port (for example 192.168.1.10:8770).
+        /// For networks that drop connections to nodes: nothing on this machine then listens on the network.
+        #[arg(long, conflicts_with_all = ["tunnel_listen", "tunnel_advertise"])]
+        tunnel_dial: Option<String>,
         /// Allow the unencrypted llama.cpp worker on a non-loopback address. Isolated lab networks only.
         #[arg(long, default_value_t = false)]
         insecure_plaintext_worker: bool,
@@ -383,7 +387,7 @@ fn redacted_config(st: &State, opts: &RunOptions) -> serde_json::Value {
         "tunnel_identity": st.tunnel_cert_pem.is_some(), "worker": opts.worker.as_ref().map(|w| json!({
             "bin": w.bin.file_name().map(|n| n.to_string_lossy().into_owned()), "threads": w.threads,
             "port": w.port})),
-        "tunnel": opts.tunnel.is_some(), "telemetry_buffer_bytes": opts.telemetry_buffer_bytes,
+        "tunnel": opts.tunnel.is_some() || opts.tunnel_dial.is_some(), "telemetry_buffer_bytes": opts.telemetry_buffer_bytes,
         "assume_idle": opts.assume_idle,
     })
 }
@@ -415,6 +419,8 @@ struct RunOptions {
     decode_probe: (Option<PathBuf>, Option<PathBuf>, String),
     /// (listen, advertise) for the mTLS tunnel.
     tunnel: Option<(String, String)>,
+    /// The coordinator's node port, when this side opens the tunnel (D-46).
+    tunnel_dial: Option<String>,
     insecure_plaintext: bool,
     cache_dir: PathBuf,
     licenses: Vec<String>,
@@ -515,6 +521,21 @@ fn enroll(coordinator: String, fingerprint: Option<String>, code: String, name: 
 
 /// Put the worker behind the mTLS tunnel, or refuse to expose the plaintext worker on a network.
 fn secure_worker(mut w: WorkerConfig, st: &State, opts: &RunOptions) -> Result<WorkerConfig, String> {
+    if let Some(addr) = &opts.tunnel_dial {
+        if !tunnel::is_loopback_host(&w.host) {
+            return Err("with --tunnel-dial the worker stays on loopback; remove --worker-host".into());
+        }
+        let (Some(cert), Some(key), Some(coord)) = (&st.tunnel_cert_pem, &st.tunnel_key_pem, &st.coordinator_cert_pem)
+        else {
+            return Err("this enrollment has no tunnel certificates; enroll the device again with this agent".into());
+        };
+        let identity = tunnel::Identity { cert_pem: cert.clone(), key_pem: key.clone() };
+        tunnel::spawn_dial(addr, &st.device_id, w.port, tunnel::server_config(&identity, coord)?)?;
+        info!("tunnel: opening mutual TLS to {addr}; worker on 127.0.0.1:{}", w.port);
+        w.advertise = format!("dial:{}", st.device_id);
+        w.transport = "mtls";
+        return Ok(w);
+    }
     match &opts.tunnel {
         Some((listen, advertise)) => {
             if !tunnel::is_loopback_host(&w.host) {
@@ -1175,7 +1196,7 @@ fn main() {
         Cmd::Idle { watch, idle_after_s } => idle_cmd(watch, idle_after_s),
         Cmd::Run { state, config: _, debug_panic_after_beats, beats, worker_bin, worker_host, worker_port,
                    worker_threads, decode_probe_bench, decode_probe_model, decode_probe_catalog, tunnel_listen,
-                   tunnel_advertise, insecure_plaintext_worker, cache_dir, accept_licenses, telemetry_interval_s,
+                   tunnel_advertise, tunnel_dial, insecure_plaintext_worker, cache_dir, accept_licenses, telemetry_interval_s,
                    idle_after_s, telemetry_buffer_mb, assume_idle } => (|| {
             if let Some(c) = node_cfg.filter(|_| !state.exists()) {
                 let code = c.enrollment_code.clone()
@@ -1191,7 +1212,7 @@ fn main() {
                 threads: worker_threads, transport: "plaintext", cache_dir: None });
             let decode_probe = (decode_probe_bench, decode_probe_model, decode_probe_catalog);
             let tunnel = tunnel_listen.map(|l| (tunnel_advertise.unwrap_or_else(|| l.clone()), l)).map(|(a, l)| (l, a));
-            run(state, RunOptions { beats, worker, decode_probe, tunnel, insecure_plaintext: insecure_plaintext_worker,
+            run(state, RunOptions { beats, worker, decode_probe, tunnel, tunnel_dial, insecure_plaintext: insecure_plaintext_worker,
                                     cache_dir, licenses: accept_licenses, telemetry_interval_s, idle_after_s,
                                     telemetry_buffer_bytes: telemetry_buffer_mb * 1_000_000,
                                     assume_idle, debug_panic_after_beats })

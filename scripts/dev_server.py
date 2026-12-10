@@ -33,6 +33,8 @@ parser.add_argument("--llamacpp", action="store_true", help="use the llama.cpp a
 parser.add_argument("--host", default="127.0.0.1", help="listen address (default loopback only)")
 parser.add_argument("--model-source", choices=["origin", "coordinator"], default=None)
 parser.add_argument("--insecure-http", action="store_true", help="plain HTTP; allowed only on loopback")
+parser.add_argument("--node-port", type=int, help="also accept worker tunnels that nodes open to this port on "
+                    "--host (agents run with --tunnel-dial)")
 parser.add_argument("--site-config", help="site configuration YAML (see config/example.site.yaml)")
 args = parser.parse_args()
 loopback = args.host in ("127.0.0.1", "::1", "localhost")
@@ -45,6 +47,8 @@ if args.llamacpp:
     os.environ.setdefault("IDLEMESH_LLAMACPP_BIN", str(phase1 / "llama.cpp" / "build" / "bin"))
     os.environ.setdefault("IDLEMESH_MODEL_DIR", str(phase1 / "models"))
     os.environ.setdefault("IDLEMESH_LLAMACPP_LOCAL_DEVICE", "Mac Studio")
+if args.node_port:
+    os.environ["IDLEMESH_NODE_LISTEN"] = f"{args.host}:{args.node_port}"
 if args.model_source:
     os.environ["IDLEMESH_MODEL_SOURCE"] = args.model_source
 if args.site_config:
@@ -69,7 +73,7 @@ if not args.insecure_http:
     print(f"coordinator fingerprint (SHA-256): {grouped(control.fingerprint)}", flush=True)
 if not loopback:
     print(f"Listening on {args.host}: devices enroll with https and the fingerprint above. Worker traffic is "
-          "mutual TLS for agents run with --tunnel-listen.", flush=True)
+          "mutual TLS for agents run with --tunnel-listen or --tunnel-dial.", flush=True)
 db = data / "dev.sqlite3"
 if args.fresh:
     for suffix in ("", "-wal", "-shm"):

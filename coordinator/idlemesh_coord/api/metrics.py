@@ -125,7 +125,7 @@ def crashes(app, group_id: str, start: str, end: str) -> list[dict]:
 
 # Codes the network view counts as probe health (S5.5): failed or refused tests, degraded links, tunnel faults.
 NETWORK_CODES = ("NET_PROBE_FAILED", "NET_PROBE_REFUSED", "LINK_DEGRADED", "TUNNEL_FAILED", "TUNNEL_HANDSHAKE_FAILED",
-                 "TUNNEL_HANDSHAKE_TIMEOUT", "TUNNEL_WORKER_UNREACHABLE")
+                 "TUNNEL_HANDSHAKE_TIMEOUT", "TUNNEL_DIAL_FAILED", "TUNNEL_WORKER_UNREACHABLE")
 
 
 def error_rates(app, group_id: str, start: str, end: str, bucket_min: int,

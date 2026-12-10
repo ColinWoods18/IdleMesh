@@ -28,13 +28,29 @@ from ..store import iso, now
 log = logging.getLogger("idlemesh_coord.standby")
 
 
+def track(app, group_id: str, task: asyncio.Task) -> None:
+    """Keep a background split load of a group until it ends, so a new deployment can withdraw it."""
+    app.state.reload_tasks.add(task)
+    app.state.split_loads.setdefault(group_id, set()).add(task)
+    task.add_done_callback(app.state.reload_tasks.discard)
+    task.add_done_callback(app.state.split_loads[group_id].discard)
+
+
+async def cancel_loads(app, group_id: str) -> None:
+    """Withdraw the group's background split loads. llama.cpp workers take one connection each, so a load left
+    running would keep the new deployment waiting for ever (seen on the machines, 2026-12-10)."""
+    tasks = [t for t in app.state.split_loads.get(group_id, ()) if not t.done()]
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def on_loss(app, group_id: str, served, reason: str) -> None:
     """From mark_unavailable: replace a lost split deployment in the background."""
     if not app.state.settings.split_reload:
         return
     task = asyncio.get_running_loop().create_task(_replace(app, group_id, served, reason, time.perf_counter()))
-    app.state.reload_tasks.add(task)
-    task.add_done_callback(app.state.reload_tasks.discard)
+    track(app, group_id, task)
 
 
 def _record(app, group_id, model, lost, new, kind, outcome, t0, reason, excluded=()) -> None:

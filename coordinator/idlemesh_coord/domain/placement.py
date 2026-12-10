@@ -126,7 +126,13 @@ def _f_power(d, m, p):
     if d.power == "unknown" and not d.allow_battery:
         return "power status unknown; battery contribution paused by default"
     return None
+# The reasons for which a node hands its work back at once (S8.2, D-43), so new work must not be placed there.
+YIELD_REASONS = {"user_activity": "its owner is using it", "leaving": "it is about to stop"}
+
+
 def _f_contribution(d, m, p):
+    if d.contribution_reason in YIELD_REASONS:
+        return YIELD_REASONS[d.contribution_reason]
     if d.contribution_level is not None and d.contribution_level <= 0:
         return f"contribution level 0 ({d.contribution_reason or 'governor'})"
     return None

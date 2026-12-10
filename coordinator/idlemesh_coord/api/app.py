@@ -116,6 +116,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     alerts.init(app)  # alerts for administrators (S8.7); after canary.init, whose regressions it receives
     fleet.init(app)  # fleet scaling (S8.9)
     federation.init(app)  # other networks' coordinators (S8.10)
+    app.state.split_loads = {}  # group_id -> background split loads in progress
     app.state.reload_tasks = set()  # replacements of lost split deployments in progress (S8.4)
     obs.install_error_counter()
     errors.install(app)
@@ -410,6 +411,10 @@ async def load_now(app, group_id: str, dep_id: str, explanation: dict, member_id
         await run_in_threadpool(app.state.tunnels.close, dep_id)
         _fail_deployment(store, group_id, dep_id, e.code)
         raise
+    except asyncio.CancelledError:  # withdrawn by a newer deployment
+        await run_in_threadpool(app.state.tunnels.close, dep_id)
+        _fail_deployment(store, group_id, dep_id, "CANCELLED")
+        raise
     finally:
         app.state.loading_devices -= stage_ids
     with store.tx() as c:
@@ -453,8 +458,7 @@ async def _advance_prefetch(app, group_id: str) -> None:
         app.state.scheduler.group(group_id).deploying.add(pending["explanation"]["model"]["name"])
         del app.state.prefetch[group_id]
         task = asyncio.get_running_loop().create_task(_load_prefetched(app, group_id, pending))
-        app.state.reload_tasks.add(task)
-        task.add_done_callback(app.state.reload_tasks.discard)
+        standby.track(app, group_id, task)
 
 
 async def _load_prefetched(app, group_id: str, pending: dict) -> None:
@@ -1100,6 +1104,7 @@ def register(app: FastAPI) -> None:
                                 "request": body.model_dump(), "model_file": replicas.pinned_file(meta)})
         if body.replace:  # release the previous backends before loading a new revision
             replicas.cancel(request.app, group_id)
+            await standby.cancel_loads(request.app, group_id)
             for old in list(g.deployments):
                 await unload(request.app, old)
             sched.set_deployment(group_id, None, None)
@@ -1108,6 +1113,8 @@ def register(app: FastAPI) -> None:
                           (group_id,))
                 c.execute("DELETE FROM autoscale WHERE group_id = ?", (group_id,))  # S8.9: the new deployment decides
                 c.execute("DELETE FROM kept_copies WHERE group_id = ?", (group_id,))  # D-43: likewise
+        if kind == "split":  # the fleet counts it as a copy from here on, so it does not restore one beside it
+            g.deploying.add(model.name)
         fleet.keep(request.app, group_id, model.name, kind, len(plans) if kind == "replica" else 1 + body.standby,
                    body.slots, p.member_id)
         if kind == "replica":
@@ -1123,8 +1130,10 @@ def register(app: FastAPI) -> None:
         request.app.state.prefetch.pop(group_id, None)
         request.app.state.prefetch_errors.pop(group_id, None)
         if body.prefetch:
-            return await _start_prefetch(request, group_id, dep_id, model.name, meta, explanation, p.member_id)
-        g.deploying.add(model.name)  # the fleet counts it as a copy, so it does not restore one beside it
+            try:
+                return await _start_prefetch(request, group_id, dep_id, model.name, meta, explanation, p.member_id)
+            finally:
+                g.deploying.discard(model.name)  # counted as a pending prefetch now
         try:
             loaded = await load_now(request.app, group_id, dep_id, explanation, p.member_id)
         except RuntimeFailure as e:

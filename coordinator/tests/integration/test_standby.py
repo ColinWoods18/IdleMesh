@@ -120,3 +120,50 @@ def test_the_fleet_does_not_restore_a_split_while_its_deploy_is_loading(client, 
     assert r.status_code == 200, r.text
     assert (gid, "fixture-small") not in seen["restoring"]
     assert "fixture-small" not in app.state.scheduler.group(gid).deploying
+
+
+def test_the_fleet_does_not_restore_a_split_while_its_weights_are_being_prepared(client, group, app, runtime,
+                                                                                 reference_devices, monkeypatch):
+    """On the machines (2026-12-10) a fleet pass ran while a deploy was still hashing the model, and loaded a second
+    copy that held every worker."""
+    from idlemesh_coord.catalog import CATALOG
+    from idlemesh_coord.runtime.base import RuntimeFailure
+    alice, gid = group["alice"], group["group"]["group_id"]
+    seen = {}
+
+    def slow_build(*_):
+        seen["deploying"] = set(app.state.scheduler.group(gid).deploying)
+        raise RuntimeFailure("STOP", "far enough")
+
+    monkeypatch.setattr("idlemesh_coord.api.app.partition.build", slow_build)
+    runtime.stage_tensors = lambda *_: []
+    monkeypatch.setattr("idlemesh_coord.api.app.replicas.model_entry", lambda app, g, n: (
+        CATALOG[n],
+        {"file": "f.gguf", "sha256": "0" * 64, "license": "x"}))
+    r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small", "require_all": True,
+                                                             "prefetch": True, "route": "split"})
+    assert r.status_code == 409 and seen["deploying"] == {"fixture-small"}
+    assert not app.state.scheduler.group(gid).deploying
+
+
+def test_a_new_deployment_withdraws_a_background_load(client, group, app, runtime, reference_devices):
+    import asyncio
+
+    from idlemesh_coord.api import standby
+    alice, gid = group["alice"], group["group"]["group_id"]
+    state = {}
+
+    async def endless():
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            state["cancelled"] = True
+            raise
+
+    async def start():
+        standby.track(app, gid, asyncio.get_running_loop().create_task(endless()))
+        await asyncio.sleep(0.05)
+    client.portal.call(start)
+    r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small", "require_all": True})
+    assert r.status_code == 200, r.text
+    assert state == {"cancelled": True}

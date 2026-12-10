@@ -355,6 +355,8 @@ def cmd_bench(a) -> None:
 
 
 def main() -> None:
+    for out in (sys.stdout, sys.stderr):  # a Windows console may not have every character of a reply
+        out.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="DIFA pilot operator helper (run on the coordinator Mac)")
     ap.add_argument("--base", default="https://127.0.0.1:8765",
                     help="coordinator address for setup (later commands use the saved one)")

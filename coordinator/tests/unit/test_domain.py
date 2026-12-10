@@ -364,3 +364,13 @@ def test_a_small_machine_is_never_given_more_than_it_holds():
     out = plan(REF, model, PlacementPolicy(backend_digest="fake-runtime-0.1", require_all=True))
     assert sum(_layers(out).values()) == model.layers
     assert all(s["margin_bytes"] >= 0 for s in out["stages"])
+
+
+@pytest.mark.parametrize("reason, said", [("user_activity", "its owner is using it"), ("leaving", "about to stop")])
+def test_a_machine_in_use_gets_no_layers(reason, said):
+    """The yield rule takes such a node's work back at once (S8.2), so placing it there reloads for ever."""
+    nodes = [dev("coord", 8, 25, 0), dev("busy", 8, 25, 5, contribution_level=0.02, contribution_reason=reason),
+             dev("idle", 8, 25, 5, contribution_level=0.05, contribution_reason="idle_ramp")]
+    out = plan(nodes, CATALOG["qwen2.5-0.5b-q8"], SPREAD)
+    assert set(_layers(out)) == {"coord", "idle"}
+    assert said in next(f["reason"] for f in out["filtered_out"] if f["device_id"] == "busy")

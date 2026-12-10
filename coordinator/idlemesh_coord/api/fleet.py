@@ -230,8 +230,10 @@ async def _keep_copies(app, gid: str) -> list[dict]:
                     st["retry_at"].pop(key, None)
             else:
                 primary = [s for s in g.deployments.values() if s.model == model and s.route == "split"]
+                from . import standby as standby_mod
                 st["restoring"][key] = asyncio.get_running_loop().create_task(
                     _restore_split(app, gid, model, standby=bool(primary), key=key, b=b, r=r))
+                standby_mod.track(app, gid, st["restoring"][key])
         elif have > want:
             since = st["low_since"].setdefault(key, time.monotonic())
             if time.monotonic() - since >= app.state.settings.fleet_scale_down_s:

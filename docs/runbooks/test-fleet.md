@@ -33,6 +33,18 @@ the tunnel was opened.
 rule for ports 8765–8766 from the two machines exists but is not what makes it work. Remove it when testing is
 done: `Remove-NetFirewallRule -DisplayName "IdleMesh coordinator (dev)"`.
 
+## Coordinator on the Linux server (D-46)
+
+With this setup nodes open their own tunnels, so no SSH tunnel and no inbound rule on the nodes is needed. It is
+what the test fleet uses since 2026-12-10.
+
+- **Coordinator:** `~/idlemesh-poc/start-coordinator.sh` on the Linux server (data in `~/idlemesh-poc-data`):
+  `dev_server.py --llamacpp --host 0.0.0.0 --port 8765 --node-port 8770 --model-source coordinator`. CPU only.
+- **Nodes:** `idlemesh-agent run --config node.yaml ... --tunnel-dial 10.100.10.19:8770`, with
+  `coordinator: https://10.100.10.19:8765` in `node.yaml`. Start scripts: `~/idlemesh-poc-node/start.sh`.
+- **The server's own node** needs no tunnel: its worker is on loopback.
+- **First account:** groups can only be created on the server itself (`pilot.py setup`).
+
 ## Enroll a machine from a config file (S4.2)
 
 ```yaml

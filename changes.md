@@ -76,10 +76,21 @@ table.
 - **Recovery seen on the machines:** the Mac stopped answering and the model was reloaded on the two others in 25 s
   (19 and 9 layers). The request running at the time failed with `WORKER_LOST`.
 
+- **The coordinator runs on the Linux server, and nodes open their own tunnels to it (D-46, 2026-12-10).** The
+  MacBook and the campus Windows PC join with nothing listening on them. Qwen2.5-7B over Linux and the Mac: 9.9 to
+  11.1 tokens/s. gpt-oss-20b (mixture of experts, 24 layers, 5 of them on the Mac): 10.9 tokens/s.
+- **A machine in use gets no layers.** The planner gave this PC a layer while its owner worked; the yield rule took
+  the deployment down within a second, and it reloaded for ever. Placement now leaves out nodes whose reason is
+  `user_activity` or `leaving`. The fleet could also load a second copy while a deploy hashed its model: a deploy
+  now counts as a copy from the start, and withdraws a background load.
+- **Recovery:** the Mac's agent frozen during a reply: noticed, reloaded without it in 24 s, and it reconnected when
+  resumed. The request failed, because `recovery_wait_s` is 20 s.
+
 ### Decisions (D-xx)
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
+| D-46 | **A node can open its worker tunnel to the coordinator, rather than wait to be called.** `--tunnel-dial HOST:PORT` on the agent, `--node-port` on the coordinator. The agent keeps 3 spare connections; certificates are pinned both ways as before, and only verified connections are kept. A one-byte ping shows that a connection works before it is used. Listening (`--tunnel-listen`) still works. | The campus network drops connections from the server network to Wi-Fi clients, so a coordinator on the Linux server could not reach the Mac or the laptops. Workstations also need no inbound firewall rule. | Accepted (Colin, 2026-12-10) |
 | D-45 | **IdleMesh's goal is a model too large for any one machine, spread over many modest ones with a light load on each; speed comes second.** Layers are shared in proportion to what each machine offers (memory budget and contribution level). The coordinator holds the output layer and, having more to offer, may do somewhat more. Answers may take minutes to 24 hours. Narrows D-44: replicas are for small models. | Colin (2026-12-09 and 10): university students and faculty share a large on-premises model through a priority queue. Filling one machine first puts the work on the coordinator. First target: about 10 machines (the Linux server as coordinator, the Mac, the Windows PC, 8 HP EliteBook x360 laptops). | Accepted (Colin, 2026-12-10) |
 | D-44 | **Replicas are the main way to serve students; a split is for a model too large for any one node, on wired nodes.** The router already prefers replicas when a node holds the whole model (S7.2); this makes it the plan's intent. PROJECT_PLAN Phase 2's goal and the Sprint 11 exit are reworded to match; the 70B split stays as the test of the split path, not the headline. | The machines on 2026-12-09: the planner gave remote machines one layer each because a remote stage costs more than it saves over campus links, and Wi-Fi RTT jitter (11 to 700 ms) lands on every token of a split. A replica on one A6000 served 503 tokens/s with one slot and 2206 with 16 (0.5B q8). | Accepted (Colin, 2026-12-09) |
 
@@ -87,8 +98,9 @@ table.
 
 - **Model choice by load (Colin's idea, 2026-12-10, not built):** serve a smaller model when the load is high or
   machines are scarce, and the larger one again when resources return.
-- A manual deploy while the fleet is restoring a copy loads a second split, which waits for ever on workers that
-  take one connection each: a deploy should cancel the restore.
+- **Limits against long jobs (D-45):** replies stop at 512 tokens (a reasoning model spends them on its hidden
+  reasoning), a request at 300 s of work or 600 s in the queue, and it fails if a reload takes over 20 s.
+- A split is not spread again when a machine comes back; it takes a deploy.
 - The latency prediction is 40% low for the spread split.
 - The macOS installer and Local Network permission (above), for the coordinator as well when it runs on a Mac.
 

@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS devices (
   status TEXT NOT NULL, enrolled_at TEXT NOT NULL, last_seen TEXT, consent TEXT, log_override TEXT);
 CREATE TABLE IF NOT EXISTS enrollment_codes (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), member_id TEXT NOT NULL REFERENCES members(id),
-  verifier TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT);
+  verifier TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, uses_left INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS deployments (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), model TEXT NOT NULL,
   backend_digest TEXT NOT NULL, placement TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -221,6 +221,8 @@ class Store:
         # version 6 (S6.1, S6.4): node_availability and predictor_accuracy are new tables, from SCHEMA
         if version < 7:  # S7.3: the model each request asked for (inference_events is a new table, from SCHEMA)
             add_column("requests", "model", "TEXT")
+        if version < 8:  # D-48: a setup code for several machines (an installer carries it)
+            add_column("enrollment_codes", "uses_left", "INTEGER NOT NULL DEFAULT 1")
         add_column("inference_events", "versions", "TEXT")  # S7.6, added after the first version-7 databases
         if version < SCHEMA_VERSION:
             c.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

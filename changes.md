@@ -97,10 +97,17 @@ table.
   reasoning: "what is pi squared?" took 295 s and 3323 tokens. `model_temperatures` sets it by model; other models
   and the canary checks stay at 0.
 
+- **One-click Windows installer (D-48, 2026-12-10):** one 28 MB `IdleMeshSetup.exe`, built by
+  `scripts/make_installer.py` from `installer/windows`. Tried end to end on the dev PC against a throwaway
+  coordinator: install, stop, start, restart after a crash, install over, uninstall, a spent code. Not yet tried on
+  a laptop. The llama.cpp built for the dev PC was compiled for its own processor and needed Microsoft libraries a
+  fresh computer may lack, so the installer has its own build (AVX2, static).
+
 ### Decisions (D-xx)
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
+| D-48 | **The proof-of-concept installer is one per-user program, not an MSI with a service.** It needs no administrator and opens no port; a hidden runner keeps the agent going while the owner is signed in, and starting at sign-in is a tick box, off by default. An administrator's setup code (several machines, days, revocable) is added to the end of the file. Signing, the MSI, the service and updates stay in Sprint 10. | Colin asked for a simple one-click install for the 8 EliteBooks. Per user, the agent sees the owner's keyboard and lock state, which a service cannot without the helper in docs/design/agent-service.md. | Proposed (2026-12-10) |
 | D-47 | **Long answers: a request may wait 12 hours and run for 12; a reply may have 16,384 tokens, 8192 when it does not say; the context is 32,768.** A reply being moved waits up to 30 minutes for a reload, and may be moved 9 times. All are site settings (`queue`, `recovery`). Replies with nowhere to go leave a returning owner's machine after 5 minutes. | D-45: answers may take minutes to 24 hours. The old limits (512 tokens, 5 minutes of work, 20 s of recovery) ended them first. The last rule keeps the old bound on how long an owner waits, which the 5-minute limit used to give. | Proposed (2026-12-10) |
 | D-46 | **A node can open its worker tunnel to the coordinator, rather than wait to be called.** `--tunnel-dial HOST:PORT` on the agent, `--node-port` on the coordinator. The agent keeps 3 spare connections; certificates are pinned both ways as before, and only verified connections are kept. A one-byte ping shows that a connection works before it is used. Listening (`--tunnel-listen`) still works. | The campus network drops connections from the server network to Wi-Fi clients, so a coordinator on the Linux server could not reach the Mac or the laptops. Workstations also need no inbound firewall rule. | Accepted (Colin, 2026-12-10) |
 | D-45 | **IdleMesh's goal is a model too large for any one machine, spread over many modest ones with a light load on each; speed comes second.** Layers are shared in proportion to what each machine offers (memory budget and contribution level). The coordinator holds the output layer and, having more to offer, may do somewhat more. Answers may take minutes to 24 hours. Narrows D-44: replicas are for small models. | Colin (2026-12-09 and 10): university students and faculty share a large on-premises model through a priority queue. Filling one machine first puts the work on the coordinator. First target: about 10 machines (the Linux server as coordinator, the Mac, the Windows PC, 8 HP EliteBook x360 laptops). | Accepted (Colin, 2026-12-10) |
@@ -108,6 +115,8 @@ table.
 
 ### Follow-ups
 
+- **Installer (D-48):** unsigned, so Windows may warn on a downloaded copy; a laptop that sleeps leaves the mesh;
+  removing IdleMesh from a laptop leaves its entry on the coordinator.
 - **Model choice by load (Colin's idea, 2026-12-10, not built):** serve a smaller model when the load is high or
   machines are scarce, and the larger one again when resources return.
 - **The queue does not survive a coordinator restart:** a request waiting or running then is lost. With answers that

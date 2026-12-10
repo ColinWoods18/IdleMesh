@@ -598,6 +598,28 @@
         "title": "EnrollIn",
         "type": "object"
       },
+      "EnrollmentCodeIn": {
+        "additionalProperties": false,
+        "description": "Defaults: one machine, within 10 minutes. An installer's code (D-48) covers several machines for longer.",
+        "properties": {
+          "uses": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Uses",
+            "type": "integer"
+          },
+          "valid_minutes": {
+            "default": 10,
+            "maximum": 43200.0,
+            "minimum": 1.0,
+            "title": "Valid Minutes",
+            "type": "integer"
+          }
+        },
+        "title": "EnrollmentCodeIn",
+        "type": "object"
+      },
       "ErrorsRecord": {
         "additionalProperties": false,
         "description": "How many warnings and errors the agent logged per error code since its last record (S3.5). Codes only:\nthe messages stay in the node's log file (and a diagnostic bundle, S4.4).",
@@ -2715,8 +2737,25 @@
     },
     "/api/v1/devices/enrollment-codes": {
       "post": {
-        "description": "One-time code a member gives to the agent on their own device (spec 6.3 headless flow).",
+        "description": "One-time code a member gives to the agent on their own device (spec 6.3 headless flow). An administrator\nmay ask for one that covers several machines or lasts longer, for an installer (D-48).",
         "operationId": "enrollment_code_api_v1_devices_enrollment_codes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EnrollmentCodeIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {
@@ -2725,9 +2764,55 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Enrollment Code",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/enrollment-codes/{code_id}": {
+      "delete": {
+        "description": "Stop a code from enrolling any more machines; those already enrolled stay.",
+        "operationId": "revoke_enrollment_code_api_v1_devices_enrollment_codes__code_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code_id",
+            "required": true,
+            "schema": {
+              "title": "Code Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Enrollment Code",
         "tags": [
           "devices"
         ]

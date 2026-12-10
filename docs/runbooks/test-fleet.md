@@ -122,3 +122,24 @@ it on again. Without the permission, heartbeats fail with `No route to host (os 
 On the Mac, the agent is built from a `git archive` copy of `main` in `~/idlemesh-main`. llama.cpp is built with
 the default Metal backend (`-DGGML_RPC=ON -DLLAMA_CURL=OFF -DLLAMA_USE_PREBUILT_UI=OFF`), and CMake comes from
 `uv tool install cmake`.
+
+## Adding a Windows laptop with the installer (D-48)
+
+On the build machine, signed in with `scripts/pilot.py login` as an administrator:
+
+```
+python scripts/make_installer.py build
+python scripts/make_installer.py make --uses 8 --days 7 --out C:\path\IdleMeshSetup.exe
+```
+
+The file holds a setup code: anyone with it can add a computer until it is used up, expires, or is cancelled with
+`make_installer.py revoke CODE_ID`. Keep it off shared drives.
+
+On the laptop: plug it in, join the campus network, copy the file from a USB stick, and double-click it. Nothing
+else is needed. If Windows says it protected the PC, choose More info, then Run anyway. Check it with
+`pilot.py devices`. IdleMesh in the Start menu turns it off or removes it.
+
+For a push from IT: `IdleMeshSetup.exe --silent [--memory-gb N] [--at-sign-in]`, run as the signed-in user; exit
+code 0 means it joined. `IdleMesh.exe --uninstall --silent` removes it.
+
+When something fails, look in `%LOCALAPPDATA%\IdleMesh\data`: `setup.log`, `agent-error.txt`, `logs`.

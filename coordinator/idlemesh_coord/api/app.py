@@ -33,7 +33,8 @@ from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fi
 from . import alerts, canary, compat, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
-from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn, ForkIn,
+from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
+                      EnrollmentCodeIn, ForkIn,
                       HeartbeatIn, InviteIn, LoginIn, OS_NOTICES, PolicyPatch, RecoverIn, RedeemIn, RequestIn,
                       TelemetryBatchIn)
 
@@ -792,18 +793,34 @@ def register(app: FastAPI) -> None:
 
     # --- Devices ------------------------------------------------------------------------------
     @app.post("/api/v1/devices/enrollment-codes", status_code=201, tags=["devices"])
-    async def enrollment_code(request: Request, p: Principal = Depends(current)):
-        """One-time code a member gives to the agent on their own device (spec 6.3 headless flow)."""
+    async def enrollment_code(request: Request, body: EnrollmentCodeIn | None = None, p: Principal = Depends(current)):
+        """One-time code a member gives to the agent on their own device (spec 6.3 headless flow). An administrator
+        may ask for one that covers several machines or lasts longer, for an installer (D-48)."""
         require_session(p)
+        body = body or EnrollmentCodeIn()
+        if body.uses > 1 or body.valid_minutes > 10:
+            require_admin(p)
         eid, secret = new_id("enr"), new_secret()
-        expires = now() + timedelta(minutes=10)
+        expires = now() + timedelta(minutes=body.valid_minutes)
         with S(request).tx() as c:
-            c.execute("INSERT INTO enrollment_codes VALUES (?,?,?,?,?,?)",
-                      (eid, p.group_id, p.member_id, verifier(secret), iso(expires), None))
-        out = {"code": f"{eid}.{secret}", "expires_at": iso(expires)}
+            c.execute("INSERT INTO enrollment_codes (id, group_id, member_id, verifier, expires_at, uses_left)"
+                      " VALUES (?,?,?,?,?,?)", (eid, p.group_id, p.member_id, verifier(secret), iso(expires), body.uses))
+            S(request).audit(c, p.group_id, p.member_id, "enrollment_code.create", eid)
+        out = {"code": f"{eid}.{secret}", "code_id": eid, "uses": body.uses, "expires_at": iso(expires)}
         if request.app.state.control_fingerprint:
             out["coordinator_fingerprint"] = request.app.state.control_fingerprint
         return out
+
+    @app.delete("/api/v1/devices/enrollment-codes/{code_id}", status_code=204, tags=["devices"])
+    async def revoke_enrollment_code(code_id: str, request: Request, p: Principal = Depends(current)):
+        """Stop a code from enrolling any more machines; those already enrolled stay."""
+        row = S(request).one("SELECT member_id, group_id FROM enrollment_codes WHERE id = ?", (code_id,))
+        if not row or row["group_id"] != p.group_id or (row["member_id"] != p.member_id and not p.is_admin):
+            raise not_found()
+        with S(request).tx() as c:
+            c.execute("UPDATE enrollment_codes SET used_at = ?, uses_left = 0 WHERE id = ? AND used_at IS NULL",
+                      (iso(now()), code_id))
+            S(request).audit(c, p.group_id, p.member_id, "enrollment_code.revoke", code_id)
 
     @app.post("/api/v1/devices/enroll", status_code=201, tags=["devices"])
     async def enroll(body: EnrollIn, request: Request):
@@ -818,7 +835,9 @@ def register(app: FastAPI) -> None:
         if body.public_key.startswith("-----BEGIN") and not has_cert:
             raise ApiError(400, "INVALID_DEVICE_KEY", "The device certificate could not be parsed.")
         with store.tx() as c:
-            cur = c.execute("UPDATE enrollment_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", (iso(now()), eid))
+            cur = c.execute("UPDATE enrollment_codes SET uses_left = uses_left - 1,"
+                            " used_at = CASE WHEN uses_left <= 1 THEN ? END WHERE id = ? AND used_at IS NULL",
+                            (iso(now()), eid))
             if cur.rowcount != 1:
                 raise ApiError(404, "ENROLLMENT_INVALID", "This enrollment code is invalid, expired, or already used.")
             c.execute("INSERT INTO devices (id, group_id, owner_id, name, public_key, token_verifier, capabilities, policy,"

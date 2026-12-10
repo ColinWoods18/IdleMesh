@@ -272,6 +272,26 @@ def test_enrollment_code_single_use(client, group):
     assert client.post("/api/v1/devices/enroll", json=body).status_code == 404
 
 
+def test_a_setup_code_covers_several_machines_until_it_is_used_up_or_revoked(client, group):
+    alice = group["alice"]
+    body = {"name": "x", "public_key": "k", "policy": {"memory_cap_bytes": GB},
+            "capabilities": {"os": "t", "arch": "t", "backend_digest": "fake-runtime-0.1", "formats": ["gguf"],
+                             "allocatable_bytes": GB, "mem_bandwidth_gbps": 10, "rtt_ms": 1}}
+
+    def join(code):
+        return client.post("/api/v1/devices/enroll", json={**body, "code": code}).status_code
+    out = alice.post("/api/v1/devices/enrollment-codes", json={"uses": 2, "valid_minutes": 10080}).json()
+    assert out["uses"] == 2 and [join(out["code"]) for _ in range(3)] == [201, 201, 404]
+
+    out = alice.post("/api/v1/devices/enrollment-codes", json={"uses": 5}).json()
+    assert join(out["code"]) == 201
+    assert alice.delete(f"/api/v1/devices/enrollment-codes/{out['code_id']}").status_code == 204
+    assert join(out["code"]) == 404
+    # Only an administrator may make one, and only its owner or an administrator may revoke it.
+    assert group["bob"].post("/api/v1/devices/enrollment-codes", json={"uses": 2}).status_code == 403
+    assert group["bob"].delete(f"/api/v1/devices/enrollment-codes/{out['code_id']}").status_code == 404
+
+
 # --- Membership revocation (FR 04) ------------------------------------------------------------------
 def test_member_removal_revokes_sessions_keys_and_devices(client, group, deployed, reference_devices):
     alice, bob, gid = group["alice"], group["bob"], group["group"]["group_id"]

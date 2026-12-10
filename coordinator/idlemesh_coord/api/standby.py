@@ -100,7 +100,10 @@ async def deploy_split(app, group_id: str, model_name: str, request: dict, stand
     local = getattr(app.state.runtime, "local_device", None)
     profiles = [p for p in _profiles(store, group_id, settings, app.state.path_rtt, netprobe.figures(app),
                                      _availability(app), app.state.lost_devices) if p.device_id not in exclude]
-    policy = PlacementPolicy(backend_digest=app.state.runtime.backend_digest, require_all=False, local_device=local,
+    # A replacement keeps the spread it was deployed with (D-45): over every eligible node left. A standby does not:
+    # it would leave none for the next one.
+    spread = bool(request.get("require_all")) and not standby
+    policy = PlacementPolicy(backend_digest=app.state.runtime.backend_digest, require_all=spread, local_device=local,
                              active_sequences=settings.active_generations)
     explanation = plan(profiles, model, policy)
     if not explanation["feasible"]:

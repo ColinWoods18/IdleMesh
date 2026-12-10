@@ -1,12 +1,13 @@
 """Filter-and-score placement pipeline with a per-token latency budget (spec FR 31, Section 7.2).
 
 Filters remove ineligible devices with a recorded reason. Scorers rank the rest. The planner then
-uses the fewest, best-scored devices whose per-device ledgers satisfy W + K + R + X <= B, assigning
-contiguous layer ranges. Every decision returns a content-free explanation that can be replayed.
+uses the fewest, best-scored devices whose per-device ledgers satisfy W + K + R + X <= B (every
+eligible device with `require_all`), and shares the layers among them in proportion to what each
+offers (D-45), as contiguous layer ranges. Every decision returns a content-free explanation that can be replayed.
 """
 from dataclasses import asdict, dataclass, field
 
-PIPELINE_VERSION = "placement-pipeline/1"
+PIPELINE_VERSION = "placement-pipeline/2"
 GB = 10**9
 
 
@@ -371,13 +372,16 @@ def reestimate_with_path_rtt(explanation: dict, measured: dict[str, dict], cost:
 
 
 def _assign(subset: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy) -> list[int] | None:
+    """Layers for each device of `subset`, shared in proportion to what each offers (D-45): the layers its budget
+    holds, scaled by its contribution level. Every device gets at least one, and none more than it holds. The first
+    device's offer is what is left of its budget after the output layer. Ties go to the better-ranked device."""
     caps = [_layer_capacity(d, model, policy, head=(i == 0)) for i, d in enumerate(subset)]
-    if sum(caps) < model.layers or any(c < 1 for c in caps):
+    if len(subset) > model.layers or sum(caps) < model.layers or any(c < 1 for c in caps):
         return None
-    remaining = model.layers - len(subset)  # every chosen device gets at least one layer
+    offers = [c * (1.0 if d.contribution_level is None else max(d.contribution_level, 0.01))
+              for c, d in zip(caps, subset)]
     counts = [1] * len(subset)
-    for i, cap in enumerate(caps):
-        take = min(cap - 1, remaining)
-        counts[i] += take
-        remaining -= take
-    return counts if remaining == 0 else None
+    for _ in range(model.layers - len(subset)):  # the next layer goes where it adds the least relative load
+        i = min((i for i, cap in enumerate(caps) if counts[i] < cap), key=lambda i: (counts[i] + 1) / offers[i])
+        counts[i] += 1
+    return counts

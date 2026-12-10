@@ -331,3 +331,36 @@ def test_without_a_predictor_or_level_the_terms_are_neutral():
     out = plan(REF, CATALOG["pilot-test-c"], POLICY)
     assert all(s["components"]["availability"] == 1.0 for s in out["scores"])
     assert all(s["inputs"]["contribution_level"] is None for s in out["scores"])
+
+
+# --- Layers spread over the machines (D-45) ----------------------------------------------------------------------
+SPREAD = PlacementPolicy(backend_digest="fake-runtime-0.1", require_all=True, local_device="coord")
+
+
+def _layers(out):
+    assert out["feasible"], out.get("reason")
+    return {s["device_id"]: s["layers"][1] - s["layers"][0] for s in out["stages"]}
+
+
+def test_layers_are_shared_by_what_each_machine_offers_and_the_server_takes_more():
+    model = CATALOG["qwen2.5-0.5b-q8"]
+    nodes = [dev("coord", 16, 25, 0)] + [dev(f"pc{i}", 8, 25 * (i + 1), 15) for i in range(3)]
+    got = _layers(plan(nodes, model, SPREAD))
+    assert sum(got.values()) == model.layers
+    assert got["coord"] == max(got.values()) < model.layers / 2
+    pcs = [got[f"pc{i}"] for i in range(3)]
+    assert max(pcs) - min(pcs) <= 1  # equal budgets, equal shares: speed does not decide
+
+
+def test_a_machine_at_a_reduced_level_gets_a_smaller_share():
+    nodes = [dev("coord", 8, 25, 0), dev("full", 8, 25, 5, contribution_level=1.0),
+             dev("half", 8, 25, 5, contribution_level=0.5)]
+    got = _layers(plan(nodes, CATALOG["qwen2.5-0.5b-q8"], SPREAD))
+    assert got["half"] < got["full"] and got["half"] >= 1
+
+
+def test_a_small_machine_is_never_given_more_than_it_holds():
+    model = CATALOG["pilot-test-c"]
+    out = plan(REF, model, PlacementPolicy(backend_digest="fake-runtime-0.1", require_all=True))
+    assert sum(_layers(out).values()) == model.layers
+    assert all(s["margin_bytes"] >= 0 for s in out["stages"])

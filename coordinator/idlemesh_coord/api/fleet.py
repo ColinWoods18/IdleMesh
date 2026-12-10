@@ -249,11 +249,19 @@ def _backoff(st: dict, key) -> None:
     st["retry_at"][key] = (time.monotonic() + wait, wait)
 
 
+def _last_request(app, gid: str, model: str) -> dict:
+    """The options of this model's newest split, so a restored copy is spread over nodes the same way (D-45)."""
+    row = app.state.store.one("SELECT placement FROM deployments WHERE group_id = ? AND model = ?"
+                              " AND json_extract(placement, '$.route') = 'split'"
+                              " ORDER BY created_at DESC, rowid DESC", (gid, model))
+    return (json.loads(row["placement"]).get("request") if row else None) or {"model": model}
+
+
 async def _restore_split(app, gid: str, model: str, standby: bool, key, b: dict, r: dict) -> None:
     from . import standby as standby_mod
     st = app.state.fleet
     try:
-        dep = await standby_mod.deploy_split(app, gid, model, {"model": model}, standby=standby,
+        dep = await standby_mod.deploy_split(app, gid, model, _last_request(app, gid, model), standby=standby,
                                              kind="standby" if standby else "restore", t0=time.perf_counter(),
                                              reason=f"keeping {r['need']} copies (window {b['window'] or 'none'})")
     except Exception:  # noqa: BLE001 - a restore must never take the coordinator down

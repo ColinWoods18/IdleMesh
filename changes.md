@@ -102,6 +102,11 @@ table.
   coordinator: install, stop, start, restart after a crash, install over, uninstall, a spent code. Not yet tried on
   a laptop. The llama.cpp built for the dev PC was compiled for its own processor and needed Microsoft libraries a
   fresh computer may lack, so the installer has its own build (AVX2, static).
+- **The Linux one (D-48, 2026-12-10):** `IdleMeshSetup.run`, made with `make_installer.py --linux` from
+  `installer/linux`, because an EliteBook's USB ports only work in Ubuntu. One file, one terminal command, no sudo: a
+  user service (not started at sign-in unless the owner asks). Built in a container with glibc 2.31, so it runs on
+  Ubuntu 20.04 and later. The same trial passed in Ubuntu 20.04, 22.04 and 24.04 containers; not yet on a laptop,
+  nor with a desktop session.
 
 ### Decisions (D-xx)
 
@@ -116,7 +121,8 @@ table.
 ### Follow-ups
 
 - **Installer (D-48):** unsigned, so Windows may warn on a downloaded copy; a laptop that sleeps leaves the mesh;
-  removing IdleMesh from a laptop leaves its entry on the coordinator.
+  removing IdleMesh from a laptop leaves its entry on the coordinator. On Linux, GNOME says a computer is idle only
+  after its screen blanks, so one set never to blank never helps (the installer says so); lid state is unknown.
 - **Model choice by load (Colin's idea, 2026-12-10, not built):** serve a smaller model when the load is high or
   machines are scarce, and the larger one again when resources return.
 - **The queue does not survive a coordinator restart:** a request waiting or running then is lost. With answers that

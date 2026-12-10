@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# The owner's control for IdleMesh on this computer:  idlemesh [on | off | status | sign-in on|off | remove]
+set -u
+umask 077
+ROOT="$HOME/.local/share/idlemesh"
+APP="$ROOT/app"
+DATA="$ROOT/data"
+UNIT="$HOME/.config/systemd/user/idlemesh.service"
+MENU="$HOME/.local/share/applications/idlemesh.desktop"
+SC="systemctl --user"
+
+running() { $SC is-active --quiet idlemesh.service; }
+at_sign_in() { $SC is-enabled --quiet idlemesh.service 2>/dev/null; }
+
+register() { # the service and the applications-menu entry
+    mkdir -p "$(dirname "$UNIT")" "$(dirname "$MENU")" || return 1
+    cat > "$UNIT" <<'EOF' || return 1
+[Unit]
+Description=IdleMesh: shares this computer when it is idle
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/bash "%h/.local/share/idlemesh/app/idlemesh" run
+Nice=10
+Restart=on-failure
+RestartSec=15
+# The agent's answer when an administrator has removed this computer.
+RestartPreventExitStatus=2
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target
+EOF
+    cat > "$MENU" <<EOF || return 1
+[Desktop Entry]
+Type=Application
+Name=IdleMesh
+Comment=Share this computer when it is idle
+Exec=bash -c "exec bash ~/.local/share/idlemesh/app/idlemesh menu"
+Icon=network-workgroup
+Terminal=true
+Categories=Utility;
+EOF
+    $SC daemon-reload
+}
+
+run_agent() { # the service itself
+    # shellcheck disable=SC1091
+    . "$DATA/settings"
+    # The worker's loopback port: the usual one, or the next that no other program has.
+    local port=50052
+    while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
+    cd "$DATA" || exit 1
+    exec "$APP/idlemesh-agent" run --config "$DATA/node.yaml" --worker-bin "$APP/ggml-rpc-server" \
+        --worker-port "$port" --worker-threads "$THREADS" --tunnel-dial "$NODE_ADDRESS" \
+        --accept-license apache-2.0 >/dev/null 2>"$DATA/agent-error.txt"
+}
+
+status() {
+    if running; then echo "IdleMesh is on."; else echo "IdleMesh is off."; fi
+    if at_sign_in; then echo "It starts when you sign in."; else echo "It does not start when you sign in."; fi
+}
+
+remove() {
+    if [ "${1:-}" != --yes ]; then
+        local reply
+        read -r -p "Remove IdleMesh from this computer? [y/N] " reply
+        case "$reply" in [Yy]*) ;; *) echo "Nothing was removed."; return 1 ;; esac
+    fi
+    $SC disable --now idlemesh.service >/dev/null 2>&1
+    rm -f "$UNIT" "$MENU"
+    $SC daemon-reload
+    $SC reset-failed idlemesh.service 2>/dev/null
+    rm -rf "$ROOT"
+    echo "IdleMesh was removed."
+}
+
+menu() {
+    local reply
+    while true; do
+        echo; status; echo
+        if running; then echo "  1  Turn it off"; else echo "  1  Turn it on"; fi
+        if at_sign_in; then echo "  2  Do not start when I sign in"; else echo "  2  Start when I sign in"; fi
+        echo "  3  Remove IdleMesh"
+        echo "  Enter  Close"
+        read -r -p "> " reply || return 0
+        case "$reply" in
+            1) if running; then $SC stop idlemesh.service; else $SC start idlemesh.service; fi ;;
+            2) if at_sign_in; then sign_in off; else sign_in on; fi ;;
+            3) if remove; then sleep 2; return 0; fi ;;
+            "") return 0 ;;
+        esac
+    done
+}
+
+sign_in() {
+    case "${1:-}" in
+        on) $SC enable idlemesh.service 2>/dev/null ;;
+        off) $SC disable idlemesh.service 2>/dev/null ;;
+        *) echo "sign-in on, or sign-in off"; return 1 ;;
+    esac
+}
+
+main() {
+    case "${1:-menu}" in
+        on) $SC start idlemesh.service && status ;;
+        off) $SC stop idlemesh.service && status ;;
+        status) status ;;
+        sign-in) sign_in "${2:-}" ;;
+        remove) remove "${2:-}" ;;
+        menu) menu ;;
+        register) register ;;
+        run) run_agent ;;
+        *) echo "idlemesh [on | off | status | sign-in on|off | remove]"; return 1 ;;
+    esac
+}
+
+main "$@"
+exit

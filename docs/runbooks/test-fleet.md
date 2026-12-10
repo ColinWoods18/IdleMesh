@@ -143,3 +143,12 @@ For a push from IT: `IdleMeshSetup.exe --silent [--memory-gb N] [--at-sign-in]`,
 code 0 means it joined. `IdleMesh.exe --uninstall --silent` removes it.
 
 When something fails, look in `%LOCALAPPDATA%\IdleMesh\data`: `setup.log`, `agent-error.txt`, `logs`.
+
+## Adding a Linux laptop with the installer (D-48)
+
+As above, with `--linux` on `build` (which needs Docker) and `make`, and `--out C:\path\IdleMeshSetup.run`. Ubuntu 20.04
+or later. On the laptop, signed in to the desktop: copy the file to the home folder, open a terminal, and run
+`bash ~/IdleMeshSetup.run` (no sudo). Without questions: `--yes [--memory-gb N] [--at-sign-in]`.
+
+IdleMesh in the applications menu turns it off or removes it. When something fails, look in
+`~/.local/share/idlemesh/data` and `systemctl --user status idlemesh`.

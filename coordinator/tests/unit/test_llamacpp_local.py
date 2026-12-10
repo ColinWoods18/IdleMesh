@@ -35,3 +35,9 @@ def test_a_group_model_is_found_from_the_pin_the_plan_carries(tmp_path):
     with pytest.raises(RuntimeFailure) as e:
         rt._model_path("own-model", {**pin, "sha256": "0" * 64})
     assert e.value.code == "MODEL_HASH_MISMATCH"
+
+
+def test_the_load_limit_grows_with_the_weights_sent_to_other_machines():
+    from idlemesh_coord.runtime.llamacpp import load_limit_s
+    assert load_limit_s(0) == 120
+    assert load_limit_s(3 * 10**9) >= 1500  # a 7B spread over three machines, 3 GB of it over Wi-Fi

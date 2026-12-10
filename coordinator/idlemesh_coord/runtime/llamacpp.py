@@ -76,6 +76,12 @@ def capture_output(proc: subprocess.Popen, log_path: Path, deployment_id: str) -
     return t
 
 
+def load_limit_s(remote_bytes: int) -> float:
+    """How long a split may take to load: 2 minutes, plus what its remote weights need at 2 MB/s. llama-server
+    pushes to each worker the weights its cache lacks (2026-12-09: a 7B spread over Wi-Fi passed a fixed 2 minutes)."""
+    return 120.0 + remote_bytes / 2e6
+
+
 class LlamaCppRuntime:
     protocol_version = "difa-adapter/0"
     capabilities = {"offloadModes": [], "conversationCache": False, "speculativeDecode": False}
@@ -109,8 +115,8 @@ class LlamaCppRuntime:
                    local_backend=os.environ.get("IDLEMESH_LLAMACPP_LOCAL_BACKEND", "MTL0"),
                    rpc_endpoints=json.loads(os.environ.get("IDLEMESH_LLAMACPP_RPC", "{}")))
 
-    def model_path(self, name: str) -> Path:
-        return self._model_path(name)
+    def model_path(self, name: str, pinned: dict | None = None) -> Path:
+        return self._model_path(name, pinned)
 
     def tensor_table(self, path: Path) -> tuple[dict, list]:
         key = str(path)
@@ -183,7 +189,10 @@ class LlamaCppRuntime:
         client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", headers={"Authorization": f"Bearer {key}"},
                                    timeout=httpx.Timeout(300, connect=5))
         try:
-            for _ in range(600):
+            remote = sum(t["nbytes"] for st, ts in zip(placement["stages"], expected) if st["name"] != self.local_device
+                         for t in ts)
+            deadline = asyncio.get_running_loop().time() + load_limit_s(remote)
+            while asyncio.get_running_loop().time() < deadline:
                 if proc.poll() is not None:
                     raise RuntimeFailure("LOAD_FAILED", "The inference server exited while loading.")
                 try:

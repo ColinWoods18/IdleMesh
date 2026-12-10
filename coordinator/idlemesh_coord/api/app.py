@@ -441,11 +441,25 @@ async def _advance_prefetch(app, group_id: str) -> None:
         app.state.prefetch_errors[group_id] = pending["error"]
         return
     if all(p["state"] == "ready" for p in progress):
+        # Load on its own task: it can take many minutes, and the liveness monitor that called this must go on.
+        app.state.scheduler.group(group_id).deploying.add(pending["explanation"]["model"]["name"])
         del app.state.prefetch[group_id]
-        try:
-            await load_now(app, group_id, pending["deployment_id"], pending["explanation"], pending["member_id"])
-        except RuntimeFailure as e:
-            app.state.prefetch_errors[group_id] = {"code": e.code, "message": e.message}
+        task = asyncio.get_running_loop().create_task(_load_prefetched(app, group_id, pending))
+        app.state.reload_tasks.add(task)
+        task.add_done_callback(app.state.reload_tasks.discard)
+
+
+async def _load_prefetched(app, group_id: str, pending: dict) -> None:
+    dep_id, model = pending["deployment_id"], pending["explanation"]["model"]["name"]
+    try:
+        await load_now(app, group_id, dep_id, pending["explanation"], pending["member_id"])
+    except RuntimeFailure as e:
+        app.state.prefetch_errors[group_id] = {"code": e.code, "message": e.message}
+    except Exception as e:  # noqa: BLE001 - a background load must never take the coordinator down
+        log.exception("cannot load the prefetched deployment", extra={"error_code": "INTERNAL"})
+        _fail_deployment(app.state.store, group_id, dep_id, "PREFETCH_ERROR", str(e)[:200])
+    finally:
+        app.state.scheduler.group(group_id).deploying.discard(model)
 
 
 async def unload(app, deployment_id: str, worker_lost: str | None = None) -> None:
@@ -957,7 +971,8 @@ def register(app: FastAPI) -> None:
         start, end = int(m.group(1)), int(m.group(2)) + 1
         if not any(a <= start and end <= b for a, b in allowed):  # only this device's own ranges
             raise ApiError(403, "RANGE_NOT_ASSIGNED", "That range is not part of this device's partition.")
-        path = request.app.state.runtime.model_path(man["model"])
+        path = await run_in_threadpool(request.app.state.runtime.model_path, man["model"],
+                                       pending["explanation"].get("model_file"))
 
         def chunks():
             with open(path, "rb") as f:
@@ -1100,7 +1115,7 @@ def register(app: FastAPI) -> None:
         request.app.state.prefetch.pop(group_id, None)
         request.app.state.prefetch_errors.pop(group_id, None)
         if body.prefetch:
-            return await _start_prefetch(request, group_id, dep_id, model.name, explanation, p.member_id)
+            return await _start_prefetch(request, group_id, dep_id, model.name, meta, explanation, p.member_id)
         g.deploying.add(model.name)  # the fleet counts it as a copy, so it does not restore one beside it
         try:
             loaded = await load_now(request.app, group_id, dep_id, explanation, p.member_id)
@@ -1116,16 +1131,15 @@ def register(app: FastAPI) -> None:
             out["standby"] = {"deployment_id": sid, "state": "ready" if sid else "infeasible"}
         return out
 
-    async def _start_prefetch(request: Request, group_id: str, dep_id: str, model_name: str, explanation: dict,
-                              member_id: str):
+    async def _start_prefetch(request: Request, group_id: str, dep_id: str, model_name: str, meta: dict,
+                              explanation: dict, member_id: str):
         runtime, store = request.app.state.runtime, S(request)
-        meta = MODEL_FILES.get(model_name)
-        if not hasattr(runtime, "stage_tensors") or not meta:
+        if not hasattr(runtime, "stage_tensors") or not meta.get("sha256"):
             _fail_deployment(store, group_id, dep_id, "PREFETCH_UNSUPPORTED")
             raise ApiError(409, "PREFETCH_UNSUPPORTED", "This backend or model cannot prefetch partitions.")
         local = getattr(runtime, "local_device", None)
         url = (f"/api/v1/devices/{{device_id}}/model-file" if settings.model_source == "coordinator"
-               else meta.get("url"))
+               or not meta.get("url") else meta["url"])  # a group's own model has no other source
         try:
             manifests = await run_in_threadpool(partition.build, runtime, model_name, meta, explanation["stages"], url,
                                                 request.app.state.tensor_hash_dir)

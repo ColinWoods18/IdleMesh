@@ -80,10 +80,10 @@ class _Runtime:
     def __init__(self, path, per_stage):
         self.path, self.per_stage = path, per_stage
 
-    def model_path(self, name):
+    def model_path(self, name, pinned=None):
         return self.path
 
-    def stage_tensors(self, name, stages):
+    def stage_tensors(self, name, stages, pinned=None):
         return self.per_stage
 
 

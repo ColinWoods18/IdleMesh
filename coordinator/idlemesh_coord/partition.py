@@ -71,8 +71,8 @@ def _write_atomically(path: Path, text: str) -> None:
 def build(runtime, model_name: str, model_meta: dict, stages: list[dict], source_url: str,
           cache_dir: Path) -> dict[str, dict]:
     """Manifest for every stage, keyed by device id. Stage order is execution order."""
-    path = runtime.model_path(model_name)
-    per_stage = runtime.stage_tensors(model_name, stages)
+    path = runtime.model_path(model_name, model_meta)  # the pin of a group's own model (S7.5) or the catalog's
+    per_stage = runtime.stage_tensors(model_name, stages, model_meta)
     cached = [t for ts in per_stage for t in ts if t["rpc_cached"]]
     hashes = tensor_hashes(path, model_meta["sha256"], cached, cache_dir)
     out = {}

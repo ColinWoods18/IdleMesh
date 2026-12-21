@@ -15,7 +15,7 @@ from .llamacpp import LOOPBACK_PREFIXES, stream_chat
 
 class ReplicaRuntime:
     protocol_version = "difa-adapter/0"
-    capabilities = {"offloadModes": [], "conversationCache": False, "speculativeDecode": False}
+    capabilities = {"offloadModes": [], "conversationCache": True, "speculativeDecode": False}
 
     def __init__(self, backend_digest: str = "llama.cpp-v0.9.0", ready_timeout_s: float = 300):
         self.backend_digest = backend_digest
@@ -61,9 +61,10 @@ class ReplicaRuntime:
         return {"ok": True, "deployments": list(self._deployments)}
 
     async def generate_stream(self, deployment_id, messages, max_tokens, seed, cancel: asyncio.Event,
-                              result: Generation, temperature: float = 0):
+                              result: Generation, temperature: float = 0, reuse: bool = True):
         dep = self._deployments.get(deployment_id)
         if not dep:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The replica is not loaded.")
-        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result, temperature):
+        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result, temperature,
+                                       reuse):
             yield piece

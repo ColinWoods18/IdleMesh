@@ -302,7 +302,8 @@ def inference_summary(app, group_id: str, start: str, end: str) -> list[dict]:
 
 
 def inference_events(app, group_id: str, start: str, end: str, limit: int) -> list[dict]:
-    """The newest performance records (S7.6), newest first. Content-free: no prompt or reply text."""
+    """The newest performance records (S7.6), newest first. Content-free: no prompt or reply text.
+    `timings` are llama-server's own: tokens read, reused (`cache_n`) and generated, hidden reasoning included."""
     rows = app.state.store.all(
         "SELECT * FROM inference_events WHERE group_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT ?",
         (group_id, start, end, limit))
@@ -314,7 +315,8 @@ def inference_events(app, group_id: str, start: str, end: str, limit: int) -> li
              "queue_wait_ms": r["queue_wait_ms"], "ttft_ms": r["ttft_ms"], "duration_ms": r["duration_ms"],
              "prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"],
              "tokens_per_s": r["tokens_per_s"], "predicted_ms_per_token": r["predicted_ms_per_token"],
-             "actual_ms_per_token": r["actual_ms_per_token"], "attempt": r["attempt"]} for r in rows]
+             "actual_ms_per_token": r["actual_ms_per_token"], "attempt": r["attempt"],
+             "timings": json.loads(r["stage_timings"] or "{}")} for r in rows]
 
 
 def departures(app, group_id: str, start: str, end: str, bucket_min: int) -> list[dict]:

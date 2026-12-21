@@ -110,6 +110,14 @@ table.
 - **A redeploy keeps the machines in their order (2026-12-21):** the planner ordered them by score, which moves with
   every ping, so deploying gpt-oss-120b again gave each EliteBook other layers and they downloaded 22 GB a second time
   (about 8 minutes). The machines of the model's last split now keep their order; new ones go first.
+- **Follow-up questions no longer read the whole conversation again (D-50, 2026-12-21):** IdleMesh told llama-server not
+  to reuse anything (`cache_prompt: false`, there since the first benchmark), although llama-server kept every
+  conversation anyway. The records of requests (`/api/v1/metrics/inference-events`) now carry `timings`: tokens read,
+  reused and generated, hidden reasoning included. A test with a real llama-server checks that a follow-up reads only
+  what is new.
+- **A homework benchmark (2026-12-21):** `scripts/homework_bench.py` asks questions from arithmetic to a graduate
+  problem set, and a chat with follow-ups, and records what a student sees: time to the first word, total time, hidden
+  and visible tokens, and whether the final answer is right.
 - **Found while loading gpt-oss-120b, not fixed yet:** raising a node's memory cap does not reach a worker that is
   already running (its operating-system limit is set when it starts), so the load was refused; pausing and resuming
   the node restarted the worker with the new limit, but with one thread, as the thread count is also read at start.
@@ -118,6 +126,7 @@ table.
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
+| D-50 | **A reply reuses what the model already read of the same conversation.** On for every chat; the health checks (canaries) always start fresh, because they compare text and speed from run to run. llama-server keeps finished conversations in up to 8 GB of the coordinator machine's memory, outside the node's cap, as it already did. | Reading is about 11 tokens a second on gpt-oss-120b, so each follow-up waited for the whole history (the idea is from arXiv 2612.29160, "log-structured context"). A reply that reuses a conversation can differ slightly in wording from one that does not. The kept text goes when the model is unloaded or newer chats push it out, not when a chat is deleted: to settle before real students use it. | Done, tested; Michael: pending |
 | D-48 | **The proof-of-concept installer is one per-user program, not an MSI with a service.** It needs no administrator and opens no port; a hidden runner keeps the agent going while the owner is signed in, and starting at sign-in is a tick box, off by default. An administrator's setup code (several machines, days, revocable) is added to the end of the file. Signing, the MSI, the service and updates stay in Sprint 10. | Colin asked for a simple one-click install for the 8 EliteBooks. Per user, the agent sees the owner's keyboard and lock state, which a service cannot without the helper in docs/design/agent-service.md. | Proposed (2026-12-10) |
 | D-47 | **Long answers: a request may wait 12 hours and run for 12; a reply may have 16,384 tokens, 8192 when it does not say; the context is 32,768.** A reply being moved waits up to 30 minutes for a reload, and may be moved 9 times. All are site settings (`queue`, `recovery`). Replies with nowhere to go leave a returning owner's machine after 5 minutes. | D-45: answers may take minutes to 24 hours. The old limits (512 tokens, 5 minutes of work, 20 s of recovery) ended them first. The last rule keeps the old bound on how long an owner waits, which the 5-minute limit used to give. | Proposed (2026-12-10) |
 | D-46 | **A node can open its worker tunnel to the coordinator, rather than wait to be called.** `--tunnel-dial HOST:PORT` on the agent, `--node-port` on the coordinator. The agent keeps 3 spare connections; certificates are pinned both ways as before, and only verified connections are kept. A one-byte ping shows that a connection works before it is used. Listening (`--tunnel-listen`) still works. | The campus network drops connections from the server network to Wi-Fi clients, so a coordinator on the Linux server could not reach the Mac or the laptops. Workstations also need no inbound firewall rule. | Accepted (Colin, 2026-12-10) |

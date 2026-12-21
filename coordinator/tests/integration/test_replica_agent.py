@@ -24,9 +24,9 @@ def _deployments(c, gid):
     return c.get(f"/api/v1/groups/{gid}/deployment").json().get("deployments", [])
 
 
-def _ask(c, text="Say hello in five words."):
+def _ask(c, text="Say hello in five words.", **kw):
     r = c.post("/api/v1/requests", json={"model": "group-default", "visibility": "private", "max_output_tokens": 16,
-                                         "messages": [{"role": "user", "content": text}]})
+                                         "messages": [{"role": "user", "content": text}], **kw})
     assert r.status_code == 202, r.text
     rid = r.json()["request_id"]
     s = until(lambda: (x := c.get(f"/api/v1/requests/{rid}").json())["status"] in
@@ -61,6 +61,13 @@ def test_a_node_serves_a_replica_and_its_owner_controls_still_apply(tmp_path, mo
             ev = app.state.store.one("SELECT * FROM inference_events WHERE request_id = ?", (rid,))
             assert ev["route"] == "replica" and ev["ttft_ms"] > 0 and ev["tokens_per_s"] > 0
             assert json.loads(ev["stage_timings"])["predicted_n"] > 0  # llama-server's own timings, recorded
+
+            # A follow-up reads only what is new (D-50); a new conversation gets nothing from this one but its start.
+            _, s = _ask(c, "Here is a list of colours: " + ", ".join(["red", "green", "blue"] * 40) + ". Name one.")
+            _ask(c, "Now name another.", branch_id=s["branch_id"])
+            follow, first_turn = [e["timings"] for e in c.get("/api/v1/metrics/inference-events?limit=2").json()]
+            assert follow["cache_n"] > 200 and follow["prompt_n"] < 50, follow
+            assert first_turn["cache_n"] < 50 and first_turn["prompt_n"] > 200, first_turn
 
             # Canaries (S8.6): a real llama-server gives the same greedy output twice on an idle deployment.
             first = c.post(f"/api/v1/groups/{gid}/canaries/run", timeout=300).json()["runs"]

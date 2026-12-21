@@ -53,6 +53,21 @@ def test_hidden_reasoning_comes_through_as_empty_pieces():
     assert asyncio.run(go()) == ["", "Hi"]
 
 
+def test_a_reply_reuses_the_conversation_unless_told_not_to():
+    sent = []
+
+    def answer(r):
+        sent.append(json.loads(r.content)["cache_prompt"])
+        return httpx.Response(200, text='data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\n')
+
+    async def go(**kw):
+        async with httpx.AsyncClient(base_url="http://x", transport=httpx.MockTransport(answer)) as c:
+            return [p async for p in stream_chat(c, [], 10, None, asyncio.Event(), Generation(), **kw)]
+    asyncio.run(go())
+    asyncio.run(go(reuse=False))
+    assert sent == [True, False]
+
+
 def test_hidden_reasoning_is_not_a_stall_and_shows_nothing(client, group, app, own_model, tunnels):  # noqa: F811
     alice, gid, _, _ = _setup(client, group, app, 1)
     sched = app.state.scheduler

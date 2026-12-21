@@ -113,9 +113,9 @@ async def _one(app, gid: str, g, served, prompt: dict) -> dict:
     t0 = time.perf_counter()
     stamps: list[float] = []
 
-    async def generate():
+    async def generate():  # never reuses a cache: the same work each run, or neither text nor speed compares
         async for piece in runtime.generate_stream(served.deployment_id, prompt["messages"], prompt["max_tokens"],
-                                                   0, asyncio.Event(), result):
+                                                   0, asyncio.Event(), result, reuse=False):
             stamps.append(time.perf_counter())
             pieces.append(piece)
     try:

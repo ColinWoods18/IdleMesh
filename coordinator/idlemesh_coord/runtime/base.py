@@ -33,8 +33,10 @@ class RuntimeAdapter(Protocol):
         """Stop serving. `worker_lost` names why a stage is already gone (drain), if it is."""
 
     def generate_stream(self, deployment_id: str, messages: list[dict], max_tokens: int, seed: int | None,
-                        cancel: asyncio.Event, result: Generation, temperature: float = 0) -> AsyncIterator[str]:
-        """Pieces of the reply as they come. An empty piece is progress with nothing to show (hidden reasoning)."""
+                        cancel: asyncio.Event, result: Generation, temperature: float = 0,
+                        reuse: bool = True) -> AsyncIterator[str]:
+        """Pieces of the reply as they come. An empty piece is progress with nothing to show (hidden reasoning).
+        `reuse` lets the backend keep what it already read of the same conversation (D-50)."""
         ...
 
     async def health(self) -> dict: ...

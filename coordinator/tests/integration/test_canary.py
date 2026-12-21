@@ -58,14 +58,27 @@ def test_the_first_run_is_the_reference_and_the_next_one_matches(group, served):
     assert len(latest) == PROMPTS and {r["outcome"] for r in latest} == {"ok"} and latest[0]["nodes"] == "Lab 1"
 
 
+def test_a_canary_never_reuses_a_conversation(group, served, app):
+    rt, seen = app.state.scheduler.replica_runtime, []
+    orig = rt.generate_stream
+
+    async def watch(*args, **kw):
+        seen.append(kw)
+        async for piece in orig(*args, **kw):
+            yield piece
+    rt.generate_stream = watch
+    _run(group["alice"], served)
+    assert seen == [{"reuse": False}] * PROMPTS
+
+
 def test_changed_output_is_drift_and_raises_a_regression(group, served, app, caplog):
     alice, gid = group["alice"], served
     _run(alice, gid)
     rt = app.state.scheduler.replica_runtime
     orig = rt.generate_stream
 
-    async def different(*args):
-        async for piece in orig(*args):
+    async def different(*args, **kw):
+        async for piece in orig(*args, **kw):
             yield piece.replace("Simulated", "Changed")
     rt.generate_stream = different
     seen = []
@@ -144,8 +157,8 @@ def test_a_drift_becomes_an_alert_for_the_administrator(group, served, app):
     rt = app.state.scheduler.replica_runtime
     orig = rt.generate_stream
 
-    async def different(*args):
-        async for piece in orig(*args):
+    async def different(*args, **kw):
+        async for piece in orig(*args, **kw):
             yield piece.upper()
     rt.generate_stream = different
     _run(alice, gid)

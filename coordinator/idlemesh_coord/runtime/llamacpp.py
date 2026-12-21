@@ -84,7 +84,7 @@ def load_limit_s(remote_bytes: int) -> float:
 
 class LlamaCppRuntime:
     protocol_version = "difa-adapter/0"
-    capabilities = {"offloadModes": [], "conversationCache": False, "speculativeDecode": False}
+    capabilities = {"offloadModes": [], "conversationCache": True, "speculativeDecode": False}
 
     def __init__(self, bin_dir: str, model_dir: str, local_device: str, rpc_endpoints: dict[str, str],
                  backend_digest: str = "llama.cpp-v0.9.0", allow_remote_rpc: bool = False, log_dir: str | None = None,
@@ -264,11 +264,12 @@ class LlamaCppRuntime:
                 "deployments": list(self._deployments)}
 
     async def generate_stream(self, deployment_id, messages, max_tokens, seed, cancel: asyncio.Event,
-                              result: Generation, temperature: float = 0):
+                              result: Generation, temperature: float = 0, reuse: bool = True):
         dep = self._deployments.get(deployment_id)
         if not dep or dep["proc"].poll() is not None:
             raise RuntimeFailure("MODEL_UNAVAILABLE", "The inference server is not running.")
-        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result, temperature):
+        async for piece in stream_chat(dep["client"], messages, max_tokens, seed, cancel, result, temperature,
+                                       reuse):
             yield piece
 
 
@@ -279,11 +280,14 @@ TIMING_KEYS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "predicte
 
 
 async def stream_chat(client: httpx.AsyncClient, messages, max_tokens, seed, cancel: asyncio.Event,
-                      result: Generation, temperature: float = 0):
+                      result: Generation, temperature: float = 0, reuse: bool = True):
     """Stream one chat completion from a llama-server (the split head, or a replica on a node, S7.1). Fills
-    `result`, including llama-server's own timings when it sends them (S7.6)."""
+    `result`, including llama-server's own timings when it sends them (S7.6).
+
+    With `reuse`, llama-server reads only the part of the conversation it has not read before (D-50), so a
+    follow-up question does not wait for the whole history again; `cache_n` in the timings says how much it kept."""
     body = {"messages": messages, "max_tokens": max_tokens, "stream": True, "temperature": temperature,
-            "cache_prompt": False, "timings_per_token": False}
+            "cache_prompt": reuse, "timings_per_token": False}
     if seed is not None:
         body["seed"] = seed
     try:

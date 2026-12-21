@@ -68,6 +68,7 @@ def test_latency_percentiles_by_model_and_route(client, group, app, deployed):
     assert summary[0]["prediction_error_pct_median"] is not None
     events = alice.get("/api/v1/metrics/inference-events?limit=2").json()
     assert len(events) == 2 and events[0]["ts"] >= events[1]["ts"] and events[0]["nodes"]
+    assert events[0]["timings"] == {}  # the fake runtime sends none
     assert group["bob"].get("/api/v1/metrics/inference").status_code == 403  # administrators only
 
 

@@ -374,3 +374,29 @@ def test_a_machine_in_use_gets_no_layers(reason, said):
     out = plan(nodes, CATALOG["qwen2.5-0.5b-q8"], SPREAD)
     assert set(_layers(out)) == {"coord", "idle"}
     assert said in next(f["reason"] for f in out["filtered_out"] if f["device_id"] == "busy")
+
+
+def _order(out):
+    assert out["feasible"], out.get("reason")
+    return [(s["device_id"], s["layers"]) for s in out["stages"]]
+
+
+def test_a_changed_ping_does_not_move_layers():
+    """Nodes keep their layers on disk; a new order would make each download others (120b on 2026-12-21: 22 GB)."""
+    model = CATALOG["qwen2.5-0.5b-q8"]
+
+    def nodes(*rtts):
+        return [dev("coord", 16, 25, 0)] + [dev(f"pc{i}", 8, 25, rtt) for i, rtt in enumerate(rtts)]
+    first = plan(nodes(4, 5, 6), model, SPREAD)
+    ids = [s["device_id"] for s in first["stages"]]
+    assert _order(plan(nodes(6, 5, 4), model, SPREAD)) != _order(first)  # what used to happen
+    assert _order(plan(nodes(6, 5, 4), model, SPREAD, ids)) == _order(first)
+    assert _order(plan(nodes(4, 5, 6), model, SPREAD, [])) == _order(first)
+
+
+def test_machines_that_come_and_go_leave_the_others_in_order():
+    model = CATALOG["qwen2.5-0.5b-q8"]
+    nodes = [dev("coord", 16, 25, 0), dev("a", 8, 25, 9), dev("b", 8, 25, 3), dev("new", 8, 25, 1)]
+    out = plan(nodes, model, SPREAD, ["b", "gone", "a", "coord"])
+    assert [s["device_id"] for s in out["stages"]] == ["new", "b", "a", "coord"]
+    assert out["stages"][-1]["holds_output_head"] and sum(_layers(out).values()) == model.layers

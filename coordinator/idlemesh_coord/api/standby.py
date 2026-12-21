@@ -110,6 +110,17 @@ async def _replace(app, group_id: str, lost, reason: str, t0: float) -> None:
         sched._wake.set()
 
 
+def last_order(store, group_id: str, model_name: str) -> list[str]:
+    """The devices of the model's last split, in execution order: they have its layers on disk. Standbys do not
+    count, being on other nodes on purpose."""
+    for row in store.all("SELECT placement FROM deployments WHERE group_id = ? AND model = ? ORDER BY rowid DESC LIMIT 20",
+                         (group_id, model_name)):
+        placement = json.loads(row["placement"])
+        if placement.get("route") == "split" and not placement.get("standby"):
+            return [s["device_id"] for s in placement.get("stages", [])]
+    return []
+
+
 async def deploy_split(app, group_id: str, model_name: str, request: dict, standby: bool, kind: str, t0: float,
                        reason: str, lost: str | None = None, exclude: set | None = None) -> str | None:
     """Plan and load one split deployment of `model_name` on the group's ready nodes, leaving out `exclude` and
@@ -133,7 +144,7 @@ async def deploy_split(app, group_id: str, model_name: str, request: dict, stand
     spread = bool(request.get("require_all")) and not standby
     policy = PlacementPolicy(backend_digest=app.state.runtime.backend_digest, require_all=spread, local_device=local,
                              active_sequences=settings.active_generations)
-    explanation = plan(profiles, model, policy)
+    explanation = plan(profiles, model, policy, last_order(store, group_id, model_name))
     if not explanation["feasible"]:
         _record(app, group_id, model_name, lost, None, kind, "infeasible", t0,
                 f"{reason}; {explanation.get('reason', 'no feasible placement')}", exclude)

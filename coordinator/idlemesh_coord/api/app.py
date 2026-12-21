@@ -1115,7 +1115,7 @@ def register(app: FastAPI) -> None:
             policy = PlacementPolicy(backend_digest=request.app.state.runtime.backend_digest,
                                      require_all=body.require_all, local_device=local,
                                      active_sequences=settings.active_generations)
-            explanation = plan(profiles, model, policy)
+            explanation = plan(profiles, model, policy, standby.last_order(S(request), group_id, model.name))
             if not explanation["feasible"]:
                 raise ApiError(409, "PLACEMENT_INFEASIBLE", explanation.get("reason", "No feasible placement."),
                                extra={"explanation": explanation})

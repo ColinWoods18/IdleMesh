@@ -167,3 +167,22 @@ def test_a_new_deployment_withdraws_a_background_load(client, group, app, runtim
     r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small", "require_all": True})
     assert r.status_code == 200, r.text
     assert state == {"cancelled": True}
+
+
+def test_a_redeploy_keeps_the_layers_where_they_are_when_pings_change(client, group, app, runtime):
+    """The layers stay on disk, so a new order would make every node download others (120b on 2026-12-21)."""
+    alice, gid = group["alice"], group["group"]["group_id"]
+    devs = [enroll(client, alice, f"Lab {i}", 8, 8, 50, 2 + i) for i in range(4)]
+
+    def deploy():
+        r = alice.post(f"/api/v1/groups/{gid}/deployment", json={"model": "fixture-small", "require_all": True})
+        assert r.status_code == 200, r.text
+        return [(s["device_id"], s["layers"]) for s in r.json()["explanation"]["stages"]]
+    first = deploy()
+    middle = [d for d, _ in first[:-1]]  # all but the holder of the output layer
+    for rtt, d in zip((3.0, 3.1, 3.2), middle):  # now the first machine is the quickest of them
+        dev = next(x for x in devs if x["device_id"] == d)
+        r = client.post(f"/api/v1/devices/{d}/heartbeat", json={"capabilities": {**dev["capabilities"], "rtt_ms": rtt},
+                        "paused": False}, headers={"Authorization": f"Bearer {dev['device_token']}"})
+        assert r.status_code == 200, r.text
+    assert deploy() == first

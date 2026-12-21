@@ -205,7 +205,19 @@ def _score(d: DeviceProfile, peers: list[DeviceProfile], p: "PlacementPolicy", m
                        "availability_basis": d.availability_basis}}
 
 
-def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy) -> dict:
+def _keep_order(chosen: list[DeviceProfile], previous: list[str]) -> list[DeviceProfile]:
+    """`chosen` with the machines of the model's last plan (`previous`, device IDs in execution order) in the order
+    they had, so each needs the layers it already has on disk. Scores move with every ping, and an order that follows
+    them makes every node download its layers again. The first device, which holds the output layer, stays; machines
+    that are new come first in execution order."""
+    place = {device_id: i for i, device_id in enumerate(previous)}
+    # `chosen` runs from the output layer's device back to the first layers' device. The sort is stable.
+    return chosen[:1] + sorted(chosen[1:], key=lambda d: -place.get(d.device_id, -1))
+
+
+def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy,
+         previous: list[str] | None = None) -> dict:
+    """`previous`: the device IDs of this model's last split, in execution order (see _keep_order)."""
     explanation: dict = {
         "pipeline_version": PIPELINE_VERSION,
         "model": {"name": model.name, "revision": model.revision, "class": model.model_class,
@@ -247,7 +259,8 @@ def plan(devices: list[DeviceProfile], model: ModelSpec, policy: PlacementPolicy
         for subset in candidate_sets:
             assignment = _assign(subset, model, policy)
             if assignment:
-                chosen = subset
+                chosen = _keep_order(subset, previous or [])
+                assignment = _assign(chosen, model, policy)  # fits too: the same budgets, and the same head
                 break
         if chosen:
             break

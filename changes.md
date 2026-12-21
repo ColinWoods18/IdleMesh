@@ -107,6 +107,12 @@ table.
   user service (not started at sign-in unless the owner asks). Built in a container with glibc 2.31, so it runs on
   Ubuntu 20.04 and later. The same trial passed in Ubuntu 20.04, 22.04 and 24.04 containers; not yet on a laptop,
   nor with a desktop session.
+- **A redeploy keeps the machines in their order (2026-12-21):** the planner ordered them by score, which moves with
+  every ping, so deploying gpt-oss-120b again gave each EliteBook other layers and they downloaded 22 GB a second time
+  (about 8 minutes). The machines of the model's last split now keep their order; new ones go first.
+- **Found while loading gpt-oss-120b, not fixed yet:** raising a node's memory cap does not reach a worker that is
+  already running (its operating-system limit is set when it starts), so the load was refused; pausing and resuming
+  the node restarted the worker with the new limit, but with one thread, as the thread count is also read at start.
 
 ### Decisions (D-xx)
 

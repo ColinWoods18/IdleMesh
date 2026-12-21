@@ -168,18 +168,28 @@ def rtt_summary(times_ms: list[float]) -> dict:
             "samples": len(s)}
 
 
-def keepalive(sock: socket.socket, idle_s: int = 2, interval_s: int = 1, count: int = 3) -> None:
+# A stage of a split (D-51): its connection must outlive a short cut, as llama.cpp never reconnects one and the model
+# would have to load again. About 47 s, a little more than the longest `split_wait_s`; the node's own end gives up after
+# 50 to 60 s. Probes and heartbeats still notice a node that is gone long before.
+STAGE_KEEPALIVE = {"idle_s": 2, "interval_s": 5, "count": 9, "unacked_s": 47}
+
+
+def keepalive(sock: socket.socket, idle_s: int = 2, interval_s: int = 1, count: int = 3,
+              unacked_s: int | None = None) -> None:
     """TCP keepalive on a tunnel connection (D-43): a peer that vanished without a word (powered off, cut off) is
     noticed by the OS in about idle + interval x count seconds, so a connection never hangs for ever even if
-    nothing else checks it. Best effort: an OS without these options keeps its defaults."""
+    nothing else checks it. That says nothing while sent data waits to be acknowledged, which the OS retries for up to
+    15 minutes; `unacked_s` ends the connection sooner (Linux). Best effort: an OS without these options keeps its
+    defaults."""
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     except OSError:
         return
     idle = getattr(socket, "TCP_KEEPIDLE", None) or getattr(socket, "TCP_KEEPALIVE", None)  # Linux, Windows / macOS
     for opt, value in ((idle, idle_s), (getattr(socket, "TCP_KEEPINTVL", None), interval_s),
-                       (getattr(socket, "TCP_KEEPCNT", None), count)):
-        if opt is not None:
+                       (getattr(socket, "TCP_KEEPCNT", None), count),
+                       (getattr(socket, "TCP_USER_TIMEOUT", None), 1000 * unacked_s if unacked_s else None)):
+        if opt is not None and value is not None:
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, opt, value)
             except OSError:
@@ -238,7 +248,7 @@ class _Forwarder:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock = rw.get_extra_info("socket")
         if sock is not None:
-            keepalive(sock)
+            keepalive(sock, **(STAGE_KEEPALIVE if self.on_drop is not None else {}))
         self.writers.update((lw, rw))
         ended: list[str] = []
         await asyncio.gather(self._pipe(lr, rw, outbound=True, ended=ended), self._pipe(rr, lw, ended=ended),

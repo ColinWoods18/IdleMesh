@@ -137,7 +137,8 @@ def reclaim_vm_memory(quiet: bool = False) -> None:
               else "could not reach Docker's VM to hand back its cache (wsl -d docker-desktop)")
 
 
-VM_LIMIT_GB = 4.5     # vmmemWSL (Docker's whole VM, other projects' containers included) above this stops the work
+VM_LIMIT_GB = float(os.environ.get("IDLEMESH_SIM_VM_LIMIT_GB", 4.5))  # vmmemWSL (Docker's whole VM, other projects' containers
+# included) above this stops the work; 4.5 suits a 16 GB laptop, and a bigger machine may set more
 GUARD_EVERY_S = 15
 
 

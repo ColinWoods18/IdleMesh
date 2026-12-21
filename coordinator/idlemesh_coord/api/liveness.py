@@ -15,6 +15,10 @@ process must answer it, so a frozen machine fails it even though its kernel stil
 is alive, only slow, and keeps its work. A node that does not is **lost**: every deployment on it goes out of
 service now (their replies move, S8.3), and placement leaves it out until it sends a heartbeat again.
 
+- **A split with no other copy waits a little (D-51)**: losing one of its nodes means loading the model again, minutes
+  for a large one, so a silent node gets a share of that time (`patience`) to answer again. On 2026-12-21 one
+  missed probe during a 9 s hiccup cost a 13 minute reload of gpt-oss-120b.
+
 - **A dropped stage connection**: llama.cpp never reconnects a stage, so when the device's side of a tunnel
   connection ends (TCP keepalive gave up during a cut, or the worker exited), that deployment is broken even if
   the node is back a moment later. It goes out of service at once (`tunnel_dropped`) and is replaced. Before
@@ -83,15 +87,51 @@ async def node_answers(app, device_id: str) -> bool:
     return False
 
 
+def patience(app, g, served) -> float:
+    """Seconds a silent node of this deployment may take to answer again (D-51). None for a replica, or when another
+    copy can take the replies over: then moving at once is best. A split with nothing beside it must be loaded again
+    without the node, which took minutes for a large model, so a short cut is worth waiting out."""
+    s = app.state.settings
+    if served.route != "split" or any(o is not served for o in g.serving_model(served.model)):
+        return 0.0
+    return min(s.split_wait_s, s.split_wait_share * (served.placement.get("load_s") or 0))
+
+
+async def _unanswered(app, devices: list[str], wait_s: float, deployments: list) -> list[str]:
+    """The devices that do not answer: probed once, then about every second for up to `wait_s`. A heartbeat, or a
+    piece of a reply from one of `deployments` (every node of it worked), counts as an answer too."""
+    began, t0 = now(), time.perf_counter()
+    gone, waited = devices, False
+    while True:
+        answers = await asyncio.gather(*(node_answers(app, d) for d in gone))
+        gone = [d for d, ok in zip(gone, answers) if not ok]
+        if wait_s > 0 and gone:
+            seen = {d: app.state.store.one("SELECT last_seen FROM devices WHERE id = ?", (d,)) for d in gone}
+            gone = [d for d in gone if not (seen[d] and seen[d]["last_seen"] and parse(seen[d]["last_seen"]) > began)]
+            if any(x.last_piece > t0 for x in deployments):
+                gone = []
+        spent = time.perf_counter() - t0
+        if not gone or spent >= wait_s:
+            if waited and not gone:
+                obs.log(log, logging.INFO, "silent node answered again: its deployment goes on",
+                        waited_s=round(spent, 1), deployment_ids=[x.deployment_id for x in deployments])
+            return gone
+        if not waited:
+            waited = True
+            obs.log(log, logging.WARNING, "node did not answer: waiting for it", devices=gone, wait_s=round(wait_s, 1),
+                    deployment_ids=[x.deployment_id for x in deployments])
+        await asyncio.sleep(min(1.0, wait_s - spent))
+
+
 async def check_deployment(app, group_id: str, served, silent_s: float) -> bool:
     """The scheduler's watchdog (D-43): probe every remote node of a deployment whose reply went silent. True
-    when all answer. Otherwise each node that did not is lost (its deployments go out of service) and False."""
+    when all answer, at once or within the deployment's `patience`. Otherwise each node that did not is lost (its
+    deployments go out of service) and False."""
     devices = _remote_devices(app, served)
     if not devices:
         return True
     t0 = time.perf_counter()
-    answers = await asyncio.gather(*(node_answers(app, d) for d in devices))
-    gone = [d for d, ok in zip(devices, answers) if not ok]
+    gone = await _unanswered(app, devices, patience(app, app.state.scheduler.group(group_id), served), [served])
     for d in gone:
         await device_gone(app, d, f"device {d} did not answer a probe after {silent_s:.1f} s of silence "
                                   f"(probe {1000 * (time.perf_counter() - t0):.0f} ms)", silent_s=silent_s)
@@ -170,7 +210,10 @@ def maybe_probe_late(app) -> None:
 
         async def go(device_id=device_id, late=late):
             try:
-                if not await node_answers(app, device_id):
+                on_it = [(g, x) for g in app.state.scheduler.groups.values() for x in g.deployments.values()
+                         if device_id in _remote_devices(app, x)]
+                wait_s = min((patience(app, g, x) for g, x in on_it), default=0.0)
+                if await _unanswered(app, [device_id], wait_s, [x for _, x in on_it]):
                     await device_gone(app, device_id, f"device {device_id} sent no heartbeat for {late:.1f} s and "
                                                       "did not answer a probe")
             except Exception:  # noqa: BLE001 - a probe must never stop the liveness monitor

@@ -337,19 +337,20 @@ async def _liveness_monitor(app) -> None:
             log.exception("cannot advance replica loading", extra={"error_code": "INTERNAL"})
         for gid, g in list(sched.groups.items()):
             for served in list(g.deployments.values()):
-                problem = _stage_problem(store, settings, served)
+                problem = _stage_problem(store, settings, served, liveness.patience(app, g, served))
                 if problem:
                     await mark_unavailable(app, gid, served.deployment_id, problem[1], kind=problem[0])
 
 
-def _stage_problem(store: Store, settings: Settings, served) -> tuple[str, str] | None:
+def _stage_problem(store: Store, settings: Settings, served, wait_s: float = 0) -> tuple[str, str] | None:
     """(kind, why) a ready deployment can no longer be used, or None. Every stage's device must be heartbeating,
-    not paused, and running the worker the deployment needs (a replica: llama-server for this deployment)."""
+    not paused, and running the worker the deployment needs (a replica: llama-server for this deployment).
+    `wait_s`: how much longer than usual a silent device may take (D-51)."""
     for stage in served.placement["stages"]:
         d = store.one("SELECT last_seen, status, capabilities, policy FROM devices WHERE id = ?",
                       (stage["device_id"],))
         stale = (not d or d["status"] != "active" or not d["last_seen"]
-                 or (now() - parse(d["last_seen"])).total_seconds() > settings.heartbeat_unassign_s)
+                 or (now() - parse(d["last_seen"])).total_seconds() > settings.heartbeat_unassign_s + wait_s)
         if stale:
             return "lost", f"device {stage['device_id']} unavailable"
         # Owner pause, a lowered cap, or a stopped worker is a capacity change: drain (FR 09).
@@ -403,6 +404,7 @@ async def load_now(app, group_id: str, dep_id: str, explanation: dict, member_id
     """Open tunnels, load the backend, and make the deployment current. Marks it failed on error."""
     store = app.state.store
     stage_ids = {s["device_id"] for s in explanation["stages"]}
+    t0 = time.perf_counter()
     app.state.loading_devices |= stage_ids  # no bandwidth test may share these links while weights load
     try:
         await netprobe.wait_idle(app, stage_ids)
@@ -418,6 +420,7 @@ async def load_now(app, group_id: str, dep_id: str, explanation: dict, member_id
         raise
     finally:
         app.state.loading_devices -= stage_ids
+    explanation["load_s"] = round(time.perf_counter() - t0, 1)  # what losing it would cost (D-51)
     with store.tx() as c:
         # Store the plan as loaded (transport and loopback forwarder per stage), not as first planned.
         c.execute("UPDATE deployments SET state = 'ready', placement = ? WHERE id = ?", (json.dumps(explanation), dep_id))
@@ -850,7 +853,7 @@ def register(app: FastAPI) -> None:
             obs.log(log, logging.INFO, "node enrolled", os=body.capabilities.os, arch=body.capabilities.arch,
                     tunnel_certificate=has_cert)
         return {"device_id": did, "device_token": token, "group_id": row["group_id"],
-                "heartbeat_interval_s": settings.heartbeat_interval_s, "lease_s": 30,
+                "heartbeat_interval_s": settings.heartbeat_interval_s, "lease_s": settings.lease_s,
                 "coordinator_cert_pem": request.app.state.tunnels.identity.cert_pem,
                 "device_cert_sha256": cert_fingerprint(body.public_key) if has_cert else None}
 
@@ -915,7 +918,7 @@ def register(app: FastAPI) -> None:
             offer = offer and {**offer, "url": offer["url"].format(device_id=device_id)}
         pending = request.app.state.prefetch.get(d["group_id"])
         manifest = pending["manifests"].get(device_id) if pending else None
-        return {"policy": public_policy, "policy_rev": d["policy_rev"], "lease_s": 30,
+        return {"policy": public_policy, "policy_rev": d["policy_rev"], "lease_s": settings.lease_s,
                 "assignment": assignment,
                 # Lets the agent tag its own and its worker's log lines with the requests it is serving (D-11).
                 "active_request_ids": on_it,

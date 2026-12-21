@@ -187,11 +187,15 @@ class Recovery(_Strict):
     """A node gone without a word (D-43, docs/design/sudden-departure.md). A reply silent for longer than
     `max(stall_after_s, stall_factor x its deployment's recent p95 gap between tokens)` makes the coordinator probe
     the node through its tunnel; a node that does not answer `probe_tries` probes of `probe_timeout_s` is lost
-    at once. About 2 to 3 s in all (Colin, 2026-12-08)."""
+    at once, about 2 to 3 s in all (Colin, 2026-12-08), unless losing it would cost a long reload (`split_wait_s`)."""
     stall_after_s: float = Field(1.5, ge=0.2, le=60)
     stall_factor: float = Field(5.0, ge=1, le=100)
     probe_timeout_s: float = Field(0.5, ge=0.05, le=10)
     probe_tries: int = Field(2, ge=1, le=5)
+    # A split with no other copy (D-51): how long its silent node may take to answer again, as a share of the time the
+    # model took to load, and at most this long. Stage connections give up after 47 s, so more than 45 is no use.
+    split_wait_s: float = Field(45, ge=0, le=45)
+    split_wait_share: float = Field(0.1, ge=0, le=1)
     wait_s: float = Field(1800, ge=0, le=86_400)  # how long a moved reply waits for another copy, or a reload (D-47)
     yield_finish_s: float = Field(300, ge=0, le=86_400)  # replies left on a node whose owner is back (D-47)
     battery_handoff_s: float = Field(15, ge=0, le=20)  # a node leaving for battery keeps serving this long at most

@@ -1,4 +1,5 @@
 """Proposed defaults from spec v0.3. Every value here is a baseline to be revised in the decision log."""
+import math
 import os
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -61,6 +62,10 @@ class Settings:
     stall_factor: float = 5.0
     probe_timeout_s: float = 0.5
     probe_tries: int = 2
+    # A split with nothing to take over (D-51): its silent node gets this share of the time the model took to load,
+    # at most `split_wait_s`, to answer again before the model is loaded again without it. 0: none.
+    split_wait_s: float = 45
+    split_wait_share: float = 0.1
     battery_handoff_s: float = 15
     fleet_min_copies: int = 1             # copies of each model in use; fleet windows may raise it (D-43)
     # Scheduled benchmark canaries (S8.6): how often (0: never), how long to wait for an idle deployment, and
@@ -114,6 +119,12 @@ class Settings:
     # Device liveness (spec 9.4)
     heartbeat_interval_s: float = 5
     heartbeat_unassign_s: float = 15
+
+    @property
+    def lease_s(self) -> int:
+        """How long an agent keeps its worker without hearing from the coordinator: longer than a split waits for
+        a silent node (D-51), or the node would drop the layers it is being waited for."""
+        return max(30, math.ceil(self.split_wait_s) + 15)
     # Partition prefetch (FR 30): devices fetch their ranges from the model's origin URL, or from this
     # coordinator ("coordinator"), which suits a LAN or a test.
     # Where model files live when the runtime has no model directory of its own (replicas, S7.1).
@@ -183,6 +194,8 @@ class Settings:
                       "fleet_min_copies": site.fleet.min_copies,
                       "stall_after_s": site.recovery.stall_after_s, "stall_factor": site.recovery.stall_factor,
                       "probe_timeout_s": site.recovery.probe_timeout_s, "probe_tries": site.recovery.probe_tries,
+                      "split_wait_s": site.recovery.split_wait_s,
+                      "split_wait_share": site.recovery.split_wait_share,
                       "recovery_wait_s": site.recovery.wait_s, "yield_finish_s": site.recovery.yield_finish_s,
                       "max_context_tokens": q.max_context_tokens, "max_output_tokens": q.max_output_tokens,
                       "default_output_tokens": q.default_output_tokens,

@@ -124,10 +124,15 @@ table.
     first word is hidden reasoning.
   - *Follow-ups on pasted notes, before and after D-50:* the first one read 577 tokens in 41.8 s before (with the
     MacBook in the split), and 91 tokens in 7.1 s after (without it), reusing 515; the second read 79 and reused 607.
-- **One missed probe cost 13 minutes (2026-12-21, not fixed):** the MacBook did not answer one 1.5 s probe and was
-  reporting again within 24 s, but the split had been dropped and gpt-oss-120b loaded again without it. A silent node
-  should get more tries when a reload costs far more than the wait; this touches D-43. Without the MacBook's two layers
-  the same model ran at 0.29 s a token rather than 0.42.
+- **One missed probe cost 13 minutes (2026-12-21, fixed by D-51):** the reply had been quiet for 10 s while the model
+  read the conversation, so its nodes were probed; the MacBook (its log shows a 9 s gap) missed one 1.5 s probe, and
+  gpt-oss-120b loaded again without it. A split with nothing beside it now waits up to 45 s for a silent node. Without
+  the MacBook's two layers the same model ran at 0.29 s a token rather than 0.42.
+- **Why that reload took 13 minutes, not 4 (2026-12-21, not fixed):** 7 of them passed before anything was loaded:
+  llama-server reads the whole 63 GB model file into memory first (`MAP_POPULATE`), and another project on the Linux
+  server had just loaded its own 122B model, pushing ours out of the file cache, so it came from a disk both share
+  (about 400 MB/s). Then the server's own worker read 35 GB of its weight cache from the same disk, when the same bytes
+  were in memory in llama-server. Starting that worker without its cache (`-c`) would save about 35 GB of reading.
 - **Found while loading gpt-oss-120b, not fixed yet:** raising a node's memory cap does not reach a worker that is
   already running (its operating-system limit is set when it starts), so the load was refused; pausing and resuming
   the node restarted the worker with the new limit, but with one thread, as the thread count is also read at start.
@@ -136,6 +141,7 @@ table.
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
+| D-51 | **A split with no other copy of its model waits for a silent node: a tenth of the time the model took to load, at most 45 s.** A heartbeat or a piece of the reply also counts as an answer. A standby, another copy or a replica still means moving at once (D-43). The stage connections and the agent's lease (now 60 s) last longer than the wait. Site settings `recovery.split_wait_s` and `split_wait_share`. | Colin asked to fix the 13-minute reload of 2026-12-21: one missed 1.5 s probe during a 9 s hiccup dropped gpt-oss-120b, whose reload took 13 minutes. D-43 chose 2 to 3 s detection for copies that can take over at once; a split with nothing beside it gains nothing from that speed. A node really gone now costs up to 45 s more before the reload starts. | Built; Michael: pending |
 | D-50 | **A reply reuses what the model already read of the same conversation.** On for every chat; the health checks (canaries) always start fresh, because they compare text and speed from run to run. llama-server keeps finished conversations in up to 8 GB of the coordinator machine's memory, outside the node's cap, as it already did. | Reading is about 11 tokens a second on gpt-oss-120b, so each follow-up waited for the whole history (the idea is from arXiv 2612.29160, "log-structured context"). A reply that reuses a conversation can differ slightly in wording from one that does not. The kept text goes when the model is unloaded or newer chats push it out, not when a chat is deleted: to settle before real students use it. | Done, tested; Michael: pending |
 | D-48 | **The proof-of-concept installer is one per-user program, not an MSI with a service.** It needs no administrator and opens no port; a hidden runner keeps the agent going while the owner is signed in, and starting at sign-in is a tick box, off by default. An administrator's setup code (several machines, days, revocable) is added to the end of the file. Signing, the MSI, the service and updates stay in Sprint 10. | Colin asked for a simple one-click install for the 8 EliteBooks. Per user, the agent sees the owner's keyboard and lock state, which a service cannot without the helper in docs/design/agent-service.md. | Proposed (2026-12-10) |
 | D-47 | **Long answers: a request may wait 12 hours and run for 12; a reply may have 16,384 tokens, 8192 when it does not say; the context is 32,768.** A reply being moved waits up to 30 minutes for a reload, and may be moved 9 times. All are site settings (`queue`, `recovery`). Replies with nowhere to go leave a returning owner's machine after 5 minutes. | D-45: answers may take minutes to 24 hours. The old limits (512 tokens, 5 minutes of work, 20 s of recovery) ended them first. The last rule keeps the old bound on how long an owner waits, which the 5-minute limit used to give. | Proposed (2026-12-10) |

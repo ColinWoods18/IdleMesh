@@ -42,3 +42,4 @@ recovery:                           # D-43: as on campus (config/example.site.ya
   stall_after_s: 1.5
   probe_timeout_s: 0.5
   probe_tries: 2
+  split_wait_share: 1.0             # D-51: a split here loads in seconds, so wait as long as a load took (45 s at most)

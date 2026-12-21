@@ -5,6 +5,8 @@ Starts a reply, waits for `--after` tokens, then takes the node serving it away 
   freeze   docker pause: the machine hangs. Its kernel still answers TCP, so connections look alive.
   cut      a power cut: its link drops every packet (netem loss 100%), then it freezes. Nothing answers.
   kill     docker kill: the container and its network vanish.
+  blip     its link drops every packet for --blip-s seconds, then works again; the machine stays up. A split with no
+           other copy should wait it out (D-51): the reply finishes where it was, with no `recovered` event.
   slow     its link gets 500 ms of delay each way, and it stays up. The check that a slow node is not called lost:
            the reply must finish there with no `recovered` event.
 
@@ -42,8 +44,10 @@ def take_down(fleet: dict, node: str, mode: str) -> None:
     if mode == "slow":
         sim.compose("exec", "-T", node, "sim-link", SLOW, SLOW)  # both directions: a 1 s round trip
         return
-    if mode == "cut":
+    if mode in ("cut", "blip"):
         sim.compose("exec", "-T", node, "sim-link", "loss 100%")
+    if mode == "blip":
+        return
     sim.compose("kill" if mode == "kill" else "pause", node)
 
 
@@ -51,9 +55,9 @@ def bring_back(fleet: dict, node: str, mode: str) -> None:
     if mode == "kill":
         sim.compose("start", node, check=False)
         return
-    if mode != "slow":
+    if mode not in ("slow", "blip"):
         sim.compose("unpause", node, check=False)
-    if mode in ("cut", "slow"):
+    if mode in ("cut", "slow", "blip"):
         line = next(n for n in sim.all_nodes(fleet) if n["name"] == node).get("netem", "")
         sim.compose("exec", "-T", node, "sim-link", line or "off", check=False)
 
@@ -88,7 +92,8 @@ def head_processes() -> list[str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--mode", choices=["freeze", "cut", "kill", "slow"], default="cut")
+    ap.add_argument("--mode", choices=["freeze", "cut", "kill", "slow", "blip"], default="cut")
+    ap.add_argument("--blip-s", type=float, default=8, help="with --mode blip: how long the link is down")
     ap.add_argument("--after", type=int, default=15, help="tokens streamed before the node goes")
     ap.add_argument("--max-tokens", type=int, default=160)
     ap.add_argument("--node", help="which node to take (default: a remote node serving the reply)")
@@ -131,6 +136,10 @@ def main() -> None:
             gone["t_start"] = round(time.perf_counter() - t0, 3)
             take_down(fleet, node, a.mode)
             gone["t"] = round(time.perf_counter() - t0, 3)
+            if a.mode == "blip":
+                time.sleep(max(0.0, a.blip_s - (gone["t"] - gone["t_start"])))
+                bring_back(fleet, node, a.mode)
+                gone["back"] = round(time.perf_counter() - t0, 3)
         gone["thread"] = threading.Thread(target=act)
         gone["thread"].start()
 

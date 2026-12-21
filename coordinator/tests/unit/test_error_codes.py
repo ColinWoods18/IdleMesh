@@ -13,7 +13,8 @@ SOURCE = ROOT / "coordinator" / "idlemesh_coord"
 NOT_CODES = {"POST", "PATCH", "DELETE", "PUT", "GET", "UNSAFE", "GGUF", "COMMIT", "ROLLBACK", "TERMINAL",
              "MTL0",  # llama.cpp device name
              "TEXT", "REAL", "NULL", "INTEGER",  # SQL column types and placeholders
-             "TCP_KEEPIDLE", "TCP_KEEPALIVE", "TCP_KEEPINTVL", "TCP_KEEPCNT"}  # socket options looked up by name
+             "TCP_KEEPIDLE", "TCP_KEEPALIVE", "TCP_KEEPINTVL", "TCP_KEEPCNT",
+             "TCP_USER_TIMEOUT"}  # socket options looked up by name
 LITERAL = re.compile(r"""["']([A-Z][A-Z0-9_]{2,})["']""")
 
 

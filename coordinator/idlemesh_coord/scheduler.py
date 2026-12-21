@@ -86,6 +86,7 @@ class Served:
     yielding: float | None = None   # since when a node of it yields to its owner (S8.2): no new work
     yield_level: float = 1.0
     suspect: bool = False           # a silent reply's nodes are being probed (D-43): no new work meanwhile
+    last_piece: float = 0           # perf_counter of the last piece of any reply: every node worked just then
     gaps: deque = field(default_factory=lambda: deque(maxlen=64))  # recent seconds between tokens (D-43)
 
     def stall_limit(self, floor_s: float, factor: float) -> float:
@@ -185,6 +186,7 @@ class Scheduler:
         # Checks a silent deployment's nodes (D-43): `await watchdog(group_id, served, silent_s)` is True when
         # they all answer; when one does not, it takes the deployment out of service itself (its requests move).
         self.watchdog = None
+        self._checks: set[asyncio.Task] = set()  # checks under way, kept so they are not collected
 
     # --- lifecycle --------------------------------------------------------------------------
     def start(self) -> None:
@@ -589,7 +591,7 @@ class Scheduler:
                         ended = True
                         break
                     nxt = None
-                    t = time.perf_counter()
+                    t = served.last_piece = time.perf_counter()
                     if not first:
                         served.gaps.append(t - last)
                     first, last = False, t
@@ -616,7 +618,10 @@ class Scheduler:
                     continue
                 if cancelled in done:
                     raise Cancelled()
-                await self._silent(g, served, time.perf_counter() - last)
+                # On its own: a check may wait for a node to answer again (D-51), and the reply may resume meanwhile.
+                check = asyncio.ensure_future(self._silent(g, served, time.perf_counter() - last))
+                self._checks.add(check)
+                check.add_done_callback(self._checks.discard)
         finally:
             cancelled.cancel()
             if nxt is not None and not nxt.done():

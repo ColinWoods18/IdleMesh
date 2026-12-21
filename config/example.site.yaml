@@ -102,6 +102,8 @@ recovery:                           # D-43: a node gone without a word (docs/des
   stall_factor: 5.0
   probe_timeout_s: 0.5              # the coordinator probes the node through its tunnel, and a node that does not
   probe_tries: 2                    # answer is lost at once (about 2 to 3 s in all)
+  split_wait_s: 45                  # D-51: a split with no other copy waits for a silent node to answer again: this long
+  split_wait_share: 0.1             # at most, and at most this share of the time the model took to load
   wait_s: 1800                      # how long a moved reply waits for another copy, or for a reload (D-47)
   yield_finish_s: 300               # replies with nowhere to go run on a node whose owner is back this long at most
   battery_handoff_s: 15             # a laptop leaving for battery keeps serving at most this long (0 to 20)

@@ -90,6 +90,10 @@ def is_right(answer: str, want: float | None) -> bool | None:
     lines = [ln for ln in answer.splitlines() if "final answer" in ln.lower()]
     text = answer[answer.lower().rfind("final answer"):] if lines else answer
     text = text.replace("\u2212", "-").replace(",", "")
+    # LaTeX fractions, \frac12 or \frac{1}{2}, and plain ones, as decimals.
+    text = re.sub(r"\\[dt]?frac\s*(?:\{(\d+)\}\s*\{(\d+)\}|(\d)\s*(\d))",
+                  lambda m: f"{m[1] or m[3]}/{m[2] or m[4]}", text)
+    text = re.sub(r"(\d+)/([1-9]\d*)", lambda m: str(int(m[1]) / int(m[2])), text)
     return any(abs(float(n) - want) <= 1e-4 for n in re.findall(r"-?\d+(?:\.\d+)?", text))
 
 

@@ -118,6 +118,16 @@ table.
 - **A homework benchmark (2026-12-21):** `scripts/homework_bench.py` asks questions from arithmetic to a graduate
   problem set, and a chat with follow-ups, and records what a student sees: time to the first word, total time, hidden
   and visible tokens, and whether the final answer is right.
+  - *gpt-oss-120b on the Linux server and three EliteBooks (2026-12-21), one run each, nobody else asking:* all seven
+    final answers right; 18 s for arithmetic, 4.8 to 5.9 minutes for calculus, 9.4 for differential equations, 12.2 for
+    a real analysis proof, 14.4 for a graduate problem set. A steady 3.5 tokens a second; most of the wait for the
+    first word is hidden reasoning.
+  - *Follow-ups on pasted notes, before and after D-50:* the first one read 577 tokens in 41.8 s before (with the
+    MacBook in the split), and 91 tokens in 7.1 s after (without it), reusing 515; the second read 79 and reused 607.
+- **One missed probe cost 13 minutes (2026-12-21, not fixed):** the MacBook did not answer one 1.5 s probe and was
+  reporting again within 24 s, but the split had been dropped and gpt-oss-120b loaded again without it. A silent node
+  should get more tries when a reload costs far more than the wait; this touches D-43. Without the MacBook's two layers
+  the same model ran at 0.29 s a token rather than 0.42.
 - **Found while loading gpt-oss-120b, not fixed yet:** raising a node's memory cap does not reach a worker that is
   already running (its operating-system limit is set when it starts), so the load was refused; pausing and resuming
   the node restarted the worker with the new limit, but with one thread, as the thread count is also read at start.

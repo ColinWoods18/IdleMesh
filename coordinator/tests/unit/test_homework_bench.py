@@ -17,6 +17,10 @@ spec.loader.exec_module(bench)
     ("Final answer: $y(\\pi)=1-\\frac{\\pi}{4}\\approx 0.2146$", 1 - math.pi / 4, True),
     ("We get 0.5 at first.\nFinal answer: 0.25", 0.5, False),  # only the final answer counts
     ("Final answer: \u22123", -3, True),  # a printed minus sign
+    ("**Final answer:** \\(\\displaystyle\\frac12\\).", 0.5, True),
+    ("Final answer: $\\dfrac{3}{4}$", 0.75, True),
+    ("Final answer: 1/2", 0.5, True),
+    ("Final answer: 1/2", 2, False),
     ("", 128, False),
     ("anything", None, None),
 ])

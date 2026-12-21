@@ -1,0 +1,544 @@
+{
+  "benchmark": "homework-after",
+  "utc": "20261221T212318Z",
+  "deployment": {
+    "deployment_id": "dep_d07e4fc9203a5da0",
+    "model": "gpt-oss-120b",
+    "state": "ready",
+    "explanation": {
+      "pipeline_version": "placement-pipeline/2",
+      "model": {
+        "name": "gpt-oss-120b",
+        "revision": "local:gpt-oss-120b-MXFP4.gguf@582bd40f6886",
+        "class": "moe",
+        "layers": 36,
+        "weights_bytes": 62143653888,
+        "max_context_tokens": 32768,
+        "synthetic": false
+      },
+      "policy": {
+        "backend_digest": "llama.cpp-v0.9.0",
+        "headroom_fraction": 0.1,
+        "whole_model": false,
+        "active_sequences": 1,
+        "require_all": true,
+        "local_device": "Linux server",
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "weights": {
+          "bandwidth": 0.35,
+          "latency": 0.25,
+          "availability": 0.2,
+          "power": 0.1,
+          "stability": 0.1
+        }
+      },
+      "filtered_out": [
+        {
+          "device_id": "dev_65c507758a049f63",
+          "name": "MacBook Pro",
+          "filter": "ready",
+          "reason": "inference worker stopped: contribution paused or lease not valid"
+        },
+        {
+          "device_id": "dev_104e0cd9c84dfd63",
+          "name": "Windows PC",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_9f124ef8229b4e06",
+          "name": "dfcs-hs-capstone",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_c9da92bed971a7b7",
+          "name": "advancedgpt-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_b0ff12c82e971e05",
+          "name": "falcon1-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_e30810ad8d48d0b8",
+          "name": "FALCON4",
+          "filter": "ready",
+          "reason": "inference worker stopped: contribution paused or lease not valid"
+        },
+        {
+          "device_id": "dev_b8ceb4ba39a50755",
+          "name": "falcon3-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        }
+      ],
+      "scores": [
+        {
+          "device_id": "dev_ea3e667246fd24d4",
+          "total": 0.9896,
+          "components": {
+            "bandwidth": 1.0,
+            "latency": 0.982,
+            "availability": 0.9703,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 64.3,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_e2620d70af4162e3",
+          "total": 0.8445,
+          "components": {
+            "bandwidth": 0.633,
+            "latency": 0.9154,
+            "availability": 0.9703,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 40.7,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_9f3e911816ed5046",
+          "total": 0.8419,
+          "components": {
+            "bandwidth": 0.6314,
+            "latency": 0.9074,
+            "availability": 0.9703,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 40.6,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_a38dc1137cfac301",
+          "total": 0.8206,
+          "components": {
+            "bandwidth": 0.5537,
+            "latency": 0.9169,
+            "availability": 0.9879,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 35.6,
+            "availability_basis": "node"
+          }
+        }
+      ],
+      "single_device_fit": [],
+      "feasible": true,
+      "output_layer": {
+        "device_id": "dev_ea3e667246fd24d4",
+        "name": "Linux server",
+        "on_coordinator": true,
+        "reason": "the coordinator's own machine: the logits stay off the network"
+      },
+      "stages": [
+        {
+          "device_id": "dev_a38dc1137cfac301",
+          "name": "FALCON5",
+          "layers": [
+            0,
+            5
+          ],
+          "holds_output_head": false,
+          "endpoint": "dial:dev_a38dc1137cfac301",
+          "bandwidth_gbps": 35.6,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 8631063040,
+          "kv_bytes": 335544320,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 1600000000,
+          "budget_bytes": 16000000000,
+          "margin_bytes": 2295443482,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 35.6,
+          "availability": 0.9879,
+          "availability_basis": "node",
+          "est_compute_ms": 242.45,
+          "rtt_ms": 4.48,
+          "rtt_source": "tunnel",
+          "link_mbps": 347.0,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 31640,
+          "est_network_ms": 5.3,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:43819",
+          "planned_rtt_ms": 3.73,
+          "rtt_measurement": {
+            "mean_ms": 4.48,
+            "median_ms": 3.6,
+            "min_ms": 2.51,
+            "p90_ms": 9.78,
+            "p95_ms": 9.8,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_e2620d70af4162e3",
+          "name": "falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "layers": [
+            5,
+            10
+          ],
+          "holds_output_head": false,
+          "endpoint": "dial:dev_e2620d70af4162e3",
+          "bandwidth_gbps": 40.7,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 8631063040,
+          "kv_bytes": 335544320,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 1500000000,
+          "budget_bytes": 15000000000,
+          "margin_bytes": 1395443482,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 40.7,
+          "availability": 0.9703,
+          "availability_basis": "fleet",
+          "est_compute_ms": 212.07,
+          "rtt_ms": 3.23,
+          "rtt_source": "tunnel",
+          "link_mbps": 296.0,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 31640,
+          "est_network_ms": 4.15,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:39799",
+          "planned_rtt_ms": 3.69,
+          "rtt_measurement": {
+            "mean_ms": 3.23,
+            "median_ms": 2.94,
+            "min_ms": 1.94,
+            "p90_ms": 3.74,
+            "p95_ms": 8.04,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_9f3e911816ed5046",
+          "name": "falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "layers": [
+            10,
+            15
+          ],
+          "holds_output_head": false,
+          "endpoint": "dial:dev_9f3e911816ed5046",
+          "bandwidth_gbps": 40.6,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 8631063040,
+          "kv_bytes": 335544320,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 1500000000,
+          "budget_bytes": 15000000000,
+          "margin_bytes": 1395443482,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 40.6,
+          "availability": 0.9703,
+          "availability_basis": "fleet",
+          "est_compute_ms": 212.59,
+          "rtt_ms": 2.98,
+          "rtt_source": "tunnel",
+          "link_mbps": 201.5,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 31640,
+          "est_network_ms": 4.3,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:41411",
+          "planned_rtt_ms": 3.77,
+          "rtt_measurement": {
+            "mean_ms": 2.98,
+            "median_ms": 2.82,
+            "min_ms": 1.97,
+            "p90_ms": 3.9,
+            "p95_ms": 5.09,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_ea3e667246fd24d4",
+          "name": "Linux server",
+          "layers": [
+            15,
+            36
+          ],
+          "holds_output_head": true,
+          "endpoint": "127.0.0.1:50052",
+          "bandwidth_gbps": 64.3,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 36865794048,
+          "kv_bytes": 1409286144,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 4800000000,
+          "budget_bytes": 48000000000,
+          "margin_bytes": 1786970650,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 64.3,
+          "availability": 0.9703,
+          "availability_basis": "fleet",
+          "est_compute_ms": 573.34,
+          "rtt_ms": 0.9,
+          "rtt_source": "heartbeat",
+          "link_mbps": null,
+          "link_source": null,
+          "traffic_bytes_per_token": 835992,
+          "est_network_ms": 0.0
+        }
+      ],
+      "reservation_bytes": {
+        "dev_a38dc1137cfac301": 335544320,
+        "dev_e2620d70af4162e3": 335544320,
+        "dev_9f3e911816ed5046": 335544320,
+        "dev_ea3e667246fd24d4": 1409286144
+      },
+      "latency_budget": {
+        "compute_ms": 1240.45,
+        "network_ms": 13.75,
+        "backend_overhead_ms": 5.06,
+        "remote_stages": 3,
+        "per_token_ms": 1259.26,
+        "tokens_per_s": 0.79,
+        "dominant_stage": "dev_ea3e667246fd24d4",
+        "rtt_source": "tunnel",
+        "links_unmeasured": [],
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      },
+      "capacity_basis": "exceeds every eligible device budget (owner-budget capacity, Test C)",
+      "route": "split",
+      "route_reason": "split requested",
+      "standby": false,
+      "request": {
+        "model": "gpt-oss-120b",
+        "require_all": true,
+        "prefetch": true,
+        "route": "split",
+        "replicas": 1,
+        "slots": 1,
+        "replace": true,
+        "standby": false,
+        "autoscale": false
+      },
+      "model_file": {
+        "file": "gpt-oss-120b-MXFP4.gguf",
+        "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+      },
+      "planned_latency_budget": {
+        "compute_ms": 1240.45,
+        "network_ms": 14.25,
+        "backend_overhead_ms": 5.06,
+        "remote_stages": 3,
+        "per_token_ms": 1259.76,
+        "tokens_per_s": 0.79,
+        "dominant_stage": "dev_ea3e667246fd24d4",
+        "rtt_source": "tunnel",
+        "links_unmeasured": [],
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      }
+    },
+    "deployments": [
+      {
+        "deployment_id": "dep_d07e4fc9203a5da0",
+        "model": "gpt-oss-120b",
+        "state": "ready",
+        "route": "split",
+        "nodes": [
+          "dev_a38dc1137cfac301",
+          "dev_e2620d70af4162e3",
+          "dev_9f3e911816ed5046",
+          "dev_ea3e667246fd24d4"
+        ],
+        "slots": 1
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request_id": "req_c4e3c74b5891451c",
+      "branch": "br_a5a42c2a8dc5a912",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 55.2,
+      "answer": "Pointwise convergence means each point\u202fx\u202fgets its own \u201clarge\u2011enough\u201d index\u202fN(x)\u202fso that\u202f|f\u2099(x)\u2013f(x)|<\u03b5, whereas uniform convergence requires a single index\u202fN\u202fthat works simultaneously for all\u202fx\u202fin the domain.",
+      "event": {
+        "ts": "2026-12-21T21:24:10+00:00",
+        "request_id": "req_c4e3c74b5891451c",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.6,
+        "ttft_ms": 36324.3,
+        "duration_ms": 53961.2,
+        "prompt_tokens": 420,
+        "completion_tokens": 60,
+        "tokens_per_s": 3.4,
+        "predicted_ms_per_token": 1259.26,
+        "actual_ms_per_token": 294.09,
+        "attempt": 1,
+        "timings": {
+          "prompt_n": 514,
+          "prompt_ms": 30028.817,
+          "predicted_n": 87,
+          "predicted_ms": 23915.954,
+          "predicted_per_token_ms": 278.09248837209304,
+          "cache_n": 0
+        }
+      },
+      "question": "notes",
+      "set": "chat",
+      "level": "follow-up questions on pasted notes",
+      "turn": 1,
+      "repeat": 1,
+      "right": null,
+      "figures": {
+        "first_word_s": 36.3,
+        "total_s": 55.2,
+        "read_tokens": 514,
+        "reused_tokens": 0,
+        "read_s": 30.0,
+        "hidden_tokens": 27,
+        "shown_tokens": 60,
+        "tokens_per_s": 3.6
+      }
+    },
+    {
+      "request_id": "req_e4d1200ff329079b",
+      "branch": "br_a5a42c2a8dc5a912",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 38.4,
+      "answer": "Because the supremum of |x\u207f\u202f\u2212\u202ff(x)| over [0,1] stays equal to 1 (attained near x=1) for every n, so the errors cannot be made arbitrarily small with a single N.",
+      "event": {
+        "ts": "2026-12-21T21:24:49+00:00",
+        "request_id": "req_e4d1200ff329079b",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.4,
+        "ttft_ms": 23323.7,
+        "duration_ms": 38226.8,
+        "prompt_tokens": 500,
+        "completion_tokens": 51,
+        "tokens_per_s": 3.43,
+        "predicted_ms_per_token": 1259.26,
+        "actual_ms_per_token": 291.96,
+        "attempt": 1,
+        "timings": {
+          "prompt_n": 91,
+          "prompt_ms": 7072.283,
+          "predicted_n": 109,
+          "predicted_ms": 31136.891,
+          "predicted_per_token_ms": 288.3045462962963,
+          "cache_n": 515
+        }
+      },
+      "question": "notes",
+      "set": "chat",
+      "level": "follow-up questions on pasted notes",
+      "turn": 2,
+      "repeat": 1,
+      "right": null,
+      "figures": {
+        "first_word_s": 23.3,
+        "total_s": 38.4,
+        "read_tokens": 91,
+        "reused_tokens": 515,
+        "read_s": 7.1,
+        "hidden_tokens": 58,
+        "shown_tokens": 51,
+        "tokens_per_s": 3.47
+      }
+    },
+    {
+      "request_id": "req_22e244767914beea",
+      "branch": "br_a5a42c2a8dc5a912",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 45.3,
+      "answer": "You would apply the **Weierstrass M\u2011test**, which gives a simple sufficient condition for a series of functions to converge uniformly (and absolutely) by bounding each term with a summable sequence\u202f\\(M_n\\).",
+      "event": {
+        "ts": "2026-12-21T21:25:35+00:00",
+        "request_id": "req_22e244767914beea",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.3,
+        "ttft_ms": 32383.7,
+        "duration_ms": 45084.7,
+        "prompt_tokens": 572,
+        "completion_tokens": 46,
+        "tokens_per_s": 3.63,
+        "predicted_ms_per_token": 1259.26,
+        "actual_ms_per_token": 275.4,
+        "attempt": 1,
+        "timings": {
+          "prompt_n": 79,
+          "prompt_ms": 7113.085,
+          "predicted_n": 138,
+          "predicted_ms": 37951.751,
+          "predicted_per_token_ms": 277.02008029197077,
+          "cache_n": 607
+        }
+      },
+      "question": "notes",
+      "set": "chat",
+      "level": "follow-up questions on pasted notes",
+      "turn": 3,
+      "repeat": 1,
+      "right": null,
+      "figures": {
+        "first_word_s": 32.4,
+        "total_s": 45.3,
+        "read_tokens": 79,
+        "reused_tokens": 607,
+        "read_s": 7.1,
+        "hidden_tokens": 92,
+        "shown_tokens": 46,
+        "tokens_per_s": 3.61
+      }
+    }
+  ]
+}

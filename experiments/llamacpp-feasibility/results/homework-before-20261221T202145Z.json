@@ -1,0 +1,692 @@
+{
+  "benchmark": "homework-before",
+  "utc": "20261221T202145Z",
+  "deployment": {
+    "deployment_id": "dep_72f2d91b7b62dbb6",
+    "model": "gpt-oss-120b",
+    "state": "ready",
+    "explanation": {
+      "pipeline_version": "placement-pipeline/2",
+      "model": {
+        "name": "gpt-oss-120b",
+        "revision": "local:gpt-oss-120b-MXFP4.gguf@582bd40f6886",
+        "class": "moe",
+        "layers": 36,
+        "weights_bytes": 62143653888,
+        "max_context_tokens": 32768,
+        "synthetic": false
+      },
+      "policy": {
+        "backend_digest": "llama.cpp-v0.9.0",
+        "headroom_fraction": 0.1,
+        "whole_model": false,
+        "active_sequences": 1,
+        "require_all": true,
+        "local_device": "Linux server",
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "weights": {
+          "bandwidth": 0.35,
+          "latency": 0.25,
+          "availability": 0.2,
+          "power": 0.1,
+          "stability": 0.1
+        }
+      },
+      "filtered_out": [
+        {
+          "device_id": "dev_65c507758a049f63",
+          "name": "MacBook Pro",
+          "filter": "ready",
+          "reason": "device did not answer a probe (D-43); waiting for its next heartbeat"
+        },
+        {
+          "device_id": "dev_104e0cd9c84dfd63",
+          "name": "Windows PC",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_9f124ef8229b4e06",
+          "name": "dfcs-hs-capstone",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_c9da92bed971a7b7",
+          "name": "advancedgpt-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_b0ff12c82e971e05",
+          "name": "falcon1-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        },
+        {
+          "device_id": "dev_e30810ad8d48d0b8",
+          "name": "FALCON4",
+          "filter": "ready",
+          "reason": "inference worker stopped: contribution paused or lease not valid"
+        },
+        {
+          "device_id": "dev_b8ceb4ba39a50755",
+          "name": "falcon3-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "filter": "ready",
+          "reason": "device not ready (no valid heartbeat)"
+        }
+      ],
+      "scores": [
+        {
+          "device_id": "dev_ea3e667246fd24d4",
+          "total": 0.989,
+          "components": {
+            "bandwidth": 1.0,
+            "latency": 0.98,
+            "availability": 0.9698,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 64.3,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_9f3e911816ed5046",
+          "total": 0.8309,
+          "components": {
+            "bandwidth": 0.6314,
+            "latency": 0.8638,
+            "availability": 0.9698,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 40.6,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_e2620d70af4162e3",
+          "total": 0.8303,
+          "components": {
+            "bandwidth": 0.633,
+            "latency": 0.8591,
+            "availability": 0.9698,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 40.7,
+            "availability_basis": "fleet"
+          }
+        },
+        {
+          "device_id": "dev_a38dc1137cfac301",
+          "total": 0.8128,
+          "components": {
+            "bandwidth": 0.5537,
+            "latency": 0.8859,
+            "availability": 0.9876,
+            "power": 1.0,
+            "stability": 1.0
+          },
+          "inputs": {
+            "contribution_level": 1.0,
+            "contribution_reason": "idle_ramp",
+            "effective_bandwidth_gbps": 35.6,
+            "availability_basis": "node"
+          }
+        }
+      ],
+      "single_device_fit": [],
+      "feasible": true,
+      "output_layer": {
+        "device_id": "dev_ea3e667246fd24d4",
+        "name": "Linux server",
+        "on_coordinator": true,
+        "reason": "the coordinator's own machine: the logits stay off the network"
+      },
+      "stages": [
+        {
+          "device_id": "dev_a38dc1137cfac301",
+          "name": "FALCON5",
+          "layers": [
+            0,
+            5
+          ],
+          "holds_output_head": false,
+          "endpoint": "dial:dev_a38dc1137cfac301",
+          "bandwidth_gbps": 35.6,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 8631063040,
+          "kv_bytes": 335544320,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 1600000000,
+          "budget_bytes": 16000000000,
+          "margin_bytes": 2295443482,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 35.6,
+          "availability": 0.9876,
+          "availability_basis": "node",
+          "est_compute_ms": 242.45,
+          "rtt_ms": 4.19,
+          "rtt_source": "tunnel",
+          "link_mbps": 347.0,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 31640,
+          "est_network_ms": 5.0,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:32785",
+          "planned_rtt_ms": 5.6,
+          "rtt_measurement": {
+            "mean_ms": 4.19,
+            "median_ms": 3.68,
+            "min_ms": 2.23,
+            "p90_ms": 5.6,
+            "p95_ms": 10.03,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_e2620d70af4162e3",
+          "name": "falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "layers": [
+            5,
+            10
+          ],
+          "holds_output_head": false,
+          "endpoint": "dial:dev_e2620d70af4162e3",
+          "bandwidth_gbps": 40.7,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 8631063040,
+          "kv_bytes": 335544320,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 1500000000,
+          "budget_bytes": 15000000000,
+          "margin_bytes": 1395443482,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 40.7,
+          "availability": 0.9698,
+          "availability_basis": "fleet",
+          "est_compute_ms": 212.07,
+          "rtt_ms": 3.92,
+          "rtt_source": "tunnel",
+          "link_mbps": 296.0,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 31640,
+          "est_network_ms": 4.85,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:44351",
+          "planned_rtt_ms": 7.2,
+          "rtt_measurement": {
+            "mean_ms": 3.92,
+            "median_ms": 3.7,
+            "min_ms": 2.49,
+            "p90_ms": 6.14,
+            "p95_ms": 6.69,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_9f3e911816ed5046",
+          "name": "falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A",
+          "layers": [
+            10,
+            15
+          ],
+          "holds_output_head": false,
+          "endpoint": "dial:dev_9f3e911816ed5046",
+          "bandwidth_gbps": 40.6,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 8631063040,
+          "kv_bytes": 335544320,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 1500000000,
+          "budget_bytes": 15000000000,
+          "margin_bytes": 1395443482,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 40.6,
+          "availability": 0.9698,
+          "availability_basis": "fleet",
+          "est_compute_ms": 212.59,
+          "rtt_ms": 3.8,
+          "rtt_source": "tunnel",
+          "link_mbps": 201.5,
+          "link_source": "tunnel_test",
+          "traffic_bytes_per_token": 31640,
+          "est_network_ms": 5.13,
+          "transport": "mtls",
+          "rpc_endpoint": "127.0.0.1:46103",
+          "planned_rtt_ms": 6.5,
+          "rtt_measurement": {
+            "mean_ms": 3.8,
+            "median_ms": 2.92,
+            "min_ms": 2.19,
+            "p90_ms": 5.13,
+            "p95_ms": 13.38,
+            "samples": 16
+          }
+        },
+        {
+          "device_id": "dev_ea3e667246fd24d4",
+          "name": "Linux server",
+          "layers": [
+            15,
+            36
+          ],
+          "holds_output_head": true,
+          "endpoint": "127.0.0.1:50052",
+          "bandwidth_gbps": 64.3,
+          "bandwidth_source": "decode_probe",
+          "weights_bytes": 36865794048,
+          "kv_bytes": 1409286144,
+          "runtime_bytes": 3137949158,
+          "headroom_bytes": 4800000000,
+          "budget_bytes": 48000000000,
+          "margin_bytes": 1786970650,
+          "contribution_level": 1.0,
+          "effective_bandwidth_gbps": 64.3,
+          "availability": 0.9698,
+          "availability_basis": "fleet",
+          "est_compute_ms": 573.34,
+          "rtt_ms": 1.0,
+          "rtt_source": "heartbeat",
+          "link_mbps": null,
+          "link_source": null,
+          "traffic_bytes_per_token": 835992,
+          "est_network_ms": 0.0
+        }
+      ],
+      "reservation_bytes": {
+        "dev_a38dc1137cfac301": 335544320,
+        "dev_e2620d70af4162e3": 335544320,
+        "dev_9f3e911816ed5046": 335544320,
+        "dev_ea3e667246fd24d4": 1409286144
+      },
+      "latency_budget": {
+        "compute_ms": 1240.45,
+        "network_ms": 14.98,
+        "backend_overhead_ms": 5.06,
+        "remote_stages": 3,
+        "per_token_ms": 1260.49,
+        "tokens_per_s": 0.79,
+        "dominant_stage": "dev_ea3e667246fd24d4",
+        "rtt_source": "tunnel",
+        "links_unmeasured": [],
+        "backend_cost": {
+          "name": "llama.cpp-v0.9.0-rpc",
+          "first_remote_ms": 3.58,
+          "extra_remote_ms": 0.74,
+          "round_trips_per_token": 1.02,
+          "bytes_per_token_per_remote": 620000.0,
+          "stage_overhead_bytes": 8600.0
+        },
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      },
+      "capacity_basis": "exceeds every eligible device budget (owner-budget capacity, Test C)",
+      "route": "split",
+      "route_reason": "reload: device dev_65c507758a049f63 did not answer a probe after 10.0 s of silence (probe 1509 ms)",
+      "standby": false,
+      "request": {
+        "model": "gpt-oss-120b",
+        "require_all": true,
+        "prefetch": true,
+        "route": "split",
+        "replicas": 1,
+        "slots": 1,
+        "replace": true,
+        "standby": false,
+        "autoscale": false
+      },
+      "model_file": {
+        "file": "gpt-oss-120b-MXFP4.gguf",
+        "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+      },
+      "planned_latency_budget": {
+        "compute_ms": 1240.45,
+        "network_ms": 22.53,
+        "backend_overhead_ms": 5.06,
+        "remote_stages": 3,
+        "per_token_ms": 1268.04,
+        "tokens_per_s": 0.79,
+        "dominant_stage": "dev_ea3e667246fd24d4",
+        "rtt_source": "heartbeat",
+        "links_unmeasured": [],
+        "basis": "weights/effective bandwidth + fitted backend overhead + round trips and per-token traffic per remote stage (hidden state, plus logits on the output stage: D-41); link bandwidth term omitted where unmeasured"
+      }
+    },
+    "deployments": [
+      {
+        "deployment_id": "dep_72f2d91b7b62dbb6",
+        "model": "gpt-oss-120b",
+        "state": "ready",
+        "route": "split",
+        "nodes": [
+          "dev_a38dc1137cfac301",
+          "dev_e2620d70af4162e3",
+          "dev_9f3e911816ed5046",
+          "dev_ea3e667246fd24d4"
+        ],
+        "slots": 1
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request_id": "req_2254595e7c9e4d80",
+      "branch": "br_86d15225b6624047",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 18.4,
+      "answer": "391",
+      "event": {
+        "ts": "2026-12-21T20:22:00+00:00",
+        "request_id": "req_2254595e7c9e4d80",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.7,
+        "ttft_ms": 17042.2,
+        "duration_ms": 17350.4,
+        "prompt_tokens": 18,
+        "completion_tokens": 1,
+        "tokens_per_s": null,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": null,
+        "attempt": 1
+      },
+      "question": "arith",
+      "set": "ladder",
+      "level": "arithmetic",
+      "turn": 1,
+      "repeat": 1,
+      "right": true,
+      "figures": {
+        "first_word_s": 17.0,
+        "total_s": 18.4,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 1,
+        "tokens_per_s": null
+      }
+    },
+    {
+      "request_id": "req_65aab43c0f278f79",
+      "branch": "br_79a46e7114b48cd8",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 142.5,
+      "answer": "**Step\u2011by\u2011step solution**\n\n1. **Write the quadratic in standard form**  \n   The equation is already in the form  \n   \\[\n   ax^{2}+bx+c=0\\qquad\\text{with }a=2,\\; b=-7,\\; c=3.\n   \\]\n\n2. **Compute the discriminant**  \n   \\[\n   \\Delta = b^{2}-4ac = (-7)^{2}-4(2)(3)=49-24=25.\n   \\]\n\n3. **Take the square root of the discriminant**  \n   \\[\n   \\sqrt{\\Delta}= \\sqrt{25}=5.\n   \\]\n\n4. **Apply the quadratic formula**  \n   \\[\n   x=\\frac{-b\\pm\\sqrt{\\Delta}}{2a}\n     =\\frac{-(-7)\\pm5}{2\\cdot2}\n     =\\frac{7\\pm5}{4}.\n   \\]\n\n5. **Find the two roots**  \n\n   - Using the \u201c+\u201d sign:  \n     \\[\n     x_{1}= \\frac{7+5}{4}= \\frac{12}{4}=3.\n     \\]\n\n   - Using the \u201c\u2013\u201d sign:  \n     \\[\n     x_{2}= \\frac{7-5}{4}= \\frac{2}{4}= \\frac12 =0.5.\n     \\]\n\n6. **Identify the larger root**  \n   Between \\(x_{1}=3\\) and \\(x_{2}=0.5\\), the larger value is \\(3\\).\n\n**Final answer:** 3.",
+      "event": {
+        "ts": "2026-12-21T20:24:23+00:00",
+        "request_id": "req_65aab43c0f278f79",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.3,
+        "ttft_ms": 40711.0,
+        "duration_ms": 142010.0,
+        "prompt_tokens": 46,
+        "completion_tokens": 340,
+        "tokens_per_s": 3.36,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": 297.7,
+        "attempt": 1
+      },
+      "question": "algebra",
+      "set": "ladder",
+      "level": "college algebra",
+      "turn": 1,
+      "repeat": 1,
+      "right": true,
+      "figures": {
+        "first_word_s": 40.7,
+        "total_s": 142.5,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 340,
+        "tokens_per_s": null
+      }
+    },
+    {
+      "request_id": "req_fc47aa0a828390f9",
+      "branch": "br_09c2ae5dc29acef6",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 288.0,
+      "answer": "**Step 1 \u2013 Understand the picture**  \nA 12\u202fin\u202f\u00d7\u202f12\u202fin square sheet. From each corner a smaller square of side\u2011length \\(x\\) inches is cut out. The four flaps are then folded upward to form an open\u2011top box.\n\n**Step 2 \u2013 Write the dimensions of the box**  \n* Height = \\(x\\) (the side you cut out).  \n* Length = \\(12-2x\\) (original length minus the two cut\u2011out pieces).  \n* Width  = \\(12-2x\\) (same for the other side).  \n\n**Step 3 \u2013 Express the volume as a function of \\(x\\)**  \n\\[\nV(x)=\\text{(height)}\\times\\text{(length)}\\times\\text{(width)}\n      =x\\,(12-2x)\\,(12-2x)\n      =x(12-2x)^2 .\n\\]\n\n**Step 4 \u2013 Expand the function (optional, but useful for differentiation)**  \n\\[\nV(x)=x\\bigl(144-48x+4x^{2}\\bigr)\n     =144x-48x^{2}+4x^{3}.\n\\]\n\n**Step 5 \u2013 Find the derivative** (this gives the rate of change of volume)  \n\\[\nV'(x)=\\frac{dV}{dx}=144-96x+12x^{2}.\n\\]\n\n**Step 6 \u2013 Set the derivative equal to zero to locate critical points**  \n\\[\n144-96x+12x^{2}=0\\quad\\Longrightarrow\\quad\n12x^{2}-96x+144=0.\n\\]\n\nDivide by 12:  \n\\[\nx^{2}-8x+12=0.\n\\]\n\nFactor:  \n\\[\n(x-2)(x-6)=0\\;\\Longrightarrow\\;x=2\\;\\text{or}\\;x=6.\n\\]\n\n**Step 7 \u2013 Determine the feasible interval for \\(x\\)**  \nBecause we cut squares from a 12\u2011in side, we need \\(0<x<6\\).  \n\\(x=6\\) makes the base disappear (volume\u202f=\u202f0), so it cannot give a maximum. The only interior critical point is \\(x=2\\).\n\n**Step 8 \u2013 Verify that the critical point gives a maximum**  \nSecond derivative:\n\\[\nV''(x)=\\frac{d^{2}V}{dx^{2}}=-96+24x.\n\\]\nAt \\(x=2\\): \\(V''(2)=-96+48=-48<0\\), indicating a local maximum. Since there is only one interior critical point, it is the absolute maximum on \\((0,6)\\).\n\n**Step 9 \u2013 Compute the maximum volume**  \n\\[\nV_{\\max}=V(2)=2\\,(12-2\\cdot2)^{2}=2\\,(12-4)^{2}=2\\,(8)^{2}=2\\cdot64=128\\text{ in}^{3}.\n\\]\n\n**Step 10 \u2013 State the answer**  \n\nFinal answer: **128 cubic inches**.",
+      "event": {
+        "ts": "2026-12-21T20:29:11+00:00",
+        "request_id": "req_fc47aa0a828390f9",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.8,
+        "ttft_ms": 95907.3,
+        "duration_ms": 287246.2,
+        "prompt_tokens": 66,
+        "completion_tokens": 668,
+        "tokens_per_s": 3.49,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": 286.39,
+        "attempt": 1
+      },
+      "question": "calc1",
+      "set": "ladder",
+      "level": "calculus I",
+      "turn": 1,
+      "repeat": 1,
+      "right": true,
+      "figures": {
+        "first_word_s": 95.9,
+        "total_s": 288.0,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 668,
+        "tokens_per_s": null
+      }
+    },
+    {
+      "request_id": "req_dbeb742bdbaae27b",
+      "branch": "br_391614d4ebfc976c",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 355.9,
+      "answer": "**Step 1 \u2013 Set up the integral**\n\n\\[\nI=\\int_{0}^{1} x^{2}e^{-x}\\,dx\n\\]\n\nBecause the factor \\(x^{2}\\) is a polynomial, we use **integration by parts** (twice if needed).\n\n---\n\n**Step 2 \u2013 First integration by parts**\n\nChoose  \n\n\\[\nu=x^{2}\\qquad\\Longrightarrow\\qquad du=2x\\,dx\n\\]\n\n\\[\ndv=e^{-x}\\,dx\\qquad\\Longrightarrow\\qquad v=-e^{-x}\n\\]\n\nThen  \n\n\\[\n\\int x^{2}e^{-x}\\,dx = uv-\\int v\\,du\n     =-x^{2}e^{-x}-\\int(-e^{-x})(2x)\\,dx\n     =-x^{2}e^{-x}+2\\int x e^{-x}\\,dx .\n\\]\n\n---\n\n**Step 3 \u2013 Second integration by parts** for \\(\\displaystyle\\int x e^{-x}\\,dx\\)\n\nTake  \n\n\\[\nu=x\\quad\\Longrightarrow\\quad du=dx,\n\\qquad\ndv=e^{-x}dx\\quad\\Longrightarrow\\quad v=-e^{-x}.\n\\]\n\nHence  \n\n\\[\n\\int x e^{-x}\\,dx = -x e^{-x}-\\int(-e^{-x})\\,dx\n                  = -x e^{-x}+ \\int e^{-x}\\,dx\n                  = -x e^{-x}-e^{-x}+C .\n\\]\n\n---\n\n**Step 4 \u2013 Assemble the antiderivative**\n\nInsert this result into the expression from Step\u202f2:\n\n\\[\n\\int x^{2}e^{-x}\\,dx =-x^{2}e^{-x}+2\\bigl[-x e^{-x}-e^{-x}\\bigr]+C\n                     =-e^{-x}\\bigl(x^{2}+2x+2\\bigr)+C .\n\\]\n\n(One can verify by differentiating that this is correct.)\n\n---\n\n**Step 5 \u2013 Apply the limits \\(0\\) and \\(1\\)**\n\n\\[\n\\begin{aligned}\nI &=\\Bigl[-e^{-x}\\bigl(x^{2}+2x+2\\bigr)\\Bigr]_{0}^{1}\\\\[4pt]\n  &=\\bigl[-e^{-1}(1^{2}+2\\cdot1+2)\\bigr]-\\bigl[-e^{0}(0^{2}+0+2)\\bigr]\\\\[4pt]\n  &=\\bigl[-e^{-1}(5)\\bigr]-\\bigl[-2\\bigr] \\\\\n  &= -\\frac{5}{e}+2.\n\\end{aligned}\n\\]\n\nThus the **exact value** of the integral is  \n\n\\[\n\\boxed{\\,2-\\dfrac{5}{e}\\,}.\n\\]\n\n---\n\n**Step 6 \u2013 Decimal approximation (four decimal places)**  \n\n\\[\ne \\approx 2.718281828 \\quad\\Longrightarrow\\quad \\frac{5}{e}\\approx 1.839397205,\n\\]\n\n\\[\n2-\\frac{5}{e}\\approx 2-1.839397205 = 0.160602795\\;\\;\\approx\\;0.1606 .\n\\]\n\n---\n\n**Final answer:**  \n\n\\[\n\\boxed{\\,2-\\dfrac{5}{e}\\;\\approx\\;0.1606\\,}\n\\]",
+      "event": {
+        "ts": "2026-12-21T20:35:07+00:00",
+        "request_id": "req_dbeb742bdbaae27b",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.4,
+        "ttft_ms": 154232.8,
+        "duration_ms": 355700.7,
+        "prompt_tokens": 64,
+        "completion_tokens": 731,
+        "tokens_per_s": 3.63,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": 275.56,
+        "attempt": 1
+      },
+      "question": "calc2",
+      "set": "ladder",
+      "level": "calculus II",
+      "turn": 1,
+      "repeat": 1,
+      "right": true,
+      "figures": {
+        "first_word_s": 154.2,
+        "total_s": 355.9,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 731,
+        "tokens_per_s": null
+      }
+    },
+    {
+      "request_id": "req_59a429875c7596ee",
+      "branch": "br_d715f2689922a40f",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 565.8,
+      "answer": "**Step\u202f1 \u2013 Write the differential equation**\n\n\\[\ny''+4y=\\sin(2x),\\qquad y(0)=1,\\; y'(0)=0 .\n\\]\n\n**Step\u202f2 \u2013 Solve the homogeneous equation**\n\n\\[\ny_h''+4y_h=0\\quad\\Longrightarrow\\quad r^2+4=0\\;\\Rightarrow\\; r=\\pm 2i .\n\\]\n\n\\[\ny_h=C_1\\cos 2x+C_2\\sin 2x .\n\\]\n\n**Step\u202f3 \u2013 Find a particular solution**\n\nThe right\u2011hand side \\(\\sin 2x\\) is a solution of the homogeneous equation, so we try a *resonant* form\n\n\\[\ny_p=x\\big(A\\cos 2x+B\\sin 2x\\big).\n\\]\n\nCompute derivatives:\n\n\\[\n\\begin{aligned}\ny_p' &=A\\cos 2x+B\\sin 2x+x(-2A\\sin 2x+2B\\cos 2x),\\\\[2mm]\ny_p'' &=-4A\\sin 2x+4B\\cos 2x+x(-4A\\cos 2x-4B\\sin 2x).\n\\end{aligned}\n\\]\n\nInsert \\(y_p\\) into \\(y''+4y\\):\n\n\\[\n\\begin{aligned}\ny_p''+4y_p&=\\big(-4A\\sin 2x+4B\\cos 2x\\big)\n      +x\\big(-4A\\cos 2x-4B\\sin 2x+4A\\cos 2x+4B\\sin 2x\\big)\\\\\n&=-4A\\sin 2x+4B\\cos 2x .\n\\end{aligned}\n\\]\n\nSet this equal to the forcing term \\(\\sin 2x\\):\n\n\\[\n-4A\\sin 2x+4B\\cos 2x=\\sin 2x \\Longrightarrow \n\\begin{cases}\n4B=0\\;\\Rightarrow\\; B=0,\\\\[2mm]\n-4A=1\\;\\Rightarrow\\; A=-\\dfrac14 .\n\\end{cases}\n\\]\n\nThus\n\n\\[\ny_p= x\\Big(-\\frac14\\cos 2x\\Big)= -\\frac{x}{4}\\cos 2x .\n\\]\n\n**Step\u202f4 \u2013 General solution**\n\n\\[\ny(x)=C_1\\cos 2x+C_2\\sin 2x-\\frac{x}{4}\\cos 2x\n      =\\bigl(1-\\tfrac{x}{4}\\bigr)\\cos 2x+\\frac{C_2}{\\,}\\sin 2x .\n\\]\n\n**Step\u202f5 \u2013 Apply the initial conditions**\n\n\\[\n\\begin{aligned}\ny(0)&=C_1=1\\;\\;\\Longrightarrow\\;C_1=1,\\\\[4pt]\ny'(x)&=-2C_1\\sin 2x+2C_2\\cos 2x-\\frac14\\cos 2x+\\frac{x}{2}\\sin 2x,\\\\[4pt]\ny'(0)&=2C_2-\\frac14=0\\;\\Longrightarrow\\;C_2=\\frac18 .\n\\end{aligned}\n\\]\n\nSo\n\n\\[\n\\boxed{\\,y(x)=\\left(1-\\frac{x}{4}\\right)\\cos 2x+\\frac18\\sin 2x\\,}.\n\\]\n\n**Step\u202f6 \u2013 Evaluate \\(y(\\pi)\\)**  \n\nAt \\(x=\\pi\\),\n\n\\[\n\\cos(2\\pi)=1,\\qquad \\sin(2\\pi)=0,\n\\]\n\n\\[\ny(\\pi)=\\left(1-\\frac{\\pi}{4}\\right)(1)+\\frac18(0)=1-\\frac{\\pi}{4}.\n\\]\n\nNumerically,\n\n\\[\n1-\\frac{\\pi}{4}=1-0.7853981634\\approx 0.2146018366.\n\\]\n\nRounded to four decimal places:\n\n\\[\ny(\\pi)\\approx 0.2146.\n\\]\n\n**Final answer:**  \n\n\\[\n\\boxed{y(x)=\\left(1-\\dfrac{x}{4}\\right)\\cos 2x+\\dfrac18\\sin 2x,\\qquad y(\\pi)\\approx 0.2146}\n\\]",
+      "event": {
+        "ts": "2026-12-21T20:44:32+00:00",
+        "request_id": "req_59a429875c7596ee",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.3,
+        "ttft_ms": 293063.5,
+        "duration_ms": 564967.8,
+        "prompt_tokens": 75,
+        "completion_tokens": 952,
+        "tokens_per_s": 3.5,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": 285.59,
+        "attempt": 1
+      },
+      "question": "diffeq",
+      "set": "ladder",
+      "level": "differential equations",
+      "turn": 1,
+      "repeat": 1,
+      "right": true,
+      "figures": {
+        "first_word_s": 293.1,
+        "total_s": 565.8,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 952,
+        "tokens_per_s": null
+      }
+    },
+    {
+      "request_id": "req_2f8760bb942cca0a",
+      "branch": "br_9724b61e5763267f",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 733.3,
+      "answer": "**Solution outline for a student**\n\nLet  \n\n\\[\nf_n(x)=n\\,x\\,(1-x^{2})^{\\,n},\\qquad x\\in[0,1],\\;n=1,2,\\dots\n\\]\n\n--------------------------------------------------------------------\n### (a)  Pointwise limit  \n\n*For the endpoints*  \n\n\\[\nf_n(0)=0\\qquad\\text{and}\\qquad f_n(1)=n\\cdot 1\\cdot(1-1)^{n}=0 .\n\\]\n\n*For an interior point* \\(0<x<1\\).  \nBecause \\(0<1-x^{2}<1\\), write  \n\n\\[\n(1-x^{2})^{n}=e^{\\,n\\ln (1-x^{2})},\n\\]\n\nwhere \\(\\ln(1-x^{2})<0\\). Hence  \n\n\\[\nn(1-x^{2})^{n}=n\\,e^{\\,n\\ln(1-x^{2})}\n        =\\frac{n}{e^{\\,c n}}\\quad\\text{with }c:=-\\ln(1-x^{2})>0 .\n\\]\n\nThe exponential term dominates any polynomial, so  \n\n\\[\n\\lim_{n\\to\\infty} n(1-x^{2})^{n}=0 .\n\\]\n\nMultiplying by the bounded factor \\(x\\) we obtain  \n\n\\[\n\\boxed{\\,\\displaystyle\\lim_{n\\to\\infty} f_n(x)=0\\qquad\\forall x\\in[0,1]\\,}.\n\\]\n\nThus the pointwise limit function is the zero function  \n\\(f(x)\\equiv 0\\).\n\n--------------------------------------------------------------------\n### (b)  Limit of the integrals  \n\nCompute  \n\n\\[\nI_n=\\int_{0}^{1} n x(1-x^{2})^{n}\\,dx .\n\\]\n\nUse the substitution  \n\n\\[\nu = 1-x^{2}\\quad\\Longrightarrow\\quad du = -2x\\,dx\\;\\;\\Longrightarrow\\; -\\frac{du}{2}=x\\,dx .\n\\]\n\nWhen \\(x=0,\\;u=1\\); when \\(x=1,\\;u=0\\). Then  \n\n\\[\n\\begin{aligned}\nI_n&= \\int_{1}^{0} n\\,u^{\\,n}\\Bigl(-\\frac{du}{2}\\Bigr)\n    = \\frac{n}{2}\\int_{0}^{1} u^{\\,n}\\,du \\\\[2mm]\n   &= \\frac{n}{2}\\Bigl[\\frac{u^{\\,n+1}}{n+1}\\Bigr]_{0}^{1}\n    = \\frac{n}{2}\\cdot\\frac{1}{n+1}\n    = \\frac{n}{2(n+1)} .\n\\end{aligned}\n\\]\n\nHence  \n\n\\[\n\\boxed{\\displaystyle\\lim_{n\\to\\infty}\\int_{0}^{1} f_n(x)\\,dx\n      =\\lim_{n\\to\\infty}\\frac{n}{2(n+1)} =\\frac12 } .\n\\]\n\n--------------------------------------------------------------------\n### (c)  Uniform convergence?  \n\nUniform convergence to the zero function would require  \n\n\\[\n\\|f_n-f\\|_{\\infty}= \\sup_{x\\in[0,1]}|f_n(x)|\n        \\xrightarrow[n\\to\\infty]{}0 .\n\\]\n\nFind the maximum of \\(f_n\\) on \\([0,1]\\).  \nFor \\(0<x<1\\),\n\n\\[\n\\frac{d}{dx}\\bigl[nx(1-x^{2})^{n}\\bigr]\n    =n(1-x^{2})^{n-1}\\Bigl[1-x^{2}-2nx^{2}\\Bigr]=0 .\n\\]\n\nThus the critical point satisfies  \n\n\\[\n1-x^{2}=2n x^{2}\\quad\\Longrightarrow\\quad \nx_n=\\frac{1}{\\sqrt{1+2n}} .\n\\]\n\nEvaluating \\(f_n\\) at this point,\n\n\\[\n\\begin{aligned}\nf_n(x_n)\n   &= n\\frac{1}{\\sqrt{1+2n}}\n      \\Bigl(\\frac{2n}{1+2n}\\Bigr)^{\\!n}\\\\[1mm]\n   &= n\\,(2n)^{n}\\,(1+2n)^{-(n+\\frac12)} .\n\\end{aligned}\n\\]\n\nTake logarithms and use \\(\\ln(1+2n)=\\ln(2n)+\\ln\\!\\bigl(1+\\tfrac1{2n}\\bigr)\n      =\\ln(2n)+\\frac{1}{2n}+o(\\frac1n)\\):\n\n\\[\n\\begin{aligned}\n\\ln f_n(x_n)\n   &= \\ln n-\\tfrac12\\ln(1+2n)\n      +n\\bigl[\\ln(2n)-\\ln(1+2n)\\bigr] \\\\[1mm]\n   &= \\tfrac12\\ln n-\\tfrac12\\ln(2)-\\tfrac12+o(1) .\n\\end{aligned}\n\\]\n\nTherefore  \n\n\\[\nf_n(x_n)\\sim \\frac{e^{-1/2}}{\\sqrt{2}}\\,\\sqrt{n}\\quad (n\\to\\infty),\n\\]\n\nwhich diverges to \\(+\\infty\\). Consequently  \n\n\\[\n\\sup_{x\\in[0,1]}|f_n(x)| = f_n(x_n)\\;\\to\\;\\infty\\neq 0 .\n\\]\n\nSince the supremum does **not** tend to zero, \\(f_n\\) does **not** converge uniformly to the zero function.\n\n--------------------------------------------------------------------\n### Final answer  \n\nThe limit of the integrals in part\u202f(b) is \\(\\displaystyle\\frac12\\).\n\n**Final answer:** \\(\\displaystyle\\frac12\\).",
+      "event": {
+        "ts": "2026-12-21T20:56:46+00:00",
+        "request_id": "req_2f8760bb942cca0a",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.3,
+        "ttft_ms": 347937.3,
+        "duration_ms": 732948.2,
+        "prompt_tokens": 111,
+        "completion_tokens": 1270,
+        "tokens_per_s": 3.3,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": 303.19,
+        "attempt": 1
+      },
+      "question": "analysis",
+      "set": "ladder",
+      "level": "real analysis",
+      "turn": 1,
+      "repeat": 1,
+      "right": false,
+      "figures": {
+        "first_word_s": 347.9,
+        "total_s": 733.3,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 1270,
+        "tokens_per_s": null
+      }
+    },
+    {
+      "request_id": "req_bd08058e1b0d25e7",
+      "branch": "br_703926ff03a19fe3",
+      "status": "completed",
+      "error_code": null,
+      "finish_reason": "stop",
+      "elapsed_s": 863.7,
+      "answer": "**1.  Every group of order\u202f15 is cyclic**\n\nLet \\(|G|=15=3\\cdot5\\) with \\(3<5\\).  \nBy Sylow\u2019s theorem the number \\(n_{5}\\) of Sylow\u20115 subgroups satisfies  \n\n\\[\nn_{5}\\mid 3,\\qquad n_{5}\\equiv 1\\pmod 5 .\n\\]\n\nHence \\(n_{5}=1\\).  The unique Sylow\u20115 subgroup \\(P_{5}\\) is therefore normal\nand has order\u202f5.\n\nSimilarly, the number \\(n_{3}\\) of Sylow\u20113 subgroups satisfies  \n\n\\[\nn_{3}\\mid 5,\\qquad n_{3}\\equiv 1\\pmod 3 .\n\\]\n\nThus \\(n_{3}=1\\).  The unique Sylow\u20113 subgroup \\(P_{3}\\) (order\u202f3) is also normal.\n\nBoth \\(P_{3}\\) and \\(P_{5}\\) are cyclic (all groups of prime order are\ncyclic).  Since they intersect trivially and commute (they are normal),\nthe product \\(P_{3}P_{5}\\) is a subgroup of order \\(3\\cdot5=15\\), i.e. all of \\(G\\).\n\nConsequently  \n\n\\[\nG\\simeq P_{3}\\times P_{5}\\simeq C_{3}\\times C_{5}\\simeq C_{15},\n\\]\n\nso \\(G\\) is cyclic. \u220e\n\n\n\n**2.  If \\(T^{3}=T\\) on a complex finite\u2011dimensional space, then \\(T\\) is diagonalizable**\n\nThe polynomial  \n\n\\[\np(x)=x^{3}-x=x(x-1)(x+1)\n\\]\n\nhas distinct roots \\(\\{-1,0,1\\}\\).  \nSince \\(p(T)=T^{3}-T=0\\), the minimal polynomial \\(m_{T}(x)\\) of \\(T\\)\ndivides \\(p(x)\\).  Hence \\(m_{T}(x)\\) is a product of distinct linear factors,\nso it has no repeated roots.\n\nA linear operator over \\(\\mathbb C\\) whose minimal polynomial splits into\npairwise distinct linear factors is diagonalizable.  Therefore \\(T\\) is\ndiagonalizable. \u220e\n\n\n\n**3.  An entire function bounded by \\(1+|z|^{1/2}\\) is constant**\n\nLet \\(f\\) be entire and assume  \n\n\\[\n|f(z)|\\le 1+|z|^{1/2}\\qquad\\forall\\,z\\in\\mathbb C .\n\\]\n\nFix \\(R>0\\).  On the circle \\(|z|=R\\) we have \\(\\max_{|z|=R}|f(z)|\\le 1+R^{1/2}\\).\nCauchy\u2019s estimate for the \\(n\\)\u2011th derivative at \\(0\\) gives  \n\n\\[\n|f^{(n)}(0)|\n   \\le \\frac{n!}{R^{n}}\\max_{|z|=R}|f(z)|\n   \\le \\frac{n!(1+R^{1/2})}{R^{n}} .\n\\]\n\nLet \\(n\\ge1\\) and let \\(R\\to\\infty\\).  Because \\(R^{n}\\) grows faster than\n\\(R^{1/2}\\), the right\u2011hand side tends to \\(0\\); thus \\(f^{(n)}(0)=0\\) for every\n\\(n\\ge1\\).  All higher derivatives vanish, so the Taylor series of \\(f\\) reduces\nto the constant term.  Hence \\(f\\) is constant. \u220e\n\n\n\n**4.  Evaluate \\(\\displaystyle\\int_{-\\infty}^{\\infty}\\frac{dx}{x^{4}+1}\\) using residues**\n\n*Poles.*  The denominator factors as \\(x^{4}+1=0\\Rightarrow x^{4}=e^{i\\pi}\\).\nHence the four fourth\u2011roots of \\(-1\\) are  \n\n\\[\nz_{k}=e^{i(\\pi/4+k\\pi/2)}\\quad(k=0,1,2,3).\n\\]\n\nThe two poles in the upper half\u2013plane are  \n\n\\[\nz_{1}=e^{i\\pi/4}=\\frac{1+i}{\\sqrt2},\\qquad\nz_{2}=e^{3i\\pi/4}=\\frac{-1+i}{\\sqrt2}.\n\\]\n\n*Residues.*  For a simple pole \\(z_{0}\\),\n\n\\[\n\\operatorname{Res}\\Bigl(\\frac{1}{z^{4}+1},z_{0}\\Bigr)\n     =\\frac{1}{(4z^{3})\\big|_{z=z_{0}}}\n     =\\frac{1}{4z_{0}^{3}} .\n\\]\n\nThus  \n\n\\[\n\\begin{aligned}\n\\operatorname{Res}_{z_{1}}\n   &=\\frac{1}{4z_{1}^{3}},\\\\[2mm]\n\\operatorname{Res}_{z_{2}}\n   &=\\frac{1}{4z_{2}^{3}}.\n\\end{aligned}\n\\]\n\nSince \\(z_{1}^{3}=e^{3i\\pi/4}\\) and \\(z_{2}^{3}=e^{9i\\pi/4}=e^{i\\pi/4}\\),\n\n\\[\n\\frac{1}{z_{1}^{3}}=e^{-3i\\pi/4}= -\\frac{\\sqrt2}{2}-i\\frac{\\sqrt2}{2},\n\\qquad\n\\frac{1}{z_{2}^{3}}=e^{-i\\pi/4}= \\frac{\\sqrt2}{2}-i\\frac{\\sqrt2}{2}.\n\\]\n\nAdding the two residues,\n\n\\[\n\\operatorname{Res}_{z_{1}}+\\operatorname{Res}_{z_{2}}\n =\\frac{1}{4}\\Bigl(-\\frac{\\sqrt2}{2}-i\\frac{\\sqrt2}{2}\n                +\\frac{\\sqrt2}{2}-i\\frac{\\sqrt2}{2}\\Bigr)\n =-\\frac{i\\sqrt2}{4}.\n\\]\n\n*Contour integral.*  Choose the semicircle of radius \\(R\\) in the upper half\u2011plane.\nThe integral over the semicircle tends to zero as \\(R\\to\\infty\\) because\n\\(|z|^{4}\\) dominates the numerator.\nHence  \n\n\\[\n\\int_{-\\infty}^{\\infty}\\frac{dx}{x^{4}+1}\n  =2\\pi i\\left(\\operatorname{Res}_{z_{1}}+\\operatorname{Res}_{z_{2}}\\right)\n  =2\\pi i\\left(-\\frac{i\\sqrt2}{4}\\right)\n  =\\frac{\\pi\\sqrt2}{2}\n  =\\frac{\\pi}{\\sqrt2}.\n\\]\n\n*Decimal value.*  \n\n\\[\n\\frac{\\pi}{\\sqrt2}= \\frac{3.1415926535}{1.4142135624}=2.22144\\ldots\n\\]\n\nRounded to four decimal places, the integral equals **2.2214**.\n\n\n\n**Final answer:** 2.2214",
+      "event": {
+        "ts": "2026-12-21T21:11:10+00:00",
+        "request_id": "req_bd08058e1b0d25e7",
+        "model": "gpt-oss-120b",
+        "route": "split",
+        "outcome": "completed",
+        "error_code": null,
+        "nodes": "FALCON5, falcon2-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, falcon6-HP-EliteBook-x360-830-G8-Notebook-PC-QEB2021A, Linux server",
+        "queue_wait_ms": 0.3,
+        "ttft_ms": 394571.8,
+        "duration_ms": 862783.3,
+        "prompt_tokens": 158,
+        "completion_tokens": 1564,
+        "tokens_per_s": 3.34,
+        "predicted_ms_per_token": 1260.49,
+        "actual_ms_per_token": 299.33,
+        "attempt": 1
+      },
+      "question": "problemset",
+      "set": "ladder",
+      "level": "graduate problem set",
+      "turn": 1,
+      "repeat": 1,
+      "right": true,
+      "figures": {
+        "first_word_s": 394.6,
+        "total_s": 863.7,
+        "read_tokens": null,
+        "reused_tokens": null,
+        "read_s": null,
+        "hidden_tokens": null,
+        "shown_tokens": 1564,
+        "tokens_per_s": null
+      }
+    }
+  ]
+}

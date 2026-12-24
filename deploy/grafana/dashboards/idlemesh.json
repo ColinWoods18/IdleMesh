@@ -3447,7 +3447,7 @@
       "id": 35,
       "type": "table",
       "title": "Newest canary per deployment",
-      "description": "Fixed synthetic prompts run hourly on idle deployments. drift: the greedy output differs from the setup's reference; slow: below 70% of the usual speed; reference: the first run on a new setup (model, route, backend build, nodes).",
+      "description": "Fixed synthetic prompts run hourly on idle deployments, each with a check of its answer. wrong: the answer fails its check (or is empty); slow: below 70% of the usual speed; drift: right, in other words than the reference (recorded, not alerted); reference: the first right answer on a new setup (model, route, backend build, nodes).",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "idlemesh"
@@ -3559,12 +3559,16 @@
                         "index": 3
                       },
                       "drift": {
-                        "color": "red",
+                        "color": "yellow",
                         "index": 4
+                      },
+                      "wrong": {
+                        "color": "red",
+                        "index": 5
                       },
                       "failed": {
                         "color": "dark-red",
-                        "index": 5
+                        "index": 6
                       }
                     }
                   }

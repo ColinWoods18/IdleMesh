@@ -93,7 +93,7 @@
     {"code": "FEDERATION_MODEL_MISMATCH", "area": "deploy", "http": 404, "retryable": false, "meaning": "A peer asked for a model this network does not serve, or a different file under the same name (S8.10)."},
     {"code": "FEDERATION_DISABLED", "area": "deploy", "http": 404, "retryable": false, "meaning": "Federation is not configured here: no peers, no federation group, or no control certificate (S8.10)."},
     {"code": "ALERT_RAISED", "area": "deploy", "http": null, "retryable": false, "meaning": "An alert for administrators opened (S8.7): error spike, silent node, crash loop, long queue wait or canary regression. See GET /api/v1/groups/{group_id}/alerts."},
-    {"code": "CANARY_REGRESSION", "area": "deploy", "http": null, "retryable": false, "meaning": "A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed."},
+    {"code": "CANARY_REGRESSION", "area": "deploy", "http": null, "retryable": false, "meaning": "A scheduled canary (S8.6) on a deployment gave a wrong or empty answer, or ran below canary_slow_ratio of its usual speed. A right answer in other words than its reference is recorded as drift, not raised (D-52)."},
     {"code": "CANARY_BUSY", "area": "deploy", "http": 409, "retryable": true, "meaning": "A canary pass is already running; try again when it ends."},
     {"code": "QUEUE_FULL", "area": "queue", "http": 429, "retryable": true, "meaning": "The caller or the deployment has too many queued requests; retry later."},
     {"code": "CAPACITY", "area": "queue", "http": null, "retryable": true, "meaning": "Not enough reserved memory is available to start the request right now."},

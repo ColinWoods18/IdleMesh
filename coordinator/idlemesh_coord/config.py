@@ -72,7 +72,7 @@ class Settings:
     # when a run counts as slow (below this share of the median of the setup's last good runs).
     canary_every_s: float = field(default_factory=lambda: _env_float("IDLEMESH_CANARY_EVERY_S", 3600))
     canary_wait_s: float = 30
-    canary_timeout_s: float = 120
+    canary_timeout_s: float = 300  # 256 tokens at about 1 s each, on a slow split
     canary_slow_ratio: float = 0.7
     canary_baseline_runs: int = 5
     canary_min_runs: int = 3

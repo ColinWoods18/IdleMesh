@@ -1,26 +1,34 @@
 """Scheduled benchmark canaries (S8.6): fixed synthetic prompts run against every ready deployment on a schedule,
-recording speed and whether the greedy output still matches its reference.
+recording speed, whether the answer is still right, and whether it still matches its reference.
 
-Every request is greedy (temperature 0), so the same prompt on the same model, backend build and nodes should
-give the same text. A canary runs only on a deployment with nothing else generating: it never takes a slot from a
-student, and llama.cpp's output can change slightly when other sequences share the batch.
+Each prompt has a known right answer and a check for it (the twenty number words in order, "Paris", a `def` with a
+`return`). An empty answer fails its check: a reasoning model can spend a short budget thinking and show
+nothing, which once made a canary pass while testing nothing. The budgets leave room for that thinking.
+
+Requests are greedy (temperature 0), yet the exact text still moves over time on a split model: gpt-oss-120b gave
+three different right answers to `code` in three days on the same nodes (D-52). So a changed text is recorded,
+not alerted; a wrong answer is. A canary runs only on a deployment with nothing else generating: it never takes a
+slot from a student, and llama.cpp's output can change slightly when other sequences share the batch.
 
 A **reference** is kept per setup: model, prompt, route, backend digest and the nodes serving it. The first run
 on a new setup becomes its reference, so a deliberate llama.cpp upgrade or a move to other nodes starts afresh
-instead of alerting; an administrator can also reset the references. Later runs are compared with it:
+instead of alerting; an administrator can also reset the references. Only a right answer becomes a reference, and
+a stored reference that fails its prompt's check is replaced. Later runs are compared with it:
 
-- `drift`: the output differs from the reference.
+- `wrong`: the answer fails its check.
+- `drift`: the answer passes its check but its text differs from the reference. Recorded, with the text, not alerted.
 - `slow`: tokens per second below `canary_slow_ratio` of the median of the setup's recent good runs (needs
   `canary_min_runs` of them first).
 - `ok`, `failed` (the deployment errored), `skipped` (busy all pass).
 
-`drift` and `slow` are regressions: logged with CANARY_REGRESSION and raised as alerts (S8.7). Prompts are
-synthetic, so their output is stored for diagnosis.
+`wrong` and `slow` are regressions: logged with CANARY_REGRESSION and raised as alerts (S8.7). Prompts are
+synthetic, so the text of a `wrong` or `drift` run is stored for diagnosis.
 """
 import asyncio
 import hashlib
 import json
 import logging
+import re
 import statistics
 import time
 
@@ -36,16 +44,35 @@ from .errors import ApiError
 
 log = logging.getLogger("idlemesh_coord.canary")
 
-# Fixed, synthetic, and short: enough tokens to measure decode speed, cheap enough to run hourly on every node.
+NUMBER_WORDS = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+                " seventeen eighteen nineteen twenty").split()
+
+
+def counts_to_twenty(text: str) -> bool:
+    words = iter(re.findall(r"[a-z]+", text.lower()))
+    return all(n in words for n in NUMBER_WORDS)  # in order: `in` on an iterator consumes it
+
+
+def names_paris(text: str) -> bool:
+    return "paris" in text.lower()
+
+
+def defines_square(text: str) -> bool:
+    return bool(re.search(r"\bdef\s+square\s*\(", text)) and "return" in text
+
+
+# Fixed, synthetic, and short, each with a check of its answer. Budgets: gpt-oss-120b used 127, 47 and 59 tokens
+# in all, thinking included (2026-12-24); a model without hidden thinking stops early and pays nothing for them.
 GOLDEN = (
-    {"id": "count", "max_tokens": 48,
+    {"id": "count", "max_tokens": 256, "check": counts_to_twenty,
      "messages": [{"role": "user", "content": "Count from one to twenty in words, separated by commas."}]},
-    {"id": "capital", "max_tokens": 32,
+    {"id": "capital", "max_tokens": 128, "check": names_paris,
      "messages": [{"role": "user", "content": "What is the capital of France? Answer in one sentence."}]},
-    {"id": "code", "max_tokens": 64,
-     "messages": [{"role": "user", "content": "Write a Python function that returns the square of a number."}]},
+    {"id": "code", "max_tokens": 192, "check": defines_square,
+     "messages": [{"role": "user", "content": "Write a Python function named square that returns the square of a"
+                                              " number. Reply with only the code."}]},
 )
-REGRESSIONS = ("drift", "slow")
+REGRESSIONS = ("wrong", "slow")
 
 
 def init(app) -> None:
@@ -148,21 +175,27 @@ def _record(app, gid: str, served, prompt: dict, outcome: str | None, text: str 
     with store.tx() as c:
         ref = c.execute("SELECT * FROM canary_refs WHERE group_id = ? AND setup = ? AND prompt_id = ?",
                         (gid, key, prompt["id"])).fetchone()
-        if outcome is None and ref is None:
+        if ref is not None and not prompt["check"](ref["output"] or ""):  # taken before its prompt had a check
+            c.execute("DELETE FROM canary_refs WHERE group_id = ? AND setup = ? AND prompt_id = ?",
+                      (gid, key, prompt["id"]))
+            ref = None
+        if outcome is None and not prompt["check"](text):
+            outcome = "wrong"
+        elif outcome is None and ref is None:
             outcome = "reference"
             c.execute("INSERT INTO canary_refs (group_id, setup, prompt_id, model, output_hash, output, ts)"
                       " VALUES (?,?,?,?,?,?,?)", (gid, key, prompt["id"], served.model, digest, text[:2000], iso(now())))
-        elif outcome is None:
+        if outcome is None:
             ref_hash = ref["output_hash"]
             recent = [r[0] for r in c.execute(
                 "SELECT tokens_per_s FROM canary_runs WHERE group_id = ? AND setup = ? AND prompt_id = ?"
                 " AND outcome IN ('reference', 'ok', 'drift') AND tokens_per_s IS NOT NULL AND ts >= ?"
                 " ORDER BY rowid DESC LIMIT ?", (gid, key, prompt["id"], ref["ts"], settings.canary_baseline_runs))]
             ref_tps = statistics.median(recent) if len(recent) >= settings.canary_min_runs else None
-            if digest != ref_hash:
-                outcome = "drift"
-            elif ref_tps and tps is not None and tps < settings.canary_slow_ratio * ref_tps:
+            if ref_tps and tps is not None and tps < settings.canary_slow_ratio * ref_tps:
                 outcome = "slow"
+            elif digest != ref_hash:
+                outcome = "drift"
             else:
                 outcome = "ok"
         row = {"id": new_id("cnr"), "ts": iso(now()), "group_id": gid, "deployment_id": served.deployment_id,
@@ -171,11 +204,14 @@ def _record(app, gid: str, served, prompt: dict, outcome: str | None, text: str 
                "outcome": outcome, "tokens": tokens, "ttft_ms": ttft_ms, "tokens_per_s": tps,
                "baseline_tokens_per_s": round(ref_tps, 2) if ref_tps else None,
                "output_hash": digest, "matches": None if digest is None or ref_hash is None else int(digest == ref_hash),
-               "output": text[:2000] if outcome == "drift" else None, "error": (error or "")[:300] or None}
+               "output": text[:2000] if outcome in ("drift", "wrong") else None, "error": (error or "")[:300] or None}
         c.execute(f"INSERT INTO canary_runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                   tuple(row.values()))
+    if outcome == "drift":
+        obs.log(log, logging.INFO, "canary answer still right, in other words than its reference", model=served.model,
+                deployment_id=served.deployment_id, prompt_id=prompt["id"])
     if outcome in REGRESSIONS:
-        why = (f"output differs from the reference for prompt {prompt['id']}" if outcome == "drift" else
+        why = (f"wrong or empty answer to prompt {prompt['id']}" if outcome == "wrong" else
                f"{tps:.1f} tokens/s against a usual {ref_tps:.1f} on prompt {prompt['id']}")
         obs.log(log, logging.WARNING, "canary regression", error_code="CANARY_REGRESSION", outcome=outcome,
                 model=served.model, deployment_id=served.deployment_id, prompt_id=prompt["id"], detail=why)

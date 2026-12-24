@@ -250,8 +250,8 @@ def recovery_panels(y: int) -> list[dict]:
 
 def canary_panels(y: int) -> list[dict]:
     """Scheduled benchmark canaries (S8.6): the newest result per deployment and prompt, and speed over time."""
-    outcome_colors = {"ok": "green", "reference": "blue", "skipped": "#8f8f8f", "slow": "orange", "drift": "red",
-                      "failed": "dark-red"}
+    outcome_colors = {"ok": "green", "reference": "blue", "skipped": "#8f8f8f", "slow": "orange", "drift": "yellow",
+                      "wrong": "red", "failed": "dark-red"}
     return [
         row("Canaries (S8.6)", y),
         panel("table", "Newest canary per deployment", (0, y + 1, 12, 8), [query("/api/v1/metrics/canaries", [
@@ -259,9 +259,10 @@ def canary_panels(y: int) -> list[dict]:
             ("prompt_id", "Prompt", "string"), ("outcome", "Outcome", "string"),
             ("tokens_per_s", "Tokens/s", "number"), ("baseline_tokens_per_s", "Usual tokens/s", "number"),
             ("ts", "Time", "timestamp"), ("error", "Error", "string")], params=[])],
-            description="Fixed synthetic prompts run hourly on idle deployments. drift: the greedy output differs "
-                        "from the setup's reference; slow: below 70% of the usual speed; reference: the first run "
-                        "on a new setup (model, route, backend build, nodes).",
+            description="Fixed synthetic prompts run hourly on idle deployments, each with a check of its answer. "
+                        "wrong: the answer fails its check (or is empty); slow: below 70% of the usual speed; "
+                        "drift: right, in other words than the reference (recorded, not alerted); reference: the "
+                        "first right answer on a new setup (model, route, backend build, nodes).",
             overrides=[{"matcher": {"id": "byName", "options": "Outcome"}, "properties": [
                 {"id": "mappings", "value": [{"type": "value", "options": {
                     k: {"color": c, "index": i} for i, (k, c) in enumerate(outcome_colors.items())}}]},

@@ -110,7 +110,7 @@ one code can be followed across components and counted in metrics.
 |---|---|---|---|
 | `ALERT_RAISED` | — | no | An alert for administrators opened (S8.7): error spike, silent node, crash loop, long queue wait or canary regression. See GET /api/v1/groups/{group_id}/alerts. |
 | `CANARY_BUSY` | 409 | yes | A canary pass is already running; try again when it ends. |
-| `CANARY_REGRESSION` | — | no | A scheduled canary (S8.6) on a deployment gave output different from its reference, or ran below canary_slow_ratio of its usual speed. |
+| `CANARY_REGRESSION` | — | no | A scheduled canary (S8.6) on a deployment gave a wrong or empty answer, or ran below canary_slow_ratio of its usual speed. A right answer in other words than its reference is recorded as drift, not raised (D-52). |
 | `DEPLOYMENT_BUSY` | 409 | yes | The deployment cannot change while requests are queued or running. |
 | `FEDERATION_BUSY` | 429 | yes | Another network's coordinator has no share left for this network's requests, or its queue is full (S8.10). The request moves or waits here. |
 | `FEDERATION_DISABLED` | 404 | no | Federation is not configured here: no peers, no federation group, or no control certificate (S8.10). |

@@ -106,9 +106,9 @@ def test_long_queue_waits_alert(client, group, app):
 
 def test_a_canary_regression_alerts_at_once_and_resolves_when_its_deployment_goes(client, group, app):
     alice, gid = group["alice"], group["group"]["group_id"]
-    row = {"deployment_id": "dep_gone", "model": "m", "prompt_id": "count", "outcome": "drift"}
-    app.state.on_canary_regression(gid, row, "output differs from the reference for prompt count")
-    app.state.on_canary_regression(gid, row, "output differs from the reference for prompt count")
+    row = {"deployment_id": "dep_gone", "model": "m", "prompt_id": "count", "outcome": "wrong"}
+    app.state.on_canary_regression(gid, row, "wrong or empty answer to prompt count")
+    app.state.on_canary_regression(gid, row, "wrong or empty answer to prompt count")
     [c] = _active(alice, gid)
     assert (c["kind"], c["subject"], c["count"]) == ("canary_regression", "dep_gone", 2)
     alerts.evaluate(app)  # the deployment is not served (any more)

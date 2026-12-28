@@ -15,6 +15,30 @@ and why.
 
 ---
 
+## 2026-12-28 — Sprint 10 (in progress): pushed updates (D-53)
+
+### What changed so far
+
+| ID | Change |
+|---|---|
+| S10.7 | **Releases and rollouts on the coordinator** (`api/updates.py`): `scripts/release.py` makes a signed release (manifest with each file's size and SHA-256, Ed25519 signature with a release key kept on the developer's PC). Administrators upload its files and publish it (`PUT/POST /api/v1/releases/...`), only when signed by a configured key (`updates.release_keys`), complete and new. `POST /api/v1/rollouts` starts one rollout: canary nodes (free ones by default) stage and switch, the rollout waits for them to confirm and soak (`updates.soak_min`), then everyone. Free nodes switch at once; a deployment's nodes switch together when all have staged and it is idle (inside `updates.window` if set), and the model loads once on the new llama.cpp. A node going back to its old version, a canary not confirming in `updates.confirm_min`, or a crash report halts it (`UPDATE_HALTED`); `POST /api/v1/rollouts/halt` by hand. The coordinator's own llama.cpp follows the release (its own build of that commit from `updates.llama_builds` first). |
+| S10.7 | **Agent** (`agent/src/update.rs`): checks an offered release against the keys built into it (`IDLEMESH_RELEASE_KEYS` at build time), its platform and that it is newer; downloads it over the pinned connection into `versions/<v>.part/`, then `versions/<v>/` and `next`; exits 42 on `switch`; writes `confirmed` after its first accepted heartbeat and removes versions no longer needed. `UPDATE_FAILED` when refused or a download fails (tries again after 10 minutes). |
+| S10.7 | **Launchers, installed once and never changed:** Linux `app/idlemesh` (`installer/linux/launcher`); Windows `app\IdleMesh.exe` (the runner, which now passes the window and removal to the current version's copy). Both start a staged version on exit 42 and go back to the previous version when a new one fails 3 times in 10 minutes before it confirms, marking it `failed`. `make_installer.py build` makes the signed release it puts in the installer as the first version; the same folder is what `pilot release publish` sends. |
+| S10.6 | The agent reads its backend digest from `llama-server --version` beside its worker (`llama.cpp-<7 characters of the commit>`; v0.9.0 keeps `llama.cpp-v0.9.0`), not a label written at enrollment. `GET /api/v1/groups/{id}/versions` and `pilot versions`: each node's release, agent, llama.cpp and update state. |
+
+### Verified so far
+
+- `tests/integration/test_updates.py` (6): publish only when signed, complete and once; a free canary, then
+  everyone; a deployment's nodes switch together and its model loads once more; going back halts; older needs
+  `older`; the coordinator's own build of the commit is preferred.
+- `tests/integration/test_updates_live.py`: **a real agent and coordinator over HTTP** (Windows): the agent
+  verifies, downloads and stages the release, exits 42, the new version runs, confirms itself and keeps the
+  previous one; the rollout moves on. Needs an agent built with a test key (see the file).
+- `installer/linux/test-launcher.sh` (10 checks) and the Windows runner's unit test: switch, `next` used up,
+  three failures go back, a failed version is never started again, a confirmed one is never rolled back, exit 2
+  passed on.
+- Agent 111 tests pass; coordinator unit 230 pass.
+
 ## 2026-12-28 — Sprint 9 (in progress): user-facing error references
 
 ### What changed so far

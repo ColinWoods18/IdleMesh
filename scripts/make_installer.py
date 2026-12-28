@@ -115,7 +115,7 @@ def build_linux(a) -> None:
     LINUX_PAYLOAD.mkdir(parents=True)
     print("llama.cpp and the agent, in a container:")
     run(["docker", "run", "--rm", "-v", f"{ROOT / 'agent'}:/agent:ro", "-v", f"{a.llama}:/llama:ro",
-         "-v", f"{LINUX}:/installer:ro", "-v", f"{LINUX_PAYLOAD}:/out", "-v", "idlemesh-linux-build:/build",
+         "-v", f"{LINUX}:/installer:ro", "-v", f"{LINUX_PAYLOAD}:/out", "-v", f"idlemesh-linux-build-{Path(a.llama).name}:/build",
          "-e", f"IDLEMESH_RELEASE_KEYS={keys()}", LINUX_IMAGE, "sh", "-c", "tr -d '\\r' < /installer/build.sh | sh"])
     (LINUX_PAYLOAD / "idlemesh").write_bytes(script("idlemesh"))  # the control script travels with the programs
     (LINUX_PAYLOAD / "THIRD-PARTY-NOTICES.txt").write_text(notices(a.llama), encoding="utf-8", newline="\n")
@@ -154,7 +154,7 @@ def finish_linux(out: Path, setup: dict) -> None:
 def build(a) -> None:
     if a.linux:
         return build_linux(a)
-    payload, llama = CACHE / "payload", CACHE / "llama-build"
+    payload, llama = CACHE / "payload", CACHE / f"llama-build-{Path(a.llama).name}"  # one per source: CMake ties them
     shutil.rmtree(payload, ignore_errors=True)
     payload.mkdir(parents=True)
     print("llama.cpp, for any 64-bit processor with AVX2:")

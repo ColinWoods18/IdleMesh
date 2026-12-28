@@ -374,6 +374,14 @@ every node safely without a visit.
 
 **Demo:** install on a clean machine; push a fix to a canary node, then to everyone, then roll it back.
 
+**Status** (started on branch `sprint-9`; details in [changes.md](changes.md), "Sprint 10"). Colin, 2026-12-28:
+one install by hand, every later update pushed (D-53, [docs/design/updates.md](docs/design/updates.md)).
+
+| ID | Status |
+|---|---|
+| S10.6 | 🟡 Nodes report the release they run and the llama.cpp digest read from the build; `pilot versions`. Config versions not yet |
+| S10.7 | 🟡 Built and tested on one machine (real agent and coordinator, both launchers). The first fleet rollout waits for the next installers to be on the nodes; the bad-build halt is tested against the API, not yet live |
+
 ---
 
 ## Placeholders (detail about two sprints ahead)

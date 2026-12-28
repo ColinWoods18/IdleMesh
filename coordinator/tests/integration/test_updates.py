@@ -99,7 +99,7 @@ def test_a_release_is_published_only_signed_complete_and_once(client, group, tmp
     assert incomplete.status_code == 409 and incomplete.json()["error"]["code"] == "RELEASE_INCOMPLETE"
     ok = _publish(alice, tmp_path)
     assert ok.status_code == 200, ok.text
-    assert ok.json()["backend_digest"] == "llama.cpp-5f7397193"
+    assert ok.json()["backend_digest"] == "llama.cpp-5f73971"
     again = alice.client.put(f"/api/v1/releases/linux-x86_64/{V1}/files/idlemesh-agent", content=b"x",
                              headers=alice._h())
     assert again.status_code == 409 and again.json()["error"]["code"] == "RELEASE_EXISTS"
@@ -196,3 +196,30 @@ def test_an_older_release_needs_older_and_only_admins_publish(client, group, tmp
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "RELEASE_OLDER"
     assert alice.post("/api/v1/rollouts", json={"version": V1, "older": True}).status_code == 200
     assert _beat(client, a)["update"]["older"] is True
+
+
+def test_the_coordinator_follows_the_release_preferring_its_own_build(tmp_path, monkeypatch):
+    import platform as pf
+    from types import SimpleNamespace
+
+    from idlemesh_coord.api import updates
+    monkeypatch.setattr(pf, "system", lambda: "Linux")
+    monkeypatch.setattr(pf, "machine", lambda: "x86_64")
+    manifest = json.dumps({"llama_cpp": {"commit": "5f7397193"}, "files": []})
+    monkeypatch.setattr(updates, "_release", lambda store, v, p: {"manifest": manifest} if p == "linux-x86_64" else None)
+    monkeypatch.setattr(updates, "_dir", lambda app, p, v: tmp_path / "releases" / p / v)
+    own = tmp_path / "builds" / "llama.cpp-5f73971"
+
+    def app_with(builds):
+        rt = SimpleNamespace(bin=Path("/old"), backend_digest="llama.cpp-v0.9.0")
+        return SimpleNamespace(state=SimpleNamespace(runtime=rt, replica_runtime=None, store=None,
+                                                     settings=SimpleNamespace(llama_builds=builds)))
+    a = app_with(str(tmp_path / "builds"))
+    updates._use_backend(a, "v2")  # no build of that commit here: the release's own
+    assert a.state.runtime.bin == tmp_path / "releases" / "linux-x86_64" / "v2"
+    assert a.state.runtime.backend_digest == "llama.cpp-5f73971"
+    own.mkdir(parents=True)
+    (own / "llama-server").write_bytes(b"")
+    a = app_with(str(tmp_path / "builds"))
+    updates._use_backend(a, "v2")
+    assert a.state.runtime.bin == own

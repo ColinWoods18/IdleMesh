@@ -207,6 +207,7 @@ class Updates(_Strict):
     soak_min: float = Field(30, ge=0, le=10_080)   # canaries confirmed and healthy this long before everyone
     confirm_min: float = Field(20, ge=1, le=1440)  # a switched node must come back on the version within this
     window: str | None = Field(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$")
+    llama_builds: str | None = None  # the coordinator's own llama.cpp builds, a folder per backend digest
 
 
 class Queue(_Strict):

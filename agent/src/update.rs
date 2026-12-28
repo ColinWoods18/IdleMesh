@@ -351,7 +351,9 @@ fn digest_from_version(text: &str) -> Option<String> {
     if commit.len() < 7 {
         return None;
     }
-    Some(if commit.starts_with("cd959ba") { "llama.cpp-v0.9.0".into() } else { format!("llama.cpp-{commit}") })
+    // Seven characters, whatever length this build printed: the coordinator names releases the same way.
+    let commit = &commit[..7];
+    Some(if commit == "cd959ba" { "llama.cpp-v0.9.0".into() } else { format!("llama.cpp-{commit}") })
 }
 
 #[cfg(test)]
@@ -377,7 +379,7 @@ mod tests {
     #[test]
     fn the_digest_is_read_from_the_build() {
         assert_eq!(digest_from_version("version: 1.2.0-dev (build 1651, commit 5f7397193)\nbuilt with GNU"),
-                   Some("llama.cpp-5f7397193".into()));
+                   Some("llama.cpp-5f73971".into()));
         assert_eq!(digest_from_version("version: 0.9.0-dev (build 1, commit cd959ba)"), Some("llama.cpp-v0.9.0".into()));
         assert_eq!(digest_from_version("no version here"), None);
     }

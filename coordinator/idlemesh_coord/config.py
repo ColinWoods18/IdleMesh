@@ -74,6 +74,9 @@ class Settings:
     update_soak_min: float = 30
     update_confirm_min: float = 20
     update_window: str | None = None  # "HH:MM-HH:MM" local time when a deployment's nodes may switch; None: any
+    # This coordinator's own llama.cpp builds, one folder per backend digest (`<dir>/llama.cpp-<commit>/llama-server`):
+    # preferred over the release's portable build when a rollout moves to that digest.
+    llama_builds: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_LLAMA_BUILDS") or None)
     battery_handoff_s: float = 15
     fleet_min_copies: int = 1             # copies of each model in use; fleet windows may raise it (D-43)
     # Scheduled benchmark canaries (S8.6): how often (0: never), how long to wait for an idle deployment, and
@@ -207,6 +210,7 @@ class Settings:
                       **({"release_keys": list(site.updates.release_keys)} if site.updates.release_keys else {}),
                       "update_soak_min": site.updates.soak_min, "update_confirm_min": site.updates.confirm_min,
                       "update_window": site.updates.window,
+                      **({"llama_builds": site.updates.llama_builds} if site.updates.llama_builds else {}),
                       "recovery_wait_s": site.recovery.wait_s, "yield_finish_s": site.recovery.yield_finish_s,
                       "max_context_tokens": q.max_context_tokens, "max_output_tokens": q.max_output_tokens,
                       "default_output_tokens": q.default_output_tokens,

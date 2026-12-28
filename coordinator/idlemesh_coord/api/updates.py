@@ -48,9 +48,12 @@ def platform_of(caps: dict) -> str | None:
 
 
 def digest_of(manifest: dict) -> str | None:
-    """The backend digest a release's llama.cpp gives: `llama.cpp-<commit>`, as the agent reads it."""
-    commit = (manifest.get("llama_cpp") or {}).get("commit")
-    return f"llama.cpp-{commit}" if commit else None
+    """The backend digest a release's llama.cpp gives: `llama.cpp-<first 7 of the commit>`, as the agent reads it
+    (v0.9.0, cd959ba, keeps the name the fleet has always used)."""
+    commit = ((manifest.get("llama_cpp") or {}).get("commit") or "")[:7]
+    if len(commit) < 7:
+        return None
+    return "llama.cpp-v0.9.0" if commit == "cd959ba" else f"llama.cpp-{commit}"
 
 
 def verify(manifest_text: str, signature_b64: str, keys: list[str]) -> dict:
@@ -182,11 +185,16 @@ def _use_backend(app, version: str) -> None:
         return
     digest = digest_of(json.loads(rel["manifest"]))
     if digest and digest != rt.backend_digest:
-        rt.bin, rt.backend_digest = _dir(app, me, version), digest
+        # A build of the same commit made for this machine (native, or with its GPU) beats the portable one.
+        builds = app.state.settings.llama_builds
+        own = Path(builds) / digest if builds else None
+        exe = "llama-server.exe" if me.startswith("windows") else "llama-server"
+        rt.bin = own if own and (own / exe).exists() else _dir(app, me, version)
+        rt.backend_digest = digest
         if getattr(app.state, "replica_runtime", None) is not None:
             app.state.replica_runtime.backend_digest = digest
         obs.log(log, logging.INFO, "update: the coordinator's llama.cpp follows the release", version=version,
-                backend_digest=digest)
+                backend_digest=digest, bin=str(rt.bin))
 
 
 async def tick(app) -> None:

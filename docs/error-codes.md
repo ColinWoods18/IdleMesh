@@ -70,6 +70,7 @@ one code can be followed across components and counted in metrics.
 | `TELEMETRY_NO_CONSENT` | 403 | no | The device's owner has not consented to idle-data collection, so the coordinator refuses its telemetry. |
 | `TELEMETRY_REJECTED` | — | no | Agent: the coordinator refused a telemetry batch as invalid; the batch was dropped and counted as lost. |
 | `TELEMETRY_UPLOAD_FAILED` | — | yes | Agent: buffered telemetry could not be delivered; it stays on disk and is retried. |
+| `UPDATE_FAILED` | — | yes | Agent: a pushed release was refused (bad signature, wrong platform, not newer) or its download failed; it tries again later (D-53). |
 
 ## Workers and the tunnel
 

@@ -32,6 +32,7 @@ pub struct Offer {
     pub url: String,
 }
 
+#[derive(Clone)]
 pub struct Source {
     pub coordinator: String,
     pub device_token: String,

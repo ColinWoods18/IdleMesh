@@ -27,6 +27,7 @@ mod secure_fs;
 mod telemetry;
 mod throttle;
 mod tunnel;
+mod update;
 mod worker;
 
 use clap::{Parser, Subcommand};
@@ -371,6 +372,9 @@ struct HeartbeatReply {
     /// The reference model for the decode probe, when the coordinator can serve it (S5.6).
     #[serde(default)]
     decode_probe_model: Option<decode::Offer>,
+    /// A release to stage, or to switch to once staged (D-53).
+    #[serde(default)]
+    update: Option<update::Offer>,
 }
 
 #[derive(Deserialize)]
@@ -597,6 +601,14 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
         decode::Source { coordinator: st.coordinator.clone(), device_token: st.device_token.clone(),
                          fingerprint: st.coordinator_fingerprint.clone() });
     prober.offer(None); // starts at once when the model was named on the command line
+    // Pushed updates (D-53): stage releases the coordinator offers, switch when it says so.
+    let mut updater = update::Updater::new();
+    let update_source = decode::Source { coordinator: st.coordinator.clone(), device_token: st.device_token.clone(),
+                                         fingerprint: st.coordinator_fingerprint.clone() };
+    // The backend digest is read from the llama.cpp build itself (S10.6), so a new release reports its own.
+    let backend_digest = if st.simulate.is_some() { None } else {
+        opts.worker.as_ref().and_then(|w| update::llama_digest(&w.bin))
+    }.unwrap_or_else(|| st.backend_digest.clone());
     let worker_cfg = match opts.worker.clone() {
         Some(w) => Some(secure_worker(w, &st, &opts)?),
         None => None,
@@ -850,7 +862,7 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                     subnet = now_subnet;
                 }
             }
-            let mut caps = capabilities(&p, budget, rtt, &st.backend_digest, hw.as_ref());
+            let mut caps = capabilities(&p, budget, rtt, &backend_digest, hw.as_ref());
             if let Some(s) = &subnet {
                 caps["network"] = json!({"subnet": s});
             }
@@ -885,6 +897,9 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             }
             if let Some(r) = replicas.status() {
                 body["replica"] = r;
+            }
+            if let Some(u) = updater.report() {
+                body["update"] = u;
             }
             last_body = Some(body.clone());
             let started = Instant::now();
@@ -982,6 +997,14 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                         prefetcher.offer(m);
                     }
                     prober.offer(reply.decode_probe_model.as_ref());
+                    updater.confirm();
+                    if updater.offer(reply.update.as_ref(), &update_source) {
+                        info!(release = updater.running().unwrap_or("?"), "switching to the staged release");
+                        if let Some(w) = worker.as_mut() {
+                            w.halt("update");
+                        }
+                        std::process::exit(update::SWITCH_EXIT);
+                    }
                     if reply.assignment != assignment {
                         logging::set_deployment(reply.assignment.as_ref().and_then(|a| a["deployment_id"].as_str()));
                         info!(trace_id = %trace_id, "assignment: {}",

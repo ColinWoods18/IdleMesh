@@ -99,6 +99,7 @@
     {"code": "RELEASE_INCOMPLETE", "area": "deploy", "http": 409, "retryable": false, "meaning": "A file the release manifest lists is missing or does not match its size or SHA-256 (D-53)."},
     {"code": "RELEASE_OLDER", "area": "deploy", "http": 409, "retryable": false, "meaning": "The release is older than the last one rolled out; roll it out with older: true (D-53)."},
     {"code": "ROLLOUT_ACTIVE", "area": "deploy", "http": 409, "retryable": true, "meaning": "Another rollout is in progress; halt it or wait for it to finish (D-53)."},
+    {"code": "UPDATE_FAILED", "area": "node", "http": null, "retryable": true, "meaning": "Agent: a pushed release was refused (bad signature, wrong platform, not newer) or its download failed; it tries again later (D-53)."},
     {"code": "UPDATE_HALTED", "area": "deploy", "http": null, "retryable": false, "meaning": "A rollout stopped: a canary did not confirm, crashed, or went back to its old version (D-53)."},
     {"code": "CANARY_BUSY", "area": "deploy", "http": 409, "retryable": true, "meaning": "A canary pass is already running; try again when it ends."},
     {"code": "QUEUE_FULL", "area": "queue", "http": 429, "retryable": true, "meaning": "The caller or the deployment has too many queued requests; retry later."},

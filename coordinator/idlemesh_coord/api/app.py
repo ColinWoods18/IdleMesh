@@ -30,7 +30,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, compat, support, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, compat, support, updates, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
@@ -114,6 +114,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     app.state.login_attempts = {}
     app.state.request_times = {}  # (group, member) -> admission times in the last minute (S8.1)
     canary.init(app)  # scheduled benchmark canaries (S8.6)
+    updates.init(app)  # pushed updates (D-53)
     alerts.init(app)  # alerts for administrators (S8.7); after canary.init, whose regressions it receives
     fleet.init(app)  # fleet scaling (S8.9)
     federation.init(app)  # other networks' coordinators (S8.10)
@@ -130,7 +131,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
         with obs.bound(trace_id=tid):
             started = time.perf_counter()
             length = request.headers.get("content-length")
-            if length and int(length) > settings.max_body_bytes:
+            if length and int(length) > settings.max_body_bytes and not _RELEASE_FILE.match(request.url.path):
                 response = errors.respond(request, 413, "BODY_TOO_LARGE", "Request body exceeds 1 MiB.")
             else:
                 try:
@@ -157,6 +158,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     netprobe.register(app)
     canary.register(app)
     support.register(app)
+    updates.register(app)
     alerts.register(app)
     fleet.register(app)
     federation.register(app)
@@ -172,6 +174,9 @@ def S(request: Request) -> Store:
 
 # Routine node traffic (every node calls these every few seconds) is logged at debug level.
 _ROUTINE = ("/heartbeat", "/model-file")
+
+
+_RELEASE_FILE = re.compile(r"^/api/v1/releases/[^/]+/[^/]+/files/[^/]+$")  # D-53: up to 2 GiB each
 
 
 def _access_log(request: Request, status: int, elapsed_ms: float) -> None:
@@ -305,6 +310,10 @@ async def _liveness_monitor(app) -> None:
             await run_in_threadpool(alerts.maybe_evaluate, app)
         except Exception:  # noqa: BLE001 - never let alerts stop the liveness monitor
             log.exception("cannot check the alert rules", extra={"error_code": "INTERNAL"})
+        try:  # pushed updates (D-53): switches, reloads after them, canary stage, on their own task
+            updates.maybe_tick(app)
+        except Exception:  # noqa: BLE001 - never let updates stop the liveness monitor
+            log.exception("cannot start the update tick", extra={"error_code": "INTERNAL"})
         try:  # scheduled benchmark canaries (S8.6), on their own task
             canary.maybe_run(app)
         except Exception:  # noqa: BLE001 - never let canaries stop the liveness monitor
@@ -383,15 +392,15 @@ async def mark_unavailable(app, group_id: str, deployment_id: str, reason: str, 
                        json.dumps([s["device_id"] for s in served.placement.get("stages", [])]),
                        round(time.perf_counter() - served.since, 1), len(served.running),
                        round(yield_ms, 1) if yield_ms is not None else None))
-    if served and served.route == "split" and kind != "yield":
+    if served and served.route == "split" and kind not in ("yield", "update"):
         sched.group(group_id).reloading.add(served.model)  # requests in flight wait for the replacement (S8.4)
     sched.device_lost(group_id, deployment_id)
     sched.remove_deployment(group_id, deployment_id)
     await unload(app, deployment_id, worker_lost=reason)
-    if served and served.route == "split" and kind != "yield":
+    if served and served.route == "split" and kind not in ("yield", "update"):
         sched.group(group_id).reloading.discard(served.model)
         standby.on_loss(app, group_id, served, reason)
-    if served and kind not in ("scale_down", "yield"):
+    if served and kind not in ("scale_down", "yield", "update"):  # an update loads it back itself (D-53)
         fleet.soon(app)  # restore the copy soon (D-43), not at the next regular pass
 
 
@@ -549,7 +558,8 @@ def _planning_rtt(path_rtt: dict | None, device_id: str, heartbeat_rtt: float) -
 
 
 def _profiles(store: Store, group_id: str, settings: Settings, path_rtt: dict | None = None,
-              links: dict | None = None, availability=None, lost: dict | None = None) -> list[DeviceProfile]:
+              links: dict | None = None, availability=None, lost: dict | None = None,
+              switching: dict | None = None) -> list[DeviceProfile]:
     """Placement inputs per device. `links` is {device_id: (mbps, source)} from bandwidth tests (S5.3).
     `availability(device_id, node_state)` returns the predictor's (term, estimate) for a device (S6.3). `lost`
     is liveness's devices that failed a probe (D-43): not ready until they send a heartbeat again."""
@@ -561,6 +571,8 @@ def _profiles(store: Store, group_id: str, settings: Settings, path_rtt: dict | 
         reason = None if fresh else "device not ready (no valid heartbeat)"
         if fresh and lost and liveness.is_lost(lost, d["id"], d["last_seen"]):
             reason = "device did not answer a probe (D-43); waiting for its next heartbeat"
+        if fresh and switching and d["id"] in switching:
+            reason = "device is restarting into an update (D-53)"
         if fresh and worker and worker["state"] != "running":
             reason = f"inference worker stopped: {worker.get('last_stop_reason') or 'not started'}"
         bandwidth, source = cap["mem_bandwidth_gbps"], "reported"
@@ -882,6 +894,8 @@ def register(app: FastAPI) -> None:
         yielding.observe(request.app, device_id, caps.get("contribution"))  # S8.2: the owner is back, or left
         if body.log_level:
             caps["log_level"] = body.log_level
+        if body.update:
+            caps["update"] = body.update.model_dump(exclude_none=True)
         consent = body.consent.model_dump_json() if body.consent else d["consent"]
         if body.consent and consent != d["consent"]:
             obs.log(log, logging.INFO, "consent changed", idle_data=body.consent.idle_data,
@@ -920,7 +934,7 @@ def register(app: FastAPI) -> None:
         pending = request.app.state.prefetch.get(d["group_id"])
         manifest = pending["manifests"].get(device_id) if pending else None
         return {"policy": public_policy, "policy_rev": d["policy_rev"], "lease_s": settings.lease_s,
-                "assignment": assignment,
+                "assignment": assignment, "update": updates.offer(request.app, device_id, caps),
                 # Lets the agent tag its own and its worker's log lines with the requests it is serving (D-11).
                 "active_request_ids": on_it,
                 "prefetch": {"deployment_id": pending["deployment_id"], **manifest} if manifest else None,
@@ -1069,7 +1083,7 @@ def register(app: FastAPI) -> None:
                     for d in S(request).all("SELECT id, capabilities FROM devices WHERE group_id = ?", (group_id,))}
         for prof in _profiles(S(request), group_id, settings, request.app.state.path_rtt,
                               netprobe.figures(request.app), _availability(request.app),
-                              request.app.state.lost_devices):
+                              request.app.state.lost_devices, request.app.state.switching):
             state = ("unavailable" if not prof.ready else "paused" if prof.paused else
                      "incompatible" if prof.backend_digest not in (request.app.state.runtime.backend_digest,
                                                                    request.app.state.replica_runtime.backend_digest)
@@ -1099,7 +1113,7 @@ def register(app: FastAPI) -> None:
         local = getattr(request.app.state.runtime, "local_device", None)
         profiles = _profiles(S(request), group_id, settings, request.app.state.path_rtt,
                              await run_in_threadpool(netprobe.figures, request.app), _availability(request.app),
-                             request.app.state.lost_devices)
+                             request.app.state.lost_devices, request.app.state.switching)
         caps = {r["id"]: json.loads(r["capabilities"]) for r in S(request).all(
             "SELECT id, capabilities FROM devices WHERE group_id = ?", (group_id,))}
         # Router v1 (S7.2): whole-model replicas when a node can hold the model alone, else a split.

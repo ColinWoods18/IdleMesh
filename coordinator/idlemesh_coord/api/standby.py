@@ -138,7 +138,8 @@ async def deploy_split(app, group_id: str, model_name: str, request: dict, stand
         exclude |= {st["device_id"] for s in g.serving_model(model_name) for st in s.placement.get("stages", [])}
     local = getattr(app.state.runtime, "local_device", None)
     profiles = [p for p in _profiles(store, group_id, settings, app.state.path_rtt, netprobe.figures(app),
-                                     _availability(app), app.state.lost_devices) if p.device_id not in exclude]
+                                     _availability(app), app.state.lost_devices, app.state.switching)
+                if p.device_id not in exclude]
     # A replacement keeps the spread it was deployed with (D-45): over every eligible node left. A standby does not:
     # it would leave none for the next one.
     spread = bool(request.get("require_all")) and not standby

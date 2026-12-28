@@ -199,6 +199,16 @@ class Contribution(Strict):
 LogLevel = Literal["error", "warn", "info", "debug", "trace"]
 
 
+class UpdateStatus(Strict):
+    """Where a node stands with pushed updates (D-53)."""
+    release: str | None = Field(default=None, max_length=40)    # the release version it runs; None before any
+    staged: str | None = Field(default=None, max_length=40)     # downloaded, verified, waiting for its switch
+    state: Literal["idle", "downloading", "staged", "failed"] | None = None
+    progress: float | None = Field(default=None, ge=0, le=1)
+    error: str | None = Field(default=None, max_length=300)
+    failed: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=20)  # rolled back
+
+
 class HeartbeatIn(Strict):
     capabilities: Capabilities
     paused: bool = False  # effective local state after the agent applies owner policy
@@ -210,6 +220,7 @@ class HeartbeatIn(Strict):
     telemetry: TelemetryStatus | None = None
     contribution: Contribution | None = None  # S4.9
     log_level: LogLevel | None = None  # the agent's effective log level (S4.5)
+    update: UpdateStatus | None = None  # D-53: absent from agents without pushed updates
 
 
 class CrashReportIn(Strict):

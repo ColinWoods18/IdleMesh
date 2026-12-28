@@ -98,6 +98,13 @@ CREATE TABLE IF NOT EXISTS alerts (
   state TEXT NOT NULL, message TEXT NOT NULL, details TEXT, first_ts TEXT NOT NULL, last_ts TEXT NOT NULL,
   count INTEGER NOT NULL, acked_by TEXT, acked_at TEXT, resolved_at TEXT, resolution TEXT);
 CREATE INDEX IF NOT EXISTS alerts_active ON alerts (group_id, state, kind, subject);
+-- Pushed updates (D-53): published releases (never changed) and rollouts, one active at a time.
+CREATE TABLE IF NOT EXISTS releases (
+  version TEXT NOT NULL, platform TEXT NOT NULL, sequence INTEGER NOT NULL, manifest TEXT NOT NULL,
+  signature TEXT NOT NULL, published_at TEXT NOT NULL, PRIMARY KEY (version, platform));
+CREATE TABLE IF NOT EXISTS rollouts (
+  id TEXT PRIMARY KEY, version TEXT NOT NULL, stage TEXT NOT NULL, canary TEXT, older INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL, stage_at TEXT NOT NULL, confirmed_at TEXT, ended_at TEXT, reason TEXT);
 -- Error references shown to people (S9.4): IDs and codes only, never any text they sent.
 CREATE TABLE IF NOT EXISTS error_refs (
   reference TEXT PRIMARY KEY, ts TEXT NOT NULL, code TEXT NOT NULL, status INTEGER, path TEXT, trace_id TEXT,

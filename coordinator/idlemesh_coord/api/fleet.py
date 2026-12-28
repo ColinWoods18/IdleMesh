@@ -314,7 +314,8 @@ def _scale_up(app, gid: str, r: dict, count: int, b: dict, action: str = "up") -
         return []
     busy = _busy_nodes(app, gid)
     profiles = [p for p in _profiles(store, gid, settings, app.state.path_rtt, netprobe.figures(app),
-                                     _availability(app), app.state.lost_devices) if p.device_id not in busy]
+                                     _availability(app), app.state.lost_devices, app.state.switching)
+                if p.device_id not in busy]
     caps = {d["id"]: json.loads(d["capabilities"]) for d in store.all(
         "SELECT id, capabilities FROM devices WHERE group_id = ?", (gid,))}
     local = getattr(app.state.runtime, "local_device", None)

@@ -128,6 +128,12 @@ one code can be followed across components and counted in metrics.
 | `PREFETCH_UNSUPPORTED` | 409 | no | This backend or model cannot prefetch partitions to nodes. |
 | `RANGE_NOT_ASSIGNED` | 403 | no | The requested byte range is not part of this node's partition. |
 | `RANGE_REQUIRED` | 416 | no | A model-file download must request exactly one assigned byte range. |
+| `RELEASE_EXISTS` | 409 | no | A release with this version and platform is already published; releases never change (D-53). |
+| `RELEASE_INCOMPLETE` | 409 | no | A file the release manifest lists is missing or does not match its size or SHA-256 (D-53). |
+| `RELEASE_OLDER` | 409 | no | The release is older than the last one rolled out; roll it out with older: true (D-53). |
+| `RELEASE_UNSIGNED` | 400 | no | A release manifest is not signed by a configured release key, or no key is configured (D-53). |
+| `ROLLOUT_ACTIVE` | 409 | yes | Another rollout is in progress; halt it or wait for it to finish (D-53). |
+| `UPDATE_HALTED` | — | no | A rollout stopped: a canary did not confirm, crashed, or went back to its old version (D-53). |
 
 ## Queue and generation
 

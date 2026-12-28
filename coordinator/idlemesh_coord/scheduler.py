@@ -85,6 +85,7 @@ class Served:
     running: set = field(default_factory=set)   # request ids generating on this deployment
     since: float = field(default_factory=time.perf_counter)
     yielding: float | None = None   # since when a node of it yields to its owner (S8.2): no new work
+    updating: bool = False          # its nodes switch to a new release once it is idle (D-53): no new work
     yield_level: float = 1.0
     suspect: bool = False           # a silent reply's nodes are being probed (D-43): no new work meanwhile
     last_piece: float = 0           # perf_counter of the last piece of any reply: every node worked just then
@@ -107,7 +108,8 @@ class Served:
         return self.placement.get("route", "split")
 
     def free(self) -> bool:
-        return self.yielding is None and not self.suspect and len(self.running) < self.slots
+        return (self.yielding is None and not self.updating and not self.suspect
+                and len(self.running) < self.slots)
 
 
 @dataclass

@@ -66,6 +66,14 @@ class Settings:
     # at most `split_wait_s`, to answer again before the model is loaded again without it. 0: none.
     split_wait_s: float = 45
     split_wait_share: float = 0.1
+    # Pushed updates (D-53): the release public keys nodes and this coordinator trust (base64 Ed25519), where
+    # releases are kept (default: beside the database), and the rollout's pace.
+    release_keys: list = field(default_factory=lambda: [k for k in os.environ.get("IDLEMESH_RELEASE_KEYS", "")
+                                                          .split(",") if k])
+    release_dir: str | None = field(default_factory=lambda: os.environ.get("IDLEMESH_RELEASE_DIR") or None)
+    update_soak_min: float = 30
+    update_confirm_min: float = 20
+    update_window: str | None = None  # "HH:MM-HH:MM" local time when a deployment's nodes may switch; None: any
     battery_handoff_s: float = 15
     fleet_min_copies: int = 1             # copies of each model in use; fleet windows may raise it (D-43)
     # Scheduled benchmark canaries (S8.6): how often (0: never), how long to wait for an idle deployment, and
@@ -196,6 +204,9 @@ class Settings:
                       "probe_timeout_s": site.recovery.probe_timeout_s, "probe_tries": site.recovery.probe_tries,
                       "split_wait_s": site.recovery.split_wait_s,
                       "split_wait_share": site.recovery.split_wait_share,
+                      **({"release_keys": list(site.updates.release_keys)} if site.updates.release_keys else {}),
+                      "update_soak_min": site.updates.soak_min, "update_confirm_min": site.updates.confirm_min,
+                      "update_window": site.updates.window,
                       "recovery_wait_s": site.recovery.wait_s, "yield_finish_s": site.recovery.yield_finish_s,
                       "max_context_tokens": q.max_context_tokens, "max_output_tokens": q.max_output_tokens,
                       "default_output_tokens": q.default_output_tokens,

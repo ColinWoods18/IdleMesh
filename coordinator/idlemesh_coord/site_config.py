@@ -201,6 +201,14 @@ class Recovery(_Strict):
     battery_handoff_s: float = Field(15, ge=0, le=20)  # a node leaving for battery keeps serving this long at most
 
 
+class Updates(_Strict):
+    """Pushed updates (D-53, docs/design/updates.md)."""
+    release_keys: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9+/]{43}=$")]] = []  # base64 Ed25519 public keys
+    soak_min: float = Field(30, ge=0, le=10_080)   # canaries confirmed and healthy this long before everyone
+    confirm_min: float = Field(20, ge=1, le=1440)  # a switched node must come back on the version within this
+    window: str | None = Field(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
 class Queue(_Strict):
     per_user: int = Field(2, ge=1, le=100)
     total: int = Field(10, ge=1, le=100_000)
@@ -227,6 +235,7 @@ class SiteConfig(_Strict):
     queue: Queue = Queue()
     federation: Federation = Federation()
     recovery: Recovery = Recovery()
+    updates: Updates = Updates()
     model_temperatures: dict[str, Annotated[float, Field(ge=0, le=2)]] = {}  # model name or pattern; others: 0
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."

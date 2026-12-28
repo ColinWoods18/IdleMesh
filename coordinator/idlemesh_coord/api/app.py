@@ -1158,17 +1158,18 @@ def register(app: FastAPI) -> None:
             finally:
                 g.deploying.discard(model.name)  # counted as a pending prefetch now
         try:
-            loaded = await load_now(request.app, group_id, dep_id, explanation, p.member_id)
-        except RuntimeFailure as e:
-            raise ApiError(503 if e.retryable else 409, e.code, e.message, e.retryable)
+            try:
+                loaded = await load_now(request.app, group_id, dep_id, explanation, p.member_id)
+            except RuntimeFailure as e:
+                raise ApiError(503 if e.retryable else 409, e.code, e.message, e.retryable)
+            out = {"deployment_id": dep_id, "model": model.name, "state": "ready", "loaded": loaded,
+                   "explanation": explanation}
+            if body.standby:  # S8.4: a second split on other nodes, ready to take over
+                sid = await standby.deploy_split(request.app, group_id, model.name, body.model_dump(), standby=True,
+                                                 kind="standby", t0=time.perf_counter(), reason="requested at deploy")
+                out["standby"] = {"deployment_id": sid, "state": "ready" if sid else "infeasible"}
         finally:
-            g.deploying.discard(model.name)
-        out = {"deployment_id": dep_id, "model": model.name, "state": "ready", "loaded": loaded,
-               "explanation": explanation}
-        if body.standby:  # S8.4: a second split on other nodes, ready to take over
-            sid = await standby.deploy_split(request.app, group_id, model.name, body.model_dump(), standby=True,
-                                             kind="standby", t0=time.perf_counter(), reason="requested at deploy")
-            out["standby"] = {"deployment_id": sid, "state": "ready" if sid else "infeasible"}
+            g.deploying.discard(model.name)  # until the standby is loaded too: the fleet must not load one beside it
         return out
 
     async def _start_prefetch(request: Request, group_id: str, dep_id: str, model_name: str, meta: dict,

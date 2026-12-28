@@ -15,7 +15,7 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 
 - [ ] Diff the server's coordinator files against the last installed commit (another session edits them in place).
       Back them up to `~/idlemesh/backups/<date>-before-d53`.
-- [ ] Install the new coordinator (`sprint-9` up to `b6eff8d`). In `site.yaml`, add `updates.release_keys`
+- [ ] Install the new coordinator (`sprint-9`, latest). In `site.yaml`, add `updates.release_keys`
       (`3LsOD1Hi9sbJBv14HVz6REa1sCMOvalebAFeCA2VUrk=`) and `updates.llama_builds` (a folder
       `llama.cpp-5f73971` pointing at `~/.cache/idlemesh/llama.cpp-b13760/build/bin`). Point
       `IDLEMESH_LLAMACPP_BIN` in `start-coordinator.sh` at the same b13760 build.
@@ -44,6 +44,9 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 - [ ] **First real push:** a small test release (`2026.12.28-2`) rolled out with `pilot release roll`. Free nodes
       switch at once, a split's nodes switch together, and the model loads once. Nobody touches a machine.
 - [ ] A deliberately bad build halts at the canary stage (S10.7 acceptance).
+- [ ] Kill switch live (S10.8): `pilot kill-switch off` stops every node within a heartbeat; `on` brings them
+      back. Then a config change and its rollback (`pilot config set yield_level=0.05`, `pilot config rollback 0`)
+      shows on every node in `pilot config show`.
 
 ## 2. Machines that need hands
 

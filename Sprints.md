@@ -379,8 +379,16 @@ one install by hand, every later update pushed (D-53, [docs/design/updates.md](d
 
 | ID | Status |
 |---|---|
-| S10.6 | 🟡 Nodes report the release they run and the llama.cpp digest read from the build; `pilot versions`. Config versions not yet |
-| S10.7 | 🟡 Built and tested on one machine (real agent and coordinator, both launchers). The first fleet rollout waits for the next installers to be on the nodes; the bad-build halt is tested against the API, not yet live |
+| S10.1 | ✅ `release.yml`, started by hand: Linux and Windows programs at a pinned llama.cpp tag, trusting `contracts/release-keys.txt`; signed on the developer PC |
+| S10.2 | ⛔ Needs an Authenticode certificate and an Apple Developer ID (long lead). Until then releases are signed with the D-53 release key, which the agent checks; Windows may warn on the first hand install |
+| S10.3 | ✅ as D-48: the per-user one-click `IdleMeshSetup.exe` (consent, memory limit, sign-in choice; setup code inside). No MSI unless IT asks (D-54) |
+| S10.4 | 🟡 Linux: `IdleMeshSetup.run`, same flow. macOS: not built yet (the MacBook is the only Mac) |
+| S10.5 | ✅ `IdleMeshSetup.exe --silent [--memory-gb N] [--at-sign-in]`, `bash IdleMeshSetup.run --yes [...]`; installers can now be made offline, with codes for up to 100 computers for a year |
+| S10.6 | ✅ Nodes report their release, agent, llama.cpp digest (read from the build) and node configuration version; `pilot versions`, `pilot config show`. A different llama.cpp is never placed in a split (exact digest match) |
+| S10.7 | 🟡 Built and tested on one machine (real agent and coordinator, both launchers). The first fleet rollout and the bad-build halt wait for the office visit ([office-visit.md](docs/runbooks/office-visit.md)) |
+| S10.8 | ✅ Node configuration versions with rollback and audit; kill switch (D-54). API tests |
+| S10.9 | ⛔ Needs the campus antivirus product and IT's allowlist process |
+| S10.10 | ✅ Uninstall removes everything, every version included (checked on a trial folder) |
 
 ---
 

@@ -1,0 +1,3 @@
+# Release public keys (D-53): base64 Ed25519, one per line. Agents are built to trust these.
+# The private key stays on the developer PC (scripts/release.py keygen).
+3LsOD1Hi9sbJBv14HVz6REa1sCMOvalebAFeCA2VUrk=

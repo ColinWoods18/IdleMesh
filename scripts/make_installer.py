@@ -77,11 +77,17 @@ def cargo(folder: Path, target: str, **env) -> Path:
     return out / "release"
 
 
+KEYS_FILE = ROOT / "contracts" / "release-keys.txt"
+
+
 def keys() -> str:
-    """The release public key the agent is built to trust."""
-    if not release.DEFAULT_KEY.exists():
-        sys.exit(f"No release key at {release.DEFAULT_KEY}: run `python scripts/release.py keygen` first.")
-    return release.public_b64(release.load_key(release.DEFAULT_KEY))
+    """The release public keys the agent is built to trust (contracts/release-keys.txt). Where the private key is
+    at hand, it must be one of them: a build that could not take this PC's releases is refused."""
+    listed = [ln.strip() for ln in KEYS_FILE.read_text(encoding="utf-8").splitlines()
+              if ln.strip() and not ln.startswith("#")]
+    if release.DEFAULT_KEY.exists() and release.public_b64(release.load_key(release.DEFAULT_KEY)) not in listed:
+        sys.exit(f"The release key at {release.DEFAULT_KEY} is not in {KEYS_FILE}.")
+    return ",".join(listed)
 
 
 def llama_version(llama: Path) -> tuple[str | None, int | None]:
@@ -126,7 +132,8 @@ def build_linux(a) -> None:
     (LINUX_PAYLOAD / "idlemesh").write_bytes(script("idlemesh"))  # the control script travels with the programs
     (LINUX_PAYLOAD / "THIRD-PARTY-NOTICES.txt").write_text(notices(a.llama), encoding="utf-8", newline="\n")
     print(f"built {LINUX_PAYLOAD}")
-    make_release(a, LINUX_PAYLOAD, "linux-x86_64")
+    if not a.programs_only:
+        make_release(a, LINUX_PAYLOAD, "linux-x86_64")
 
 
 def script(name: str) -> bytes:
@@ -181,6 +188,8 @@ def build(a) -> None:
         if m := NOT_ON_WINDOWS.search(f.read_bytes()):
             sys.exit(f"{f.name} needs {m.group().decode()}, which a fresh Windows computer may not have.")
     (payload / "THIRD-PARTY-NOTICES.txt").write_text(notices(a.llama), encoding="utf-8")
+    if a.programs_only:
+        return print(f"built {payload}")
     rel = make_release(a, payload, "windows-x86_64")
     # The installer carries the release as the first version; installed, it is the launcher (D-53).
     first = CACHE / "first-version"
@@ -270,6 +279,8 @@ def main() -> None:
     b.add_argument("--version", default=time.strftime("%Y.%m.%d") + "-1",
                    help="the release's name (default: today, -1); a new name for every build")
     b.add_argument("--sequence", type=int, help="rises with every release (default: the time)")
+    b.add_argument("--programs-only", action="store_true",
+                   help="only the programs (CI, S10.1): no release, no installer; sign them with release.py make")
     b.set_defaults(f=build)
     m = sub.add_parser("make")
     m.add_argument("--uses", type=int, default=100, help="how many computers it can add (up to 100)")

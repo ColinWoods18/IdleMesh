@@ -1,0 +1,55 @@
+# Release programs (S10.1, D-53): the agent, the Windows control window and the pinned llama.cpp, built for every
+# platform the installers cover. Started by hand only. The programs are not a release yet: download the artifacts
+# and sign them on the developer PC with scripts/release.py make (the private key never comes here), then
+# publish with scripts/pilot.py release publish.
+name: Release programs
+
+on:
+  workflow_dispatch:
+    inputs:
+      llama_tag:
+        description: llama.cpp release tag every node runs
+        default: b13760
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  programs:
+    name: programs (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, platform: linux-x86_64, flag: --linux, payload: linux-payload}
+          - {os: windows-latest, platform: windows-x86_64, flag: "", payload: payload}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: llama.cpp ${{ inputs.llama_tag }}
+        run: git clone -q --depth 1 --branch "${{ inputs.llama_tag }}" https://github.com/ggml-org/llama.cpp "$HOME/llama.cpp-${{ inputs.llama_tag }}"
+
+      - name: Build
+        run: |
+          python -m pip install -q cryptography httpx
+          python scripts/make_installer.py build ${{ matrix.flag }} --programs-only --llama "$HOME/llama.cpp-${{ inputs.llama_tag }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idlemesh-${{ matrix.platform }}-llama-${{ inputs.llama_tag }}
+          path: ~/.cache/idlemesh-installer/${{ matrix.payload }}/
+          if-no-files-found: error

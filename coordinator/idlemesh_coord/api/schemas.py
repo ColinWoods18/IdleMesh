@@ -393,6 +393,14 @@ class EnrollmentCodeIn(Strict):
     valid_minutes: int = Field(default=10, ge=1, le=366 * 24 * 60)  # an installer may keep working a year
 
 
+class RegisterCodeIn(Strict):
+    """A setup code made offline, with an installer (`make_installer.py make --offline`): only its SHA-256."""
+    code_id: str = Field(pattern=r"^enr_[0-9a-f]{16}$")
+    verifier: str = Field(pattern=r"^[0-9a-f]{64}$")
+    uses: int = Field(ge=1, le=100)
+    expires_at: AwareDatetime
+
+
 class RequestIn(Strict):
     model: str
     messages: list[MessageIn] = Field(min_length=1)

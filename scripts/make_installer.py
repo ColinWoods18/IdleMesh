@@ -2,6 +2,10 @@
 
   python scripts/make_installer.py build                  compile everything into one program (no setup code in it)
   python scripts/make_installer.py make --uses 8 --days 7 add a setup code for 8 computers, valid for 7 days
+  python scripts/make_installer.py make --offline --coordinator https://HOST:8765 --fingerprint FP
+                                                          the same, with no coordinator at hand: the code is made
+                                                          here and works once `register` gives the coordinator its hash
+  python scripts/make_installer.py register               send the hashes of offline codes to the coordinator
   python scripts/make_installer.py revoke CODE_ID         stop that installer from adding more computers
 
 Add `--linux` to `build` and `make` for the Linux one. `build` also makes the signed release of what it built
@@ -14,6 +18,7 @@ The finished file lets whoever holds it add a computer to the group, so it is wr
 (--out), and its code expires.
 """
 import argparse
+import datetime as dt
 import hashlib
 import io
 import json
@@ -38,6 +43,7 @@ PROGRAM = CACHE / "IdleMesh.exe"
 LINUX = ROOT / "installer" / "linux"
 LINUX_PAYLOAD = CACHE / "linux-payload"
 RELEASES = CACHE / "releases"
+PENDING = CACHE / "pending-codes.json"  # offline codes waiting for `register`: their hashes only, never the secret
 LINUX_IMAGE = "rust:1-bullseye"  # an old glibc (2.31), so the programs run on Ubuntu 20.04 and later
 MAGIC = b"IDLEMESH-SETUP-1"  # as in installer/windows/src/config.rs
 LLAMA_PROGRAMS = ("ggml-rpc-server", "llama-bench", "llama-server")
@@ -204,14 +210,49 @@ def make(a) -> None:
     a.out = a.out or CACHE / ("IdleMeshSetup.run" if a.linux else "IdleMeshSetup.exe")
     if ROOT in a.out.resolve().parents:
         sys.exit("--out must be outside the repository: the file holds a secret code.")
-    state = pilot.load()
-    c = pilot.check(pilot.client(state).post("/api/v1/devices/enrollment-codes", json={
-        "uses": a.uses, "valid_minutes": round(a.days * 24 * 60)}))
-    setup = {"coordinator": state["base"], "fingerprint": c["coordinator_fingerprint"],
-             "node_address": f"{urlsplit(state['base']).hostname}:{a.node_port}", "code": c["code"],
-             "backend_digest": a.backend_digest}
+    if a.offline:
+        if not (a.coordinator and a.fingerprint):
+            sys.exit("--offline needs --coordinator and --fingerprint.")
+        import secrets
+        base, fp = a.coordinator, a.fingerprint
+        cid, secret = f"enr_{secrets.token_hex(8)}", secrets.token_urlsafe(24)  # as the coordinator makes them
+        expires = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=a.days)).isoformat(timespec="seconds")
+        c = {"code": f"{cid}.{secret}", "code_id": cid, "uses": a.uses, "expires_at": expires}
+    else:
+        import pilot
+        state = pilot.load()
+        base = state["base"]
+        c = pilot.check(pilot.client(state).post("/api/v1/devices/enrollment-codes", json={
+            "uses": a.uses, "valid_minutes": round(a.days * 24 * 60)}))
+        fp = c["coordinator_fingerprint"]
+    setup = {"coordinator": base, "fingerprint": fp, "node_address": f"{urlsplit(base).hostname}:{a.node_port}",
+             "code": c["code"], "backend_digest": a.backend_digest}
     (finish_linux if a.linux else finish)(a.out, setup)
+    if a.offline:
+        pending = json.loads(PENDING.read_text(encoding="utf-8")) if PENDING.exists() else []
+        pending.append({"code_id": c["code_id"], "verifier": hashlib.sha256(c["code"].split(".", 1)[1].encode())
+                        .hexdigest(), "uses": a.uses, "expires_at": c["expires_at"], "installer": str(a.out)})
+        PENDING.write_text(json.dumps(pending, indent=1), encoding="utf-8")
+        print("not usable until `register` gives the coordinator its hash")
     print(f"{a.out}\nfor {c['uses']} computers, until {c['expires_at']}\nto cancel it: revoke {c['code_id']}")
+
+
+def register(a) -> None:
+    import pilot
+    pending = json.loads(a.pending.read_text(encoding="utf-8")) if a.pending.exists() else []
+    if not pending:
+        sys.exit("No offline codes waiting.")
+    c, left = pilot.client(pilot.load()), []
+    for p in pending:
+        r = c.post("/api/v1/devices/enrollment-codes/register", json={k: p[k] for k in
+                                                                       ("code_id", "verifier", "uses", "expires_at")})
+        if r.status_code in (201, 409):
+            print(f"{p['code_id']} ({Path(p['installer']).name}): "
+                  f"{'registered' if r.status_code == 201 else 'was registered already'}")
+        else:
+            left.append(p)
+            print(f"{p['code_id']}: {r.status_code} {r.text[:200]}")
+    a.pending.write_text(json.dumps(left, indent=1), encoding="utf-8")
 
 
 def revoke(a) -> None:
@@ -238,7 +279,13 @@ def main() -> None:
                    help="only for agents that cannot read it from llama.cpp itself (all from D-53 on can)")
     m.add_argument("--linux", action="store_true")
     m.add_argument("--out", type=Path)
+    m.add_argument("--offline", action="store_true", help="make the code here; `register` it later")
+    m.add_argument("--coordinator", help="with --offline: https://HOST:PORT the nodes join")
+    m.add_argument("--fingerprint", help="with --offline: the coordinator's control certificate fingerprint")
     m.set_defaults(f=make)
+    g = sub.add_parser("register")
+    g.add_argument("--pending", type=Path, default=PENDING, help="the offline codes file (copy it where pilot runs)")
+    g.set_defaults(f=register)
     r = sub.add_parser("revoke")
     r.add_argument("code_id")
     r.set_defaults(f=revoke)

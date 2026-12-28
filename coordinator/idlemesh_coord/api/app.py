@@ -34,7 +34,7 @@ from . import alerts, canary, compat, support, updates, federation, fleet, diagn
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
-                      EnrollmentCodeIn, ForkIn,
+                      EnrollmentCodeIn, ForkIn, RegisterCodeIn,
                       HeartbeatIn, InviteIn, LoginIn, OS_NOTICES, PolicyPatch, RecoverIn, RedeemIn, RequestIn,
                       TelemetryBatchIn)
 
@@ -823,6 +823,26 @@ def register(app: FastAPI) -> None:
                       " VALUES (?,?,?,?,?,?)", (eid, p.group_id, p.member_id, verifier(secret), iso(expires), body.uses))
             S(request).audit(c, p.group_id, p.member_id, "enrollment_code.create", eid)
         out = {"code": f"{eid}.{secret}", "code_id": eid, "uses": body.uses, "expires_at": iso(expires)}
+        if request.app.state.control_fingerprint:
+            out["coordinator_fingerprint"] = request.app.state.control_fingerprint
+        return out
+
+    @app.post("/api/v1/devices/enrollment-codes/register", status_code=201, tags=["devices"])
+    async def register_enrollment_code(body: RegisterCodeIn, request: Request, p: Principal = Depends(current)):
+        """Accept a setup code an administrator made offline for an installer; the coordinator gets only its hash."""
+        require_session(p)
+        require_admin(p)
+        expires = body.expires_at
+        if not now() < expires <= now() + timedelta(days=366):
+            raise ApiError(400, "INVALID_FIELDS", "expires_at must be in the future and at most a year away.")
+        if S(request).one("SELECT 1 FROM enrollment_codes WHERE id = ?", (body.code_id,)):
+            raise ApiError(409, "INVALID_FIELDS", "This code is registered already.")
+        with S(request).tx() as c:
+            c.execute("INSERT INTO enrollment_codes (id, group_id, member_id, verifier, expires_at, uses_left)"
+                      " VALUES (?,?,?,?,?,?)", (body.code_id, p.group_id, p.member_id, body.verifier, iso(expires),
+                                                body.uses))
+            S(request).audit(c, p.group_id, p.member_id, "enrollment_code.register", body.code_id)
+        out = {"code_id": body.code_id, "uses": body.uses, "expires_at": iso(expires)}
         if request.app.state.control_fingerprint:
             out["coordinator_fingerprint"] = request.app.state.control_fingerprint
         return out

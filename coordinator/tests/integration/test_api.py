@@ -292,6 +292,28 @@ def test_a_setup_code_covers_several_machines_until_it_is_used_up_or_revoked(cli
     assert group["bob"].delete(f"/api/v1/devices/enrollment-codes/{out['code_id']}").status_code == 404
 
 
+def test_a_code_made_offline_with_an_installer_works_once_registered(client, group):
+    import hashlib
+    import secrets
+    from datetime import datetime, timedelta, timezone
+    alice = group["alice"]
+    cid, secret = f"enr_{secrets.token_hex(8)}", secrets.token_urlsafe(24)
+    body = {"code": f"{cid}.{secret}", "name": "x", "public_key": "k", "policy": {"memory_cap_bytes": GB},
+            "capabilities": {"os": "t", "arch": "t", "backend_digest": "fake-runtime-0.1", "formats": ["gguf"],
+                             "allocatable_bytes": GB, "mem_bandwidth_gbps": 10, "rtt_ms": 1}}
+    assert client.post("/api/v1/devices/enroll", json=body).status_code == 404  # not registered yet
+    reg = {"code_id": cid, "verifier": hashlib.sha256(secret.encode()).hexdigest(), "uses": 2,
+           "expires_at": (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()}
+    assert group["bob"].post("/api/v1/devices/enrollment-codes/register", json=reg).status_code == 403
+    r = alice.post("/api/v1/devices/enrollment-codes/register", json=reg)
+    assert r.status_code == 201 and r.json()["uses"] == 2
+    assert alice.post("/api/v1/devices/enrollment-codes/register", json=reg).status_code == 409
+    assert [client.post("/api/v1/devices/enroll", json=body).status_code for _ in range(3)] == [201, 201, 404]
+    too_long = reg | {"code_id": f"enr_{secrets.token_hex(8)}",
+                      "expires_at": (datetime.now(timezone.utc) + timedelta(days=400)).isoformat()}
+    assert alice.post("/api/v1/devices/enrollment-codes/register", json=too_long).status_code == 400
+
+
 # --- Membership revocation (FR 04) ------------------------------------------------------------------
 def test_member_removal_revokes_sessions_keys_and_devices(client, group, deployed, reference_devices):
     alice, bob, gid = group["alice"], group["bob"], group["group"]["group_id"]

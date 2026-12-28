@@ -611,7 +611,7 @@
           },
           "valid_minutes": {
             "default": 10,
-            "maximum": 43200.0,
+            "maximum": 527040.0,
             "minimum": 1.0,
             "title": "Valid Minutes",
             "type": "integer"

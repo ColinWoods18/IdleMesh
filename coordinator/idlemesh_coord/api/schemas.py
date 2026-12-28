@@ -390,7 +390,7 @@ MAX_OUTPUT_TOKENS = 32_768  # the hard limit; a site's own is settings.max_outpu
 class EnrollmentCodeIn(Strict):
     """Defaults: one machine, within 10 minutes. An installer's code (D-48) covers several machines for longer."""
     uses: int = Field(default=1, ge=1, le=100)
-    valid_minutes: int = Field(default=10, ge=1, le=30 * 24 * 60)
+    valid_minutes: int = Field(default=10, ge=1, le=366 * 24 * 60)  # an installer may keep working a year
 
 
 class RequestIn(Strict):

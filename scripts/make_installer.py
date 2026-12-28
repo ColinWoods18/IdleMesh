@@ -231,8 +231,8 @@ def main() -> None:
     b.add_argument("--sequence", type=int, help="rises with every release (default: the time)")
     b.set_defaults(f=build)
     m = sub.add_parser("make")
-    m.add_argument("--uses", type=int, default=1)
-    m.add_argument("--days", type=float, default=7)
+    m.add_argument("--uses", type=int, default=100, help="how many computers it can add (up to 100)")
+    m.add_argument("--days", type=float, default=365, help="how long the installer can add computers (up to 366)")
     m.add_argument("--node-port", type=int, default=8770)
     m.add_argument("--backend-digest", default="llama.cpp-v0.9.0",
                    help="only for agents that cannot read it from llama.cpp itself (all from D-53 on can)")

@@ -295,6 +295,22 @@ def ask(c: httpx.Client, prompt: str, max_tokens: int) -> dict:
             "completion_tokens": s["usage"]["completion_tokens"], "answer": answer}
 
 
+def cmd_reference(a) -> None:
+    """Everything behind an error reference a person quoted (S9.4)."""
+    r = check(client(load()).get(f"/api/v1/support/references/{a.reference}"))
+    print(f"{r['reference']}  {r['ts']}  {r['code']}  status={r['status']}  path={r['path']}")
+    print(f"  trace {r['trace_id']}  request {r['request_id']}  member {r['member_id']}")
+    if r["request"]:
+        q = r["request"]
+        print(f"  request: {q['status']} attempt {q['attempt']} model {q['model']} on {q['deployment_id']},"
+              f" {q['created_at']} to {q['updated_at']}")
+    if not r["log_file"]:
+        print("  (the coordinator logs to stderr only: no log lines to show)")
+    for ln in r["log_lines"]:
+        print(f"  {ln['ts'][11:23]} {ln['level']:<7} {ln['logger'].split('.')[-1]:<10} {ln['message']}"
+              f"{'  ' + ln['error_code'] if ln.get('error_code') else ''}")
+
+
 def cmd_ask(a) -> None:
     res = ask(client(load()), a.prompt, a.max_tokens)
     print(res["answer"])
@@ -395,6 +411,8 @@ def main() -> None:
     q = sub.add_parser("ask")
     q.add_argument("prompt")
     q.add_argument("--max-tokens", type=int, default=64)
+    ref = sub.add_parser("reference", help="look up an error reference a person quoted (IM-XXXX-XXXX)")
+    ref.add_argument("reference")
     b = sub.add_parser("bench")
     b.add_argument("--n", type=int, default=10)
     b.add_argument("--max-tokens", type=int, default=64)
@@ -404,7 +422,7 @@ def main() -> None:
     {"setup": cmd_setup, "login": cmd_login, "code": cmd_code, "metrics-key": cmd_metrics_key,
      "devices": cmd_devices, "deploy": cmd_deploy,
      "status": cmd_status, "ask": cmd_ask, "bench": cmd_bench, "policy": cmd_policy, "network": cmd_network,
-     "bandwidth-test": cmd_bandwidth_test}[a.cmd](a)
+     "bandwidth-test": cmd_bandwidth_test, "reference": cmd_reference}[a.cmd](a)
 
 
 if __name__ == "__main__":

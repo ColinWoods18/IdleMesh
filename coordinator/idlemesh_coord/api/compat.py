@@ -111,7 +111,8 @@ def register(app: FastAPI) -> None:
         if final is None or final["type"] != "completed":
             payload = (final or {}).get("payload", {})
             raise ApiError(503 if payload.get("retryable", True) else 500, payload.get("code", "CANCELLED"),
-                           payload.get("message", "The request did not complete."), payload.get("retryable", True))
+                           payload.get("message", "The request did not complete."), payload.get("retryable", True),
+                           reference=payload.get("reference"))
         usage = final["payload"]["usage"]
         return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": created, "model": model,
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": "".join(text)},
@@ -146,9 +147,11 @@ async def _stream(ch, rid: str, created: int, model: str):
         elif ev["type"] in ("failed", "cancelled"):
             p = ev["payload"]
             # Terminal error event after headers were sent; never a success marker (spec 9.3).
-            yield "data: " + json.dumps({"error": {"code": p.get("code", "CANCELLED"),
-                                                   "message": p.get("message", "The request was cancelled."),
-                                                   "retryable": p.get("retryable", True)}}) + "\n\n"
+            err = {"code": p.get("code", "CANCELLED"), "message": p.get("message", "The request was cancelled."),
+                   "retryable": p.get("retryable", True)}
+            if p.get("reference"):
+                err["reference"] = p["reference"]
+            yield "data: " + json.dumps({"error": err}) + "\n\n"
             return
 
 

@@ -15,6 +15,23 @@ and why.
 
 ---
 
+## 2026-12-28 — Sprint 9 (in progress): user-facing error references
+
+### What changed so far
+
+| ID | Change |
+|---|---|
+| S9.4 | Every error a person sees carries `error.reference`, a short ID such as `IM-7K3Q-9M2X` (`IM-` and 8 Crockford base32 characters, 40 random bits). It is on every JSON error (`api/errors.py` `respond`: API errors, invalid fields, 404/405, 413 and the last-resort 500, whose message now quotes the reference instead of the trace ID), on a failed reply's `failed` event, in the OpenAI-style and Ollama-style errors (streamed or not), and as `error_reference` on the request. A failed request issues one reference, and every API shows that same one. Each is recorded in the new `error_refs` table (code, status, path without query, trace ID, request ID, group, member; never any text the person sent), logged as "error reference issued", and named on the exchange's access line. `GET /api/v1/support/references/{ref}` (administrators of its group) returns the error, its request and every coordinator log line with its trace or request ID, oldest first (at most 500; rotated files included); a reference may be typed in lower case, without dashes or with O for 0. `pilot reference IM-XXXX-XXXX` prints it. References follow the telemetry retention. |
+
+### Verified so far
+
+- `tests/integration/test_error_references.py` (7): format and loose typing; an HTTP error leads to its trace and
+  log lines; a failed reply has one reference in its event, its row and the lookup, with no prompt text stored; the
+  OpenAI and Ollama endpoints show the request's own reference; a crash quotes its reference; only administrators
+  of the group look it up; retention. `test_logging.py` updated: the 500 message quotes the reference.
+- Unit 230 passed; integration all passed except `test_prefetch.py::test_unaccepted_license_fails_the_deployment`
+  (needs a Mac; fails the same before this change).
+
 ## 2026-12-09 — Hardware checks on the three machines (Sprints 5, 7 and 8)
 
 Status: **in progress on branch `sprint-8`**. The checks in

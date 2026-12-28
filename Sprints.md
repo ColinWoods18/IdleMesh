@@ -348,6 +348,12 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 
 **Demo:** sign in, queue, chat, then trigger an error and trace it from its reference ID.
 
+**Status** (in progress on branch `sprint-9`; details in [changes.md](changes.md), "Sprint 9"):
+
+| ID | Status |
+|---|---|
+| S9.4 | ✅ `error.reference` (`IM-XXXX-XXXX`) on every error a person sees, the same one on every API for a failed reply; `GET /api/v1/support/references/{ref}` and `pilot reference` give the error, its request and its log lines. API tests |
+
 ## Sprint 10 · Signed installers and the update channel
 
 **Goal:** a new workstation joins by double-clicking a signed installer (D-07, D-08), and fixes reach

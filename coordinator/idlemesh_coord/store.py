@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS requests (
   branch_id TEXT NOT NULL, deployment_id TEXT NOT NULL, visibility TEXT NOT NULL, status TEXT NOT NULL,
   context_message_ids TEXT NOT NULL, max_output_tokens INTEGER NOT NULL, temperature REAL, seed INTEGER,
   client_request_id TEXT, payload_fingerprint TEXT, finish_reason TEXT, prompt_tokens INTEGER,
-  completion_tokens INTEGER, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, model TEXT);
+  completion_tokens INTEGER, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, model TEXT,
+  error_reference TEXT);
 -- Models a group added itself (S7.5, D-10): the file, its checks, and who accepted which licence when.
 CREATE TABLE IF NOT EXISTS models (
   group_id TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL, nbytes INTEGER NOT NULL,
@@ -97,6 +98,11 @@ CREATE TABLE IF NOT EXISTS alerts (
   state TEXT NOT NULL, message TEXT NOT NULL, details TEXT, first_ts TEXT NOT NULL, last_ts TEXT NOT NULL,
   count INTEGER NOT NULL, acked_by TEXT, acked_at TEXT, resolved_at TEXT, resolution TEXT);
 CREATE INDEX IF NOT EXISTS alerts_active ON alerts (group_id, state, kind, subject);
+-- Error references shown to people (S9.4): IDs and codes only, never any text they sent.
+CREATE TABLE IF NOT EXISTS error_refs (
+  reference TEXT PRIMARY KEY, ts TEXT NOT NULL, code TEXT NOT NULL, status INTEGER, path TEXT, trace_id TEXT,
+  request_id TEXT, group_id TEXT, member_id TEXT);
+CREATE INDEX IF NOT EXISTS error_refs_ts ON error_refs (ts);
 -- Scheduled benchmark canaries (S8.6): one row per golden prompt run on a deployment; synthetic prompts only.
 CREATE TABLE IF NOT EXISTS canary_runs (
   id TEXT PRIMARY KEY, ts TEXT NOT NULL, group_id TEXT NOT NULL, deployment_id TEXT, model TEXT, route TEXT,
@@ -224,6 +230,7 @@ class Store:
         if version < 8:  # D-48: a setup code for several machines (an installer carries it)
             add_column("enrollment_codes", "uses_left", "INTEGER NOT NULL DEFAULT 1")
         add_column("inference_events", "versions", "TEXT")  # S7.6, added after the first version-7 databases
+        add_column("requests", "error_reference", "TEXT")  # S9.4: the reference shown when the request failed
         if version < SCHEMA_VERSION:
             c.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
 

@@ -36,6 +36,12 @@ def bearer(request: Request) -> str | None:
 
 
 async def current(request: Request) -> Principal:
+    p = await _current(request)
+    request.state.principal = p  # an error's reference records who saw it (S9.4)
+    return p
+
+
+async def _current(request: Request) -> Principal:
     store, settings = request.app.state.store, request.app.state.settings
     token = bearer(request)
     if token:

@@ -107,7 +107,8 @@ async def _respond(request: Request, p: Principal, req: RequestIn, stream: bool,
 
     def error(ev: dict) -> dict:
         pl = ev["payload"]
-        return {"error": pl.get("message", "The request did not complete."), "code": pl.get("code", "CANCELLED")}
+        return {"error": pl.get("message", "The request did not complete."), "code": pl.get("code", "CANCELLED"),
+                **({"reference": pl["reference"]} if pl.get("reference") else {})}
 
     if stream:
         async def lines():
@@ -149,7 +150,8 @@ async def _respond(request: Request, p: Principal, req: RequestIn, stream: bool,
     if final["type"] != "completed":
         pl = final["payload"]
         raise ApiError(503 if pl.get("retryable", True) else 500, pl.get("code", "CANCELLED"),
-                       pl.get("message", "The request did not complete."), pl.get("retryable", True))
+                       pl.get("message", "The request did not complete."), pl.get("retryable", True),
+                       reference=pl.get("reference"))
     out = closing(final)
     if chat:
         out["message"]["content"] = "".join(text)

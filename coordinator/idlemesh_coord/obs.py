@@ -24,6 +24,7 @@ import sys
 import threading
 import traceback
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -188,6 +189,34 @@ def log(logger: logging.Logger, level: int, message: str, *, error_code: str | N
     logger.log(level, message, extra=extra)
 
 
+LOG_FILES: dict = {"file": None, "backups": 0}  # where setup_logging writes, for support lookups (S9.4)
+
+
+def log_lines(ids: set[str], limit: int = 500) -> list[dict]:
+    """The coordinator's own log lines that carry any of `ids` (trace or request IDs), oldest first, at most
+    `limit` (the newest kept). Reads the rotated files too. Empty when logging goes to stderr only."""
+    base = LOG_FILES["file"]
+    if not base or not ids:
+        return []
+    keys = {"trace_id", "request_id"}
+    out: deque = deque(maxlen=limit)
+    for path in [f"{base}.{i}" for i in range(LOG_FILES["backups"], 0, -1)] + [base]:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if not any(i in line for i in ids):  # cheap test first; most lines carry neither
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if any(d.get(k) in ids for k in keys):
+                        out.append(d)
+        except FileNotFoundError:
+            continue
+    return list(out)
+
+
 def setup_logging(level: str = "info", log_file: str | None = None, max_bytes: int = 10 * 1024 * 1024,
                   backups: int = 5, stream=None) -> None:
     """Send all coordinator, uvicorn and library logs through the JSON formatter.
@@ -197,6 +226,7 @@ def setup_logging(level: str = "info", log_file: str | None = None, max_bytes: i
     """
     formatter = JsonFormatter()
     handlers: list[logging.Handler] = [logging.StreamHandler(stream or sys.stderr)]
+    LOG_FILES.update(file=log_file, backups=backups if log_file else 0)
     if log_file:
         Path(log_file).parent.mkdir(parents=True, exist_ok=True)
         handlers.append(logging.handlers.RotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backups,

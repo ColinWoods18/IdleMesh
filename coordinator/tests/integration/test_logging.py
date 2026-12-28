@@ -100,6 +100,7 @@ def test_unhandled_errors_become_a_catalogued_traceable_500(tmp_path, logs):
     body = r.json()
     assert r.status_code == 500 and body["error"]["code"] == "INTERNAL"
     tid = r.headers["X-Trace-Id"]
-    assert tid in body["error"]["message"]
+    # The person quotes the short reference (S9.4); the trace ID stays in the body and the header for tools.
+    assert body["error"]["reference"] in body["error"]["message"] and body["error"]["trace_id"] == tid
     err = next(x for x in logs() if x.get("error_code") == "INTERNAL" and x["message"] == "unhandled error")
     assert err["trace_id"] == tid and "RuntimeError: unexpected" in err["exception"]

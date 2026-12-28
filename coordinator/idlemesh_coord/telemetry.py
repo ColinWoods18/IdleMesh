@@ -129,7 +129,7 @@ def prune(store: Store, retention_days: int) -> int:
     with store.tx() as c:
         for table, col in (("idle_samples", "ts"), ("node_events", "ts"), ("telemetry_drops", "at"),
                            ("node_health", "ts"), ("error_events", "ts"), ("net_edges", "ts"), ("inference_events", "ts"), ("recoveries", "ts"), ("departures", "ts"), ("reloads", "ts"), ("canary_runs", "ts"), ("alerts", "last_ts"), ("fleet_events", "ts"), ("fleet_usage", "hour"),
-                           ("predictor_accuracy", "ts")):
+                           ("predictor_accuracy", "ts"), ("error_refs", "ts")):
             removed += c.execute(f"DELETE FROM {table} WHERE {col} < ?", (cutoff,)).rowcount
     if removed:
         obs.log(log, logging.INFO, "telemetry retention applied", removed=removed, retention_days=retention_days)

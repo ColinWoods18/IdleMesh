@@ -30,7 +30,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, compat, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, compat, support, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
@@ -131,17 +131,16 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
             started = time.perf_counter()
             length = request.headers.get("content-length")
             if length and int(length) > settings.max_body_bytes:
-                request.state.error_code = "BODY_TOO_LARGE"
-                response = JSONResponse(errors.envelope("BODY_TOO_LARGE", "Request body exceeds 1 MiB."), 413)
+                response = errors.respond(request, 413, "BODY_TOO_LARGE", "Request body exceeds 1 MiB.")
             else:
                 try:
                     response = await call_next(request)
                 except Exception:  # noqa: BLE001 - anything unhandled becomes a catalogued, traceable 500
-                    request.state.error_code = "INTERNAL"
                     log.exception("unhandled error", extra={"error_code": "INTERNAL"})
-                    response = JSONResponse(errors.envelope(
-                        "INTERNAL", f"Something went wrong. Quote trace ID {tid} when reporting it.", True,
-                        trace_id=tid), 500)
+                    ref = errors.issue(request.app.state.store, "INTERNAL", 500, path=request.url.path)
+                    response = errors.respond(request, 500, "INTERNAL",
+                                              f"Something went wrong. Quote reference {ref} when reporting it.",
+                                              True, reference=ref, trace_id=tid)
             elapsed_ms = (time.perf_counter() - started) * 1000
             if request.url.path.endswith("/heartbeat"):
                 # Agents subtract this from their measured round trip, so the RTT they report is the network's,
@@ -157,6 +156,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     diagnostics.register(app)
     netprobe.register(app)
     canary.register(app)
+    support.register(app)
     alerts.register(app)
     fleet.register(app)
     federation.register(app)
@@ -186,7 +186,8 @@ def _access_log(request: Request, status: int, elapsed_ms: float) -> None:
     # The node is identified inside the endpoint, after this middleware's context was copied, so bind it here.
     with obs.bound(node_id=getattr(request.state, "node_id", None)):
         obs.log(access_log, level, f"{request.method} {request.url.path} {status}", error_code=code,
-                method=request.method, path=request.url.path, status=status, duration_ms=round(elapsed_ms, 2))
+                method=request.method, path=request.url.path, status=status, duration_ms=round(elapsed_ms, 2),
+                **({"reference": r} if (r := getattr(request.state, "error_reference", None)) else {}))
 
 
 def _restore_deployments(app) -> None:
@@ -1350,7 +1351,7 @@ def register(app: FastAPI) -> None:
 def request_status(request: Request, r) -> dict:
     out = {"request_id": r["id"], "attempt": r["attempt"], "status": r["status"], "visibility": r["visibility"],
            "branch_id": r["branch_id"], "deployment_id": r["deployment_id"], "finish_reason": r["finish_reason"],
-           "error_code": r["error_code"],
+           "error_code": r["error_code"], "error_reference": r["error_reference"],
            "usage": {"prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"]}}
     if r["status"] == "queued":
         out["position"] = request.app.state.scheduler.position(r["group_id"], r["id"])

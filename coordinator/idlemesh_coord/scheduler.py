@@ -21,6 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from . import obs
+from .api import errors
 from .config import Settings
 from .domain.fairqueue import FairQueue
 from .domain.ledger import InsufficientCapacity, Ledger
@@ -312,6 +313,13 @@ class Scheduler:
 
     def _finish(self, g: GroupRuntime, request_id: str, state: RequestState, event: str, payload: dict,
                 perf: dict | None = None, **fields):
+        if event == "failed":  # S9.4: the person sees this reference, and support finds the request from it
+            req = self.store.one("SELECT group_id, member_id FROM requests WHERE id = ?", (request_id,))
+            ref = errors.issue(self.store, fields.get("error_code") or payload.get("code", "INTERNAL"), None,
+                               request_id=request_id, group_id=req["group_id"] if req else None,
+                               member_id=req["member_id"] if req else None)
+            payload = {**payload, "reference": ref}
+            fields["error_reference"] = ref
         self._transition(request_id, state, **fields)
         admitted = g.admitted_at.pop(request_id, None)
         g.models.pop(request_id, None)

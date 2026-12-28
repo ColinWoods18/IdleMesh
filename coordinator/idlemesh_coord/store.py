@@ -102,6 +102,10 @@ CREATE INDEX IF NOT EXISTS alerts_active ON alerts (group_id, state, kind, subje
 CREATE TABLE IF NOT EXISTS releases (
   version TEXT NOT NULL, platform TEXT NOT NULL, sequence INTEGER NOT NULL, manifest TEXT NOT NULL,
   signature TEXT NOT NULL, published_at TEXT NOT NULL, PRIMARY KEY (version, platform));
+-- Remote node configuration (S10.8, D-54): one row per version, never changed; the newest is current.
+CREATE TABLE IF NOT EXISTS node_configs (
+  group_id TEXT NOT NULL, version INTEGER NOT NULL, settings TEXT NOT NULL, created_at TEXT NOT NULL,
+  member_id TEXT, note TEXT, PRIMARY KEY (group_id, version));
 CREATE TABLE IF NOT EXISTS rollouts (
   id TEXT PRIMARY KEY, version TEXT NOT NULL, stage TEXT NOT NULL, canary TEXT, older INTEGER NOT NULL DEFAULT 0,
   started_at TEXT NOT NULL, stage_at TEXT NOT NULL, confirmed_at TEXT, ended_at TEXT, reason TEXT);

@@ -364,6 +364,45 @@ def cmd_versions(a) -> None:
               f"{d['backend_digest'] or '?':<22} {update}{'  SWITCHING' if d['switching'] else ''}")
 
 
+def cmd_config(a) -> None:
+    """Node configuration versions (S10.8): show, set KEY=VALUE..., rollback VERSION."""
+    state = load()
+    c, base = client(state), f"/api/v1/groups/{state['group_id']}/node-config"
+    if a.action == "set":
+        settings = {}
+        for kv in a.items:
+            k, _, v = kv.partition("=")
+            settings[k] = {"true": True, "false": False}.get(v.lower(), v)
+            for kind in (int, float):
+                try:
+                    settings[k] = kind(v)
+                    break
+                except ValueError:
+                    pass
+        r = check(c.put(base, json={"settings": settings, "note": a.note}))
+        print(f"version {r['version']}: {r['settings']}")
+    elif a.action == "rollback":
+        if len(a.items) != 1:
+            sys.exit("config rollback VERSION (0: the site's defaults)")
+        r = check(c.post(f"{base}/rollback", json={"version": int(a.items[0]), "note": a.note}))
+        print(f"version {r['version']}: {r['settings']}")
+    else:
+        r = check(c.get(base))
+        print(f"current: version {r['version']} {r['settings'] or '(site defaults)'}")
+        for n in r["nodes"]:
+            print(f"  {n['name']:<20} applied {n['applied'] if n['applied'] is not None else '(older agent)'}")
+        for h in r["history"][:10]:
+            print(f"  v{h['version']:<4} {h['at']}  {h['settings']}  {h['note']}")
+
+
+def cmd_kill_switch(a) -> None:
+    """Stop every node of the group at its next heartbeat (off), or let them share again (on)."""
+    state = load()
+    r = check(client(state).post(f"/api/v1/groups/{state['group_id']}/kill-switch",
+                                 json={"sharing": a.state == "on", "note": a.note}))
+    print(f"sharing {a.state} (node configuration version {r['version']})")
+
+
 def cmd_ask(a) -> None:
     res = ask(client(load()), a.prompt, a.max_tokens)
     print(res["answer"])
@@ -472,6 +511,13 @@ def main() -> None:
     rel.add_argument("--canary", nargs="+", help="roll: these nodes first (default: the free ones)")
     rel.add_argument("--older", action="store_true", help="roll: allow going back to an older release")
     sub.add_parser("versions", help="what every node runs")
+    cfg = sub.add_parser("config", help="node configuration: show, set KEY=VALUE..., rollback VERSION (S10.8)")
+    cfg.add_argument("action", choices=["show", "set", "rollback"])
+    cfg.add_argument("items", nargs="*")
+    cfg.add_argument("--note", default="")
+    ks = sub.add_parser("kill-switch", help="off: every node stops sharing at once; on: they share again")
+    ks.add_argument("state", choices=["off", "on"])
+    ks.add_argument("--note", default="")
     b = sub.add_parser("bench")
     b.add_argument("--n", type=int, default=10)
     b.add_argument("--max-tokens", type=int, default=64)
@@ -482,7 +528,8 @@ def main() -> None:
      "devices": cmd_devices, "deploy": cmd_deploy,
      "status": cmd_status, "ask": cmd_ask, "bench": cmd_bench, "policy": cmd_policy, "network": cmd_network,
      "bandwidth-test": cmd_bandwidth_test, "reference": cmd_reference,
-     "release": cmd_release, "versions": cmd_versions}[a.cmd](a)
+     "release": cmd_release, "versions": cmd_versions, "config": cmd_config,
+     "kill-switch": cmd_kill_switch}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -375,6 +375,16 @@ struct HeartbeatReply {
     /// A release to stage, or to switch to once staged (D-53).
     #[serde(default)]
     update: Option<update::Offer>,
+    /// The group's node configuration version (S10.8); its other settings arrive in `contribution` and `telemetry`.
+    #[serde(default)]
+    config: Option<NodeConfig>,
+}
+
+#[derive(Deserialize)]
+struct NodeConfig {
+    version: u64,
+    #[serde(default)]
+    log_level: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -695,7 +705,10 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
     let mut gov = governor::Governor::default();
     let max_threads = worker.as_ref().map_or(1, |w| w.threads());
     // Remote log level (S4.5): the level to return to, and when the current window ends.
-    let base_level = logging::level();
+    // The log level outside a coordinator's window: this node's own, unless the node configuration sets one.
+    let own_level = logging::level();
+    let mut base_level = own_level;
+    let mut config_version: Option<u64> = None;
     let mut log_window: Option<(String, Instant)> = None;
     // Crash reports saved by an earlier run (S4.3) go up with the first heartbeat that gets through.
     let mut sleep_clock = os_notice::SleepClock::new();
@@ -901,6 +914,9 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             if let Some(u) = updater.report() {
                 body["update"] = u;
             }
+            if let Some(v) = config_version {
+                body["config_version"] = json!(v);
+            }
             last_body = Some(body.clone());
             let started = Instant::now();
             let trace_id = logging::new_trace_id();
@@ -940,6 +956,29 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
                         diagnostics::upload_pending(&http, &st.coordinator, &st.device_id, &st.device_token);
                         crashes_due = !diagnostics::pending().is_empty();
                         next_crash_try = Instant::now() + Duration::from_secs(300); // what is left: retry later
+                    }
+                    if let Some(c) = &reply.config {
+                        let wanted = match c.log_level.as_deref().map(logging::parse_level) {
+                            Some(Ok(l)) => Some(l),
+                            Some(Err(e)) => {
+                                warn!(error_code = "CONFIG_INVALID", "node configuration {}: {e}", c.version);
+                                base_level
+                            }
+                            None => own_level,
+                        };
+                        if wanted != base_level {
+                            base_level = wanted;
+                            if let (None, Some(l)) = (&log_window, wanted) {
+                                if logging::set_level(l).is_ok() {
+                                    info!(log_level = %l, config_version = c.version,
+                                          "log level {l} (node configuration {})", c.version);
+                                }
+                            }
+                        }
+                        if config_version != Some(c.version) {
+                            info!(config_version = c.version, "node configuration version {} applied", c.version);
+                            config_version = Some(c.version);
+                        }
                     }
                     match (&reply.log_level, &log_window) {
                         (Some(w), current) if st.consent.diagnostics => {

@@ -221,6 +221,7 @@ class HeartbeatIn(Strict):
     contribution: Contribution | None = None  # S4.9
     log_level: LogLevel | None = None  # the agent's effective log level (S4.5)
     update: UpdateStatus | None = None  # D-53: absent from agents without pushed updates
+    config_version: int | None = Field(None, ge=0)  # S10.8: the node configuration version it applied
 
 
 class CrashReportIn(Strict):

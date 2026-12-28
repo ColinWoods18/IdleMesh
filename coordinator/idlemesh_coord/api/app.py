@@ -30,7 +30,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, compat, support, updates, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, compat, support, updates, node_config, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
@@ -159,6 +159,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     canary.register(app)
     support.register(app)
     updates.register(app)
+    node_config.register(app)  # remote node configuration and the kill switch (S10.8)
     alerts.register(app)
     fleet.register(app)
     federation.register(app)
@@ -916,6 +917,8 @@ def register(app: FastAPI) -> None:
             caps["log_level"] = body.log_level
         if body.update:
             caps["update"] = body.update.model_dump(exclude_none=True)
+        if body.config_version is not None:
+            caps["config_version"] = body.config_version
         consent = body.consent.model_dump_json() if body.consent else d["consent"]
         if body.consent and consent != d["consent"]:
             obs.log(log, logging.INFO, "consent changed", idle_data=body.consent.idle_data,
@@ -953,7 +956,7 @@ def register(app: FastAPI) -> None:
             offer = offer and {**offer, "url": offer["url"].format(device_id=device_id)}
         pending = request.app.state.prefetch.get(d["group_id"])
         manifest = pending["manifests"].get(device_id) if pending else None
-        return {"policy": public_policy, "policy_rev": d["policy_rev"], "lease_s": settings.lease_s,
+        reply = {"policy": public_policy, "policy_rev": d["policy_rev"], "lease_s": settings.lease_s,
                 "assignment": assignment, "update": updates.offer(request.app, device_id, caps),
                 # Lets the agent tag its own and its worker's log lines with the requests it is serving (D-11).
                 "active_request_ids": on_it,
@@ -966,6 +969,8 @@ def register(app: FastAPI) -> None:
                                  "windows": settings.contribution_windows,
                                  "battery_handoff_s": settings.battery_handoff_s},  # D-43
                 **diagnostics.heartbeat_extras(S(request), d)}
+        # The group's node configuration version over the site's defaults; sharing off pauses it (S10.8).
+        return node_config.apply(reply, node_config.current_version(S(request), d["group_id"]))
 
     @app.post("/api/v1/devices/{device_id}/telemetry", tags=["devices"])
     async def upload_telemetry(device_id: str, body: TelemetryBatchIn, request: Request):

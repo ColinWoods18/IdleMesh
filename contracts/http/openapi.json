@@ -136,6 +136,25 @@
         "title": "CodeIn",
         "type": "object"
       },
+      "ConfigIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Note",
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeSettings"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "title": "ConfigIn",
+        "type": "object"
+      },
       "Consent": {
         "additionalProperties": false,
         "description": "The owner's consent record, kept on the device and reported with every heartbeat (S2.6).",
@@ -972,6 +991,18 @@
           "capabilities": {
             "$ref": "#/components/schemas/Capabilities"
           },
+          "config_version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Version"
+          },
           "consent": {
             "anyOf": [
               {
@@ -1249,6 +1280,26 @@
         "title": "InviteIn",
         "type": "object"
       },
+      "KillIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Note",
+            "type": "string"
+          },
+          "sharing": {
+            "title": "Sharing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sharing"
+        ],
+        "title": "KillIn",
+        "type": "object"
+      },
       "LidRecord": {
         "additionalProperties": false,
         "description": "A laptop lid opened or closed (S3.1). Sent once at start and on every change.",
@@ -1519,6 +1570,107 @@
           "subnet"
         ],
         "title": "NetworkId",
+        "type": "object"
+      },
+      "NodeSettings": {
+        "additionalProperties": false,
+        "description": "What a version may set. Anything left out follows the site's defaults.",
+        "properties": {
+          "idle_after_s": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 10.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle After S"
+          },
+          "log_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Level"
+          },
+          "max_cpu_fraction": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cpu Fraction"
+          },
+          "ramp_s": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ramp S"
+          },
+          "sharing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharing"
+          },
+          "telemetry_interval_s": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telemetry Interval S"
+          },
+          "yield_level": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yield Level"
+          }
+        },
+        "title": "NodeSettings",
         "type": "object"
       },
       "Policy": {
@@ -1959,6 +2111,27 @@
           "visibility"
         ],
         "title": "RequestIn",
+        "type": "object"
+      },
+      "RollbackIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Note",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "RollbackIn",
         "type": "object"
       },
       "StateRecord": {
@@ -4512,6 +4685,57 @@
         ]
       }
     },
+    "/api/v1/groups/{group_id}/kill-switch": {
+      "post": {
+        "description": "Stop (sharing: false) or restart every node of the group at its next heartbeat; other settings stay.",
+        "operationId": "kill_switch_api_v1_groups__group_id__kill_switch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kill Switch",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/v1/groups/{group_id}/members": {
       "get": {
         "operationId": "list_members_api_v1_groups__group_id__members_get",
@@ -4856,6 +5080,147 @@
           }
         },
         "summary": "Probe Status",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/node-config": {
+      "get": {
+        "description": "The current version, the history, and which version each node has applied (S10.6).",
+        "operationId": "node_config_api_v1_groups__group_id__node_config_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Node Config",
+        "tags": [
+          "devices"
+        ]
+      },
+      "put": {
+        "description": "A new version: exactly these settings (anything left out follows the site's defaults).",
+        "operationId": "set_node_config_api_v1_groups__group_id__node_config_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Node Config",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/node-config/rollback": {
+      "post": {
+        "description": "A new version with the settings of an earlier one (0: the site's defaults).",
+        "operationId": "rollback_node_config_api_v1_groups__group_id__node_config_rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Node Config",
         "tags": [
           "devices"
         ]

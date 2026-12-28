@@ -30,6 +30,9 @@ class User:
     def post(self, url, json=None, **kw):
         return self.client.post(url, json=json, headers=self._h(kw.pop("headers", None)), **kw)
 
+    def put(self, url, json=None, **kw):
+        return self.client.put(url, json=json, headers=self._h(kw.pop("headers", None)), **kw)
+
     def patch(self, url, json=None):
         return self.client.patch(url, json=json, headers=self._h())
 

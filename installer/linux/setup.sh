@@ -105,7 +105,8 @@ install() {
     local threads=$(( $(nproc) / 2 ))
     [ "$threads" -ge 2 ] || threads=2
     [ "$threads" -le 16 ] || threads=16
-    printf 'NODE_ADDRESS=%s\nTHREADS=%d\n' "$NODE_ADDRESS" "$threads" > "$DATA/settings"
+    if grep -qs '^ALWAYS_IDLE=yes' "$DATA/settings"; then ALWAYS_IDLE=yes; fi
+    printf 'NODE_ADDRESS=%s\nTHREADS=%d\nALWAYS_IDLE=%s\n' "$NODE_ADDRESS" "$threads" "$ALWAYS_IDLE" > "$DATA/settings"
     bash "$APP/idlemesh" register || fail "Cannot set up the IdleMesh service."
 
     if [ -e "$DATA/state.json" ]; then
@@ -129,15 +130,12 @@ advise() { # desktop settings that would keep this computer from ever helping
         echo "Note: this computer's screen is set never to turn off, so it will never count as idle."
         echo "      Change it in Settings > Power > Screen Blank."
     fi
-    if [ "$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)" = "'suspend'" ]; then
-        echo "Note: this computer goes to sleep when left alone, and cannot help while asleep."
-        echo "      Change it in Settings > Power > Automatic Suspend > When Plugged In."
-    fi
 }
 
 main() {
     local yes=no ram
     AT_SIGN_IN=no
+    ALWAYS_IDLE=no
     ram=$(awk '/^MemTotal:/ {print int($2 / 1048576 + 0.5)}' /proc/meminfo)
     MEMORY_GB=$(( ram / 2 ))
     [ "$MEMORY_GB" -ge 1 ] || MEMORY_GB=1
@@ -145,8 +143,9 @@ main() {
         case "$1" in
             --yes) yes=yes ;;
             --at-sign-in) AT_SIGN_IN=yes ;;
+            --always-idle) ALWAYS_IDLE=yes ;; # a spare computer that nobody uses: work whatever its keyboard does
             --memory-gb) shift; MEMORY_GB=${1:-}; [[ "$MEMORY_GB" =~ ^[1-9][0-9]{0,3}$ ]] || fail "--memory-gb needs a whole number." ;;
-            *) fail "Options: --yes  --memory-gb N  --at-sign-in" ;;
+            *) fail "Options: --yes  --memory-gb N  --at-sign-in  --always-idle" ;;
         esac
         shift
     done
@@ -158,7 +157,8 @@ main() {
 IdleMesh: share this computer when it is idle?
 
 When nobody is using this computer and it is plugged in, IdleMesh lets it help run AI models for the group.
-It may use up to $MEMORY_GB GB of this computer's $ram GB of memory, and stops as soon as you come back.
+It may use up to $MEMORY_GB GB of this computer's $ram GB of memory, and eases off as soon as you come back.
+While it is on and plugged in, this computer does not go to sleep by itself; the screen still turns off and locks.
 
 It tells the server how long the computer has been idle, whether it is locked, what hardware it has and how busy it
 is, and IdleMesh's own error logs. It never sends what you type, your files or your screen.

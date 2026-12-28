@@ -51,10 +51,12 @@ run_agent() { # the service itself
     # The worker's loopback port: the usual one, or the next that no other program has.
     local port=50052
     while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
+    local extra=()
+    if [ "${ALWAYS_IDLE:-no}" = yes ]; then extra=(--assume-idle); fi
     cd "$DATA" || exit 1
     exec "$APP/idlemesh-agent" run --config "$DATA/node.yaml" --worker-bin "$APP/ggml-rpc-server" \
         --worker-port "$port" --worker-threads "$THREADS" --tunnel-dial "$NODE_ADDRESS" \
-        --accept-license apache-2.0 >/dev/null 2>"$DATA/agent-error.txt"
+        --accept-license apache-2.0 "${extra[@]}" >/dev/null 2>"$DATA/agent-error.txt"
 }
 
 status() {

@@ -164,6 +164,49 @@ mod windows {
     }
 }
 
+/// Says when this computer has been asleep (Linux and macOS, where nothing announces it): a clock that counts sleep
+/// has moved further than one that does not. Setting the time of day changes neither.
+pub struct SleepClock {
+    asleep: Duration,
+}
+
+impl SleepClock {
+    pub fn new() -> Self {
+        SleepClock { asleep: asleep_so_far() }
+    }
+
+    /// Whether it slept since the last call.
+    pub fn slept(&mut self) -> bool {
+        self.update(asleep_so_far())
+    }
+
+    fn update(&mut self, now: Duration) -> bool {
+        let before = std::mem::replace(&mut self.asleep, now);
+        now.saturating_sub(before) > Duration::from_secs(2)
+    }
+}
+
+#[cfg(unix)]
+fn asleep_so_far() -> Duration {
+    #[cfg(target_os = "linux")]
+    let (all, awake) = (libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC);
+    #[cfg(target_os = "macos")]
+    let (all, awake) = (libc::CLOCK_MONOTONIC_RAW, libc::CLOCK_UPTIME_RAW);
+    let read = |clock| {
+        // SAFETY: timespec is plain data; the call fills it in.
+        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(clock, &mut t) };
+        Duration::new(t.tv_sec.max(0) as u64, t.tv_nsec.clamp(0, 999_999_999) as u32)
+    };
+    let awake = read(awake); // first, so the difference is never negative
+    read(all).saturating_sub(awake)
+}
+
+#[cfg(not(unix))]
+fn asleep_so_far() -> Duration {
+    Duration::ZERO // Windows announces sleep
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +248,13 @@ mod tests {
         board.post_resumed();
         assert!(board.take_resumed());
         assert!(!board.take_resumed());
+    }
+
+    #[test]
+    fn sleep_is_noticed_once() {
+        let mut c = SleepClock { asleep: Duration::from_secs(100) };
+        assert!(!c.update(Duration::from_millis(100_500)));
+        assert!(c.update(Duration::from_secs(400)));
+        assert!(!c.update(Duration::from_secs(400)));
     }
 }

@@ -138,7 +138,8 @@ pub fn installer() -> Result<(), String> {
     let a = show(&Dialog {
         heading: if update { "Update IdleMesh on this computer?" } else { "Share this computer when it is idle?" },
         text: "IdleMesh runs AI models on computers nobody is using. It eases off within a second or two of you \
-               touching the keyboard or mouse, and it works only while plugged in.\n\nIt tells the IdleMesh server how \
+               touching the keyboard or mouse, and it works only while plugged in. While it is on and plugged in, the \
+               computer does not go to sleep by itself.\n\nIt tells the IdleMesh server how \
                long the computer has been idle, whether it is locked, its hardware and how busy it is, and sends its \
                own error logs. It never reads what you type, your files or your screen.",
         buttons: &[(INSTALL, if update { "Update" } else { "Install" })],

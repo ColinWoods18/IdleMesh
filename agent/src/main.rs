@@ -12,6 +12,7 @@ mod governor;
 mod hardware;
 mod health;
 mod idle;
+mod keep_awake;
 mod leaving;
 mod logging;
 mod netid;
@@ -685,6 +686,8 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
     let base_level = logging::level();
     let mut log_window: Option<(String, Instant)> = None;
     // Crash reports saved by an earlier run (S4.3) go up with the first heartbeat that gets through.
+    let mut sleep_clock = os_notice::SleepClock::new();
+    let mut awake = keep_awake::KeepAwake::default();
     let mut crashes_due = st.consent.diagnostics && !diagnostics::pending().is_empty();
     let mut next_crash_try = Instant::now();
     loop {
@@ -705,6 +708,15 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             }
             // If the machine does not go after all (a cancelled shutdown), work resumes after a pause.
             notice_hold = Some(Instant::now() + NOTICE_HOLD);
+        }
+        if sleep_clock.slept() {
+            // The worker serves one connection at a time, and may still hold one the coordinator gave up while this
+            // computer slept: the next load would wait behind it for ever.
+            if let Some(w) = worker.as_mut() {
+                w.halt("woke from sleep");
+            }
+            info!("woke from sleep: worker restarting");
+            next_beat = Instant::now();
         }
         if os_notice::BOARD.take_resumed() {
             info!("woke from sleep: reporting at once");
@@ -821,6 +833,9 @@ fn run(state_path: PathBuf, opts: RunOptions) -> Result<(), String> {
             let p = take_probe_cached(&st.simulate, bandwidth)?;
             paused = decide_pause(&effective, p.power, &mut battery_hold, &mut trend, &mut leaving,
                                   assignment.is_some());
+            if st.simulate.is_none() {
+                awake.set(keep_awake::wanted(p.power, effective.paused));
+            }
             let rtt = if st.simulate.is_some() { p.simulated_rtt_ms } else { last_rtt };
             // The memory budget offered follows the governor's ceiling (time window, owner limit), not the
             // momentary yield: memory is given back at handoff, not the moment a user touches the mouse (D-12).

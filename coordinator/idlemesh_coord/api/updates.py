@@ -60,7 +60,7 @@ def verify(manifest_text: str, signature_b64: str, keys: list[str]) -> dict:
     if not keys:
         raise ApiError(409, "RELEASE_UNSIGNED", "This coordinator has no release key configured (release_keys).")
     try:
-        sig = base64.b64decode(signature_b64, validate=True)
+        sig = base64.b64decode(signature_b64.strip(), validate=True)  # manifest.sig ends with a newline
     except ValueError:
         raise ApiError(400, "RELEASE_UNSIGNED", "The signature is not base64.")
     for k in keys:

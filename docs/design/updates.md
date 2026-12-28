@@ -26,13 +26,27 @@ arguments. The launcher's whole job:
 
 1. If `next` exists: move `current` to `previous`, `next` to `current`.
 2. Run `versions/<current>/` (the control program's `run`), and wait.
-3. Exit code 3 means "restart into the staged version": go to 1 at once.
+3. Exit code 42 means "restart into the staged version": go to 1 at once.
 4. If a version without `confirmed` stops abnormally 3 times within 10 minutes, it is broken: put `previous`
    back as `current`, mark the bad version `failed`, and go on. A `failed` version is never started again.
 5. Any other exit is passed on, so the service manager's restart rules (and exit 2, "removed by an
    administrator") work as today.
 
 Everything else, including the owner's control panel, lives in a version folder and is updated.
+
+As built:
+
+- **Linux:** `app/idlemesh` is `installer/linux/launcher`, a short bash script. `idlemesh run` (the systemd
+  unit's ExecStart) loops over steps 1 to 5 and forwards SIGTERM to the agent; any other command goes to
+  `versions/<current>/idlemesh`, the control script, which runs the programs beside it. Failures of an
+  unconfirmed version are counted in `app/crashes`, because the service manager restarts the launcher between
+  them. `installer/linux/test-launcher.sh` checks it.
+- **Windows:** `app\IdleMesh.exe` is the launcher: `--run` (the hidden runner), `--start` and `--stop` stay in
+  it, and it runs `versions\<current>\idlemesh-agent.exe` with the arguments it has always used. The control
+  window and removal are passed to `versions\<current>\IdleMesh.exe` (the same program, built without the
+  embedded files). A later version that needs other agent arguments adds `launch.json` to its folder and a
+  launcher that reads it ships with the next hand install; until then the agent's arguments stay as they are.
+- Exit 42 because 3 was taken (the agent's memory test).
 
 ## A release
 
@@ -46,10 +60,14 @@ Everything else, including the owner's control panel, lives in a version folder 
 The release key's private half stays on the developer's PC (owner-only file, never on the coordinator). Its
 public half is compiled into the agent and the launcher. A compromised coordinator can therefore withhold
 updates, but cannot make nodes run code that was not released. A manifest may carry a replacement public key,
-accepted only when signed by the current key (key rotation without a reinstall).
+accepted only when signed by the current key (key rotation without a reinstall; not built yet: until it is,
+the first key is the only one).
 
-The release is uploaded to the coordinator (`pilot release publish <dir>`), which keeps the files and the
-signed manifest as they are.
+The release is uploaded to the coordinator (`pilot release publish <dir>`: `PUT
+/api/v1/releases/{platform}/{version}/files/{name}` per file, then `POST /api/v1/releases/{platform}/{version}`
+with the manifest and signature), which keeps the files and the signed manifest as they are.
+`scripts/make_installer.py build` makes the release of what it built: the installer carries it as the first
+version, and the same folder is what nodes already installed are sent.
 
 ## Rollout
 
@@ -57,7 +75,8 @@ Restarting an agent always breaks the splits its node is in: the agent carries t
 (dial tunnels), so llama-server loses the stage and the model loads again (13 minutes for gpt-oss-120b). An
 update therefore has two steps, **stage** and **switch**, and nodes in a split switch together, once.
 
-The coordinator keeps releases and one rollout per platform (`pilot release roll <version>`):
+The coordinator keeps releases and one rollout per platform (`pilot release roll <version>`, `POST /api/v1/rollouts`;
+`pilot release halt` is `POST /api/v1/rollouts/halt`; `pilot versions` lists what every node runs):
 
 1. **Stage:** every node the rollout covers finds `update` in its heartbeat reply (version, manifest,
    signature, a download URL per file). It downloads and verifies in the background and reports
@@ -80,7 +99,7 @@ The coordinator keeps releases and one rollout per platform (`pilot release roll
 - On an `update`: verify the manifest's signature with the compiled-in key, and that its platform matches.
   Download each file (low priority, resumable, over the pinned connection) into `versions/<v>.part/`,
   checking size and SHA-256. Then rename the folder to `versions/<v>/`, write `next`, and report it staged.
-- On `switch` (or at once when the node serves nothing): stop the worker, exit with code 3; the launcher starts
+- On `switch` (or at once when the node serves nothing): stop the worker, exit with code 42; the launcher starts
   the new version.
 - The new version writes `confirmed` after its first heartbeat that the coordinator accepts.
 - Disk: keep `current` and `previous`; remove older version folders after a confirm.

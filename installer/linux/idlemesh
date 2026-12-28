@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The owner's control for IdleMesh on this computer:  idlemesh [on | off | status | sign-in on|off | remove]
+# It lives in app/versions/<version>/ beside the programs, and is updated with them (D-53); app/idlemesh, the
+# launcher, passes every command here.
 set -u
 umask 077
 ROOT="$HOME/.local/share/idlemesh"
-APP="$ROOT/app"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="$ROOT/data"
 UNIT="$HOME/.config/systemd/user/idlemesh.service"
 MENU="$HOME/.local/share/applications/idlemesh.desktop"
@@ -54,7 +56,7 @@ run_agent() { # the service itself
     local extra=()
     if [ "${ALWAYS_IDLE:-no}" = yes ]; then extra=(--assume-idle); fi
     cd "$DATA" || exit 1
-    exec "$APP/idlemesh-agent" run --config "$DATA/node.yaml" --worker-bin "$APP/ggml-rpc-server" \
+    exec "$HERE/idlemesh-agent" run --config "$DATA/node.yaml" --worker-bin "$HERE/ggml-rpc-server" \
         --worker-port "$port" --worker-threads "$THREADS" --tunnel-dial "$NODE_ADDRESS" \
         --accept-license apache-2.0 "${extra[@]}" >/dev/null 2>"$DATA/agent-error.txt"
 }

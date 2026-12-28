@@ -311,6 +311,59 @@ def cmd_reference(a) -> None:
               f"{'  ' + ln['error_code'] if ln.get('error_code') else ''}")
 
 
+def cmd_release(a) -> None:
+    """Pushed updates (D-53): publish a signed release, roll it out, halt, list."""
+    c = client(load())
+    if a.action == "publish":
+        folder = Path(a.target)
+        text = (folder / "manifest.json").read_text(encoding="utf-8")
+        sig = (folder / "manifest.sig").read_text(encoding="utf-8").strip()
+        m = json.loads(text)
+        base = f"/api/v1/releases/{m['platform']}/{m['version']}"
+        for f in m["files"]:
+            print(f"  {f['name']} ({f['size'] / 1e6:.1f} MB)", flush=True)
+            with open(folder / f["name"], "rb") as fh:
+                up = check(c.put(f"{base}/files/{f['name']}", content=fh, timeout=1800,
+                                 headers={"Content-Type": "application/octet-stream"}))
+            if up["sha256"] != f["sha256"]:
+                sys.exit(f"{f['name']} arrived damaged; publish again")
+        r = check(c.post(base, json={"manifest": text, "signature": sig}))
+        print(f"published {r['platform']}/{r['version']}: {r['files']} files, {r['backend_digest']}")
+    elif a.action == "roll":
+        if not a.target:
+            sys.exit("release roll VERSION")
+        body = {"version": a.target, "older": a.older} | ({"canary": a.canary} if a.canary else {})
+        r = check(c.post("/api/v1/rollouts", json=body))
+        print(f"{r['rollout_id']}: {r['version']} to {', '.join(r['platforms'])}, canary first: "
+              f"{', '.join(r['canary']) or '(none)'}")
+    elif a.action == "halt":
+        r = check(c.post("/api/v1/rollouts/halt"))
+        print(f"halted the rollout of {r['version']}")
+    else:
+        for r in check(c.get("/api/v1/rollouts"))[:5]:
+            print(f"rollout {r['version']}: {r['stage']} since {r['stage_at']}"
+                  + (f"  ({r['reason']})" if r.get("reason") else ""))
+        for r in check(c.get("/api/v1/releases")):
+            print(f"  {r['platform']:<15} {r['version']:<16} seq {r['sequence']}  {r['backend_digest']}  "
+                  f"published {r['published_at']}")
+
+
+def cmd_versions(a) -> None:
+    """What every node runs, and where it is in an update (S10.6)."""
+    state = load()
+    v = check(client(state).get(f"/api/v1/groups/{state['group_id']}/versions"))
+    if v["rollout"]:
+        print(f"rollout {v['rollout']['version']}: {v['rollout']['stage']}")
+    for d in v["devices"]:
+        update = d["update_state"] or "-"
+        if d["staged"]:
+            update += f" {d['staged']}"
+        if d["update_error"]:
+            update += f" ({d['update_error'][:60]})"
+        print(f"{d['name']:<20} {d['platform'] or '?':<15} {d['release'] or '(before D-53)':<16} "
+              f"{d['backend_digest'] or '?':<22} {update}{'  SWITCHING' if d['switching'] else ''}")
+
+
 def cmd_ask(a) -> None:
     res = ask(client(load()), a.prompt, a.max_tokens)
     print(res["answer"])
@@ -413,6 +466,12 @@ def main() -> None:
     q.add_argument("--max-tokens", type=int, default=64)
     ref = sub.add_parser("reference", help="look up an error reference a person quoted (IM-XXXX-XXXX)")
     ref.add_argument("reference")
+    rel = sub.add_parser("release", help="pushed updates: publish DIR, roll VERSION, halt, list (D-53)")
+    rel.add_argument("action", choices=["publish", "roll", "halt", "list"])
+    rel.add_argument("target", nargs="?", help="publish: a release folder; roll: a version")
+    rel.add_argument("--canary", nargs="+", help="roll: these nodes first (default: the free ones)")
+    rel.add_argument("--older", action="store_true", help="roll: allow going back to an older release")
+    sub.add_parser("versions", help="what every node runs")
     b = sub.add_parser("bench")
     b.add_argument("--n", type=int, default=10)
     b.add_argument("--max-tokens", type=int, default=64)
@@ -422,7 +481,8 @@ def main() -> None:
     {"setup": cmd_setup, "login": cmd_login, "code": cmd_code, "metrics-key": cmd_metrics_key,
      "devices": cmd_devices, "deploy": cmd_deploy,
      "status": cmd_status, "ask": cmd_ask, "bench": cmd_bench, "policy": cmd_policy, "network": cmd_network,
-     "bandwidth-test": cmd_bandwidth_test, "reference": cmd_reference}[a.cmd](a)
+     "bandwidth-test": cmd_bandwidth_test, "reference": cmd_reference,
+     "release": cmd_release, "versions": cmd_versions}[a.cmd](a)
 
 
 if __name__ == "__main__":

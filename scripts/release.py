@@ -59,6 +59,16 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+DATA = {".txt", ".json", ".md", ".sig", ".pem", ".yaml"}
+
+
+def executable(p: Path, platform: str) -> bool:
+    """Whether the node marks the file runnable. Built on Windows, Linux programs have no run bit to go by."""
+    if platform.startswith("windows"):
+        return p.suffix.lower() == ".exe"
+    return bool(p.stat().st_mode & stat.S_IXUSR) or p.suffix.lower() not in DATA
+
+
 def make(src: Path, out: Path, platform: str, version: str, key: Ed25519PrivateKey, llama_commit: str | None,
          llama_build: int | None, sequence: int | None = None) -> Path:
     """Build one signed release folder. Returns it."""
@@ -74,9 +84,8 @@ def make(src: Path, out: Path, platform: str, version: str, key: Ed25519PrivateK
     entries = []
     for p in files:
         shutil.copy2(p, dest / p.name)
-        mode = p.stat().st_mode
         entries.append({"name": p.name, "size": p.stat().st_size, "sha256": sha256(p),
-                        "executable": bool(mode & stat.S_IXUSR) or p.suffix.lower() == ".exe"})
+                        "executable": executable(p, platform)})
     manifest = {"format": 1, "version": version, "platform": platform,
                 "sequence": sequence if sequence is not None else int(time.time()),
                 "made_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

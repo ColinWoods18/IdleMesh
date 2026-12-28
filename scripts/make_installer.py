@@ -4,7 +4,9 @@
   python scripts/make_installer.py make --uses 8 --days 7 add a setup code for 8 computers, valid for 7 days
   python scripts/make_installer.py revoke CODE_ID         stop that installer from adding more computers
 
-Add `--linux` to `build` and `make` for the Linux one. `build` needs llama.cpp's source, and for Windows: a Windows
+Add `--linux` to `build` and `make` for the Linux one. `build` also makes the signed release of what it built
+(D-53): the installer carries it as the node's first version, and the same folder is what `pilot release publish`
+sends to the coordinator for nodes already installed. Builds need the release key (scripts/release.py keygen). `build` needs llama.cpp's source, and for Windows: a Windows
 machine with Rust and the Visual Studio C++ build tools (with CMake); for Linux: Docker. The computers it is installed
 on need nothing. `make` and `revoke` sign in with the saved scripts/pilot.py session of an administrator.
 
@@ -23,8 +25,11 @@ import struct
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import release
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = Path.home() / ".cache" / "idlemesh-installer"
@@ -32,6 +37,7 @@ LLAMA = Path.home() / ".cache" / "difa-phase1" / "llama.cpp"
 PROGRAM = CACHE / "IdleMesh.exe"
 LINUX = ROOT / "installer" / "linux"
 LINUX_PAYLOAD = CACHE / "linux-payload"
+RELEASES = CACHE / "releases"
 LINUX_IMAGE = "rust:1-bullseye"  # an old glibc (2.31), so the programs run on Ubuntu 20.04 and later
 MAGIC = b"IDLEMESH-SETUP-1"  # as in installer/windows/src/config.rs
 LLAMA_PROGRAMS = ("ggml-rpc-server", "llama-bench", "llama-server")
@@ -65,6 +71,40 @@ def cargo(folder: Path, target: str, **env) -> Path:
     return out / "release"
 
 
+def keys() -> str:
+    """The release public key the agent is built to trust."""
+    if not release.DEFAULT_KEY.exists():
+        sys.exit(f"No release key at {release.DEFAULT_KEY}: run `python scripts/release.py keygen` first.")
+    return release.public_b64(release.load_key(release.DEFAULT_KEY))
+
+
+def llama_version(llama: Path) -> tuple[str | None, int | None]:
+    """llama.cpp's commit and build number (its release tags are b<build>)."""
+    def git(*args):
+        r = subprocess.run(["git", "-C", str(llama), *args], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    commit = git("rev-parse", "--short=9", "HEAD") or None
+    tag = git("describe", "--tags", "--abbrev=0")
+    return commit, int(tag[1:]) if re.fullmatch(r"b\d+", tag) else None
+
+
+def make_release(a, src: Path, platform: str) -> Path:
+    """The signed release of what was just built; its path is remembered for `make`."""
+    commit, number = llama_version(a.llama)
+    dest = release.make(src, RELEASES, platform, a.version, release.load_key(release.DEFAULT_KEY), commit, number,
+                        a.sequence)
+    (CACHE / f"{platform}.release").write_text(str(dest), encoding="utf-8")
+    print(f"release {platform}/{a.version} in {dest}")
+    return dest
+
+
+def built_release(platform: str) -> Path:
+    marker = CACHE / f"{platform}.release"
+    if not marker.exists():
+        sys.exit("Run `build` first.")
+    return Path(marker.read_text(encoding="utf-8").strip())
+
+
 def notices(llama: Path) -> str:
     return ("IdleMesh includes llama.cpp:\n\n" + (llama / "LICENSE").read_text(encoding="utf-8")
             + "\n\nAnd the packages listed here:\n\n" + (ROOT / "docs" / "licenses.md").read_text(encoding="utf-8"))
@@ -76,9 +116,11 @@ def build_linux(a) -> None:
     print("llama.cpp and the agent, in a container:")
     run(["docker", "run", "--rm", "-v", f"{ROOT / 'agent'}:/agent:ro", "-v", f"{a.llama}:/llama:ro",
          "-v", f"{LINUX}:/installer:ro", "-v", f"{LINUX_PAYLOAD}:/out", "-v", "idlemesh-linux-build:/build",
-         LINUX_IMAGE, "sh", "-c", "tr -d '\\r' < /installer/build.sh | sh"])
+         "-e", f"IDLEMESH_RELEASE_KEYS={keys()}", LINUX_IMAGE, "sh", "-c", "tr -d '\\r' < /installer/build.sh | sh"])
+    (LINUX_PAYLOAD / "idlemesh").write_bytes(script("idlemesh"))  # the control script travels with the programs
     (LINUX_PAYLOAD / "THIRD-PARTY-NOTICES.txt").write_text(notices(a.llama), encoding="utf-8", newline="\n")
     print(f"built {LINUX_PAYLOAD}")
+    make_release(a, LINUX_PAYLOAD, "linux-x86_64")
 
 
 def script(name: str) -> bytes:
@@ -87,13 +129,19 @@ def script(name: str) -> bytes:
 
 
 def finish_linux(out: Path, setup: dict) -> None:
-    """The setup script, with what to join filled in and the programs on the end."""
+    """The setup script, with what to join filled in and the programs on the end: the launcher, which never changes,
+    and the release this build made as the first version (D-53)."""
+    rel = built_release("linux-x86_64")
+    manifest = json.loads((rel / "manifest.json").read_text(encoding="utf-8"))
+    run_bits = {f["name"]: f["executable"] for f in manifest["files"]}
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w:gz") as tar:
-        files = {f.name: f.read_bytes() for f in sorted(LINUX_PAYLOAD.iterdir())} | {"idlemesh": script("idlemesh")}
-        for name, data in files.items():
+        files = {"idlemesh": (script("launcher"), True), "current": (rel.name.encode() + b"\n", False)}
+        for f in sorted(rel.iterdir()):
+            files[f"versions/{rel.name}/{f.name}"] = (f.read_bytes(), run_bits.get(f.name, False))
+        for name, (data, executable) in files.items():
             info = tarfile.TarInfo(name)
-            info.size, info.mode = len(data), 0o644 if name.endswith(".txt") else 0o755
+            info.size, info.mode = len(data), 0o755 if executable else 0o644
             tar.addfile(info, io.BytesIO(data))
     payload = packed.getvalue()
     values = {k.upper(): shlex.quote(v) for k, v in setup.items()}
@@ -120,13 +168,21 @@ def build(a) -> None:
     for name in LLAMA_PROGRAMS:
         shutil.copy2(llama / "bin" / "Release" / f"{name}.exe", payload)
     print("the agent:")
-    shutil.copy2(cargo(ROOT / "agent", "agent-target") / "idlemesh-agent.exe", payload)
+    shutil.copy2(cargo(ROOT / "agent", "agent-target", IDLEMESH_RELEASE_KEYS=keys()) / "idlemesh-agent.exe", payload)
+    print("the control window, which travels with the programs:")
+    shutil.copy2(cargo(ROOT / "installer" / "windows", "control-target") / "IdleMesh.exe", payload)
     for f in payload.glob("*.exe"):
         if m := NOT_ON_WINDOWS.search(f.read_bytes()):
             sys.exit(f"{f.name} needs {m.group().decode()}, which a fresh Windows computer may not have.")
     (payload / "THIRD-PARTY-NOTICES.txt").write_text(notices(a.llama), encoding="utf-8")
+    rel = make_release(a, payload, "windows-x86_64")
+    # The installer carries the release as the first version; installed, it is the launcher (D-53).
+    first = CACHE / "first-version"
+    shutil.rmtree(first, ignore_errors=True)
+    shutil.copytree(rel, first / "versions" / rel.name)
+    (first / "current").write_text(rel.name + "\n", encoding="utf-8", newline="\n")
     print("the installer:")
-    built = cargo(ROOT / "installer" / "windows", "setup-target", IDLEMESH_PAYLOAD=str(payload)) / "IdleMesh.exe"
+    built = cargo(ROOT / "installer" / "windows", "setup-target", IDLEMESH_PAYLOAD=str(first)) / "IdleMesh.exe"
     if m := NOT_ON_WINDOWS.search(built.read_bytes()):
         sys.exit(f"the installer needs {m.group().decode()}")
     shutil.copy2(built, PROGRAM)
@@ -142,8 +198,8 @@ def finish(out: Path, setup: dict) -> None:
 
 def make(a) -> None:
     import pilot
-    built = LINUX_PAYLOAD / "THIRD-PARTY-NOTICES.txt" if a.linux else PROGRAM  # written last
-    if not built.exists():
+    built_release("linux-x86_64" if a.linux else "windows-x86_64")
+    if not a.linux and not PROGRAM.exists():
         sys.exit("Run `build` first.")
     a.out = a.out or CACHE / ("IdleMeshSetup.run" if a.linux else "IdleMeshSetup.exe")
     if ROOT in a.out.resolve().parents:
@@ -170,12 +226,16 @@ def main() -> None:
     b = sub.add_parser("build")
     b.add_argument("--llama", type=Path, default=LLAMA, help="llama.cpp source, at the version every node runs")
     b.add_argument("--linux", action="store_true")
+    b.add_argument("--version", default=time.strftime("%Y.%m.%d") + "-1",
+                   help="the release's name (default: today, -1); a new name for every build")
+    b.add_argument("--sequence", type=int, help="rises with every release (default: the time)")
     b.set_defaults(f=build)
     m = sub.add_parser("make")
     m.add_argument("--uses", type=int, default=1)
     m.add_argument("--days", type=float, default=7)
     m.add_argument("--node-port", type=int, default=8770)
-    m.add_argument("--backend-digest", default="llama.cpp-v0.9.0")
+    m.add_argument("--backend-digest", default="llama.cpp-v0.9.0",
+                   help="only for agents that cannot read it from llama.cpp itself (all from D-53 on can)")
     m.add_argument("--linux", action="store_true")
     m.add_argument("--out", type=Path)
     m.set_defaults(f=make)

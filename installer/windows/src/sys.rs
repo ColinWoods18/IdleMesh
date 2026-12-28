@@ -30,8 +30,30 @@ pub fn data() -> PathBuf {
     root().join("data")
 }
 
+/// The launcher (D-53): installed once, never updated. Everything else is in a version folder.
 pub fn installed_exe() -> PathBuf {
     app().join("IdleMesh.exe")
+}
+
+/// One word from a file in `app` (`current`, `previous`, `next`), or None.
+pub fn word(name: &str) -> Option<String> {
+    std::fs::read_to_string(app().join(name)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Write one word to a file in `app`, replacing it at once.
+pub fn put(name: &str, value: &str) -> std::io::Result<()> {
+    let tmp = app().join(format!("{name}.tmp"));
+    std::fs::write(&tmp, format!("{value}\n"))?;
+    std::fs::rename(&tmp, app().join(name))
+}
+
+pub fn version_dir(v: &str) -> PathBuf {
+    app().join("versions").join(v)
+}
+
+/// The current version's folder, when there is one.
+pub fn current_dir() -> Option<PathBuf> {
+    word("current").map(|v| version_dir(&v)).filter(|d| d.is_dir())
 }
 
 pub fn shortcut() -> PathBuf {

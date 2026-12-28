@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# IdleMesh's launcher (D-53, docs/design/updates.md). Installed once as ~/.local/share/idlemesh/app/idlemesh and never
+# updated: everything else lives in app/versions/<version>/ and comes from the coordinator.
+#
+#   idlemesh run      (the service) run the current version; start a staged one when the agent asks (exit 42);
+#                     go back to the previous version if a new one keeps failing before it is confirmed
+#   idlemesh ...      anything else goes to the current version's control script
+set -u
+APP="$HOME/.local/share/idlemesh/app"
+SWITCH=42     # the agent: "start the staged version"
+REMOVED=2     # the agent: "an administrator removed this computer"
+
+word() { [ -s "$APP/$1" ] && tr -d ' \r\n' < "$APP/$1"; }
+put() { printf '%s\n' "$2" > "$APP/$1.tmp" && mv -f "$APP/$1.tmp" "$APP/$1"; }
+failed() { [ -n "$1" ] && grep -qxF "$1" "$APP/failed" 2>/dev/null; }
+say() { echo "idlemesh launcher: $*" >&2; }
+
+apply_next() { # a staged version becomes current, the current one previous
+    local n c
+    n=$(word next) || return 0
+    rm -f "$APP/next"
+    c=$(word current)
+    if [ "$n" != "$c" ] && [ -f "$APP/versions/$n/idlemesh" ] && ! failed "$n"; then
+        [ -n "$c" ] && put previous "$c"
+        put current "$n"
+        rm -f "$APP/crashes"
+        say "switched to $n"
+    fi
+}
+
+roll_back() { # a new version failed 3 times in 10 minutes before it was confirmed
+    local c p now recent
+    c=$(word current) || return 1
+    [ -e "$APP/versions/$c/confirmed" ] && return 1
+    now=$(date +%s)
+    echo "$c $now" >> "$APP/crashes"
+    recent=$(awk -v v="$c" -v t=$((now - 600)) '$1 == v && $2 >= t' "$APP/crashes" | wc -l)
+    [ "$recent" -ge 3 ] || return 1
+    p=$(word previous) || return 1
+    [ -f "$APP/versions/$p/idlemesh" ] || return 1
+    echo "$c" >> "$APP/failed"
+    put current "$p"
+    rm -f "$APP/previous" "$APP/crashes"
+    say "version $c failed 3 times; back to $p"
+}
+
+run() {
+    local child="" code v
+    trap '[ -n "$child" ] && kill -TERM "$child" 2>/dev/null; [ -n "$child" ] && wait "$child"; exit 0' TERM INT
+    while true; do
+        apply_next
+        v=$(word current) || { say "no version installed"; exit 1; }
+        bash "$APP/versions/$v/idlemesh" run &
+        child=$!
+        wait "$child"
+        code=$?
+        child=""
+        case "$code" in
+            "$SWITCH") continue ;;
+            0 | "$REMOVED") exit "$code" ;;
+        esac
+        roll_back && continue
+        exit "$code" # the service manager restarts it
+    done
+}
+
+if [ "${1:-}" = run ]; then
+    run
+fi
+v=$(word current) || { echo "IdleMesh is not installed properly: reinstall it." >&2; exit 1; }
+exec bash "$APP/versions/$v/idlemesh" "$@"

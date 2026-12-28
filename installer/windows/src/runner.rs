@@ -1,5 +1,9 @@
 //! Keeping the agent going: `IdleMesh.exe --run` is hidden, starts the agent, restarts it if it fails, and stops it
 //! cleanly when asked. One per install (a named mutex); a named event asks it to stop.
+//!
+//! This is the launcher's part of pushed updates (D-53, docs/design/updates.md), and never changes after install:
+//! it runs the agent of `app\versions\<current>`, starts a staged version when the agent exits with SWITCH, and goes
+//! back to the previous version when a new one fails 3 times in 10 minutes before it is confirmed.
 
 use crate::sys;
 use serde::{Deserialize, Serialize};
@@ -14,6 +18,9 @@ use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::Threading::*;
 
 const REVOKED: i32 = 2; // the agent's exit code when the coordinator has removed this computer
+const SWITCH: i32 = 42; // the agent's exit code that asks for the staged version
+const FAILS: usize = 3; // a new version that stops this often...
+const FAIL_WINDOW: Duration = Duration::from_secs(600); // ...this quickly, before it is confirmed, is put back
 
 #[derive(Deserialize, Serialize)]
 pub struct Settings {
@@ -81,10 +88,57 @@ pub fn stop() -> Result<(), String> {
     if wait_until(false, Duration::from_secs(20)) { Ok(()) } else { Err("IdleMesh did not stop.".into()) }
 }
 
+fn is_failed(v: &str) -> bool {
+    std::fs::read_to_string(sys::app().join("failed")).unwrap_or_default().lines().any(|l| l.trim() == v)
+}
+
+/// A staged version becomes current, the current one previous.
+fn apply_next() {
+    let Some(n) = sys::word("next") else { return };
+    let _ = std::fs::remove_file(sys::app().join("next"));
+    let c = sys::word("current");
+    if c.as_deref() != Some(n.as_str()) && sys::version_dir(&n).join("idlemesh-agent.exe").exists() && !is_failed(&n) {
+        if let Some(c) = c {
+            let _ = sys::put("previous", &c);
+        }
+        match sys::put("current", &n) {
+            Ok(()) => sys::log(&format!("switched to {n}")),
+            Err(e) => sys::log(&format!("cannot switch to {n}: {e}")),
+        }
+    }
+}
+
+/// After the agent stopped abnormally: true when the version was put back, so start again at once.
+fn roll_back(fails: &mut Vec<Instant>) -> bool {
+    let Some(c) = sys::word("current") else { return false };
+    if sys::version_dir(&c).join("confirmed").exists() {
+        return false;
+    }
+    fails.retain(|t| t.elapsed() < FAIL_WINDOW);
+    fails.push(Instant::now());
+    let Some(p) = sys::word("previous").filter(|p| sys::version_dir(p).join("idlemesh-agent.exe").exists()) else {
+        return false;
+    };
+    if fails.len() < FAILS {
+        return false;
+    }
+    use std::io::Write;
+    let marked = std::fs::OpenOptions::new().create(true).append(true).open(sys::app().join("failed"))
+        .and_then(|mut f| writeln!(f, "{c}"));
+    if marked.is_err() || sys::put("current", &p).is_err() {
+        sys::log(&format!("cannot go back from {c} to {p}"));
+        return false;
+    }
+    let _ = std::fs::remove_file(sys::app().join("previous"));
+    fails.clear();
+    sys::log(&format!("version {c} failed {FAILS} times; back to {p}"));
+    true
+}
+
 fn spawn_agent() -> Result<Child, String> {
     let text = std::fs::read_to_string(settings_file()).map_err(|e| format!("Cannot read the settings: {e}"))?;
     let s: Settings = serde_json::from_str(&text).map_err(|e| format!("The settings are damaged: {e}"))?;
-    let app = sys::app();
+    let app = sys::current_dir().ok_or("IdleMesh is not installed properly: install it again.")?;
     // The worker's loopback port: the usual one, or any free one if another program has it.
     let port = ["127.0.0.1:50052", "127.0.0.1:0"].iter().find_map(|a| std::net::TcpListener::bind(a).ok())
         .and_then(|l| l.local_addr().ok()).map_or(50052, |a| a.port());
@@ -151,7 +205,9 @@ pub fn run() -> Result<(), String> {
         (stop, job)
     };
     let mut pause = Duration::from_secs(10);
+    let mut fails = Vec::new();
     loop {
+        apply_next();
         let started = Instant::now();
         let mut child = spawn_agent()?;
         let handles = [stop, child.as_raw_handle() as HANDLE];
@@ -169,6 +225,10 @@ pub fn run() -> Result<(), String> {
         if code == Some(REVOKED) {
             return Err("this computer was removed from IdleMesh by its administrator".into());
         }
+        if code == Some(SWITCH) || (code != Some(0) && roll_back(&mut fails)) {
+            pause = Duration::from_secs(10);
+            continue;
+        }
         if started.elapsed() > Duration::from_secs(600) {
             pause = Duration::from_secs(10);
         }
@@ -177,5 +237,42 @@ pub fn run() -> Result<(), String> {
             return Ok(());
         }
         pause = (pause * 2).min(Duration::from_secs(300));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_staged_version_is_switched_to_and_a_failing_new_one_put_back() {
+        let root = std::env::temp_dir().join(format!("idlemesh-runner-{}", std::process::id()));
+        std::env::set_var("IDLEMESH_TEST_ROOT", &root); // only this test reads it
+        for v in ["A", "B"] {
+            std::fs::create_dir_all(sys::version_dir(v)).unwrap();
+            std::fs::write(sys::version_dir(v).join("idlemesh-agent.exe"), b"").unwrap();
+        }
+        sys::put("current", "A").unwrap();
+        sys::put("next", "B").unwrap();
+        apply_next();
+        assert_eq!((sys::word("current").unwrap(), sys::word("previous").unwrap()), ("B".into(), "A".into()));
+        assert!(sys::word("next").is_none());
+        let mut fails = Vec::new();
+        assert!(!roll_back(&mut fails) && !roll_back(&mut fails));
+        assert!(roll_back(&mut fails), "the third failure goes back");
+        assert_eq!(sys::word("current").unwrap(), "A");
+        assert!(sys::word("previous").is_none() && is_failed("B"));
+        sys::put("next", "B").unwrap();
+        apply_next();
+        assert_eq!(sys::word("current").unwrap(), "A", "a failed version is not switched to");
+        std::fs::create_dir_all(sys::version_dir("C")).unwrap();
+        std::fs::write(sys::version_dir("C").join("idlemesh-agent.exe"), b"").unwrap();
+        std::fs::write(sys::version_dir("C").join("confirmed"), b"").unwrap();
+        sys::put("next", "C").unwrap();
+        apply_next();
+        let mut fails = Vec::new();
+        assert!((0..5).all(|_| !roll_back(&mut fails)), "a confirmed version stays");
+        std::env::remove_var("IDLEMESH_TEST_ROOT");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

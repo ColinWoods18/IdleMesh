@@ -1,18 +1,31 @@
-//! Embeds the node's programs (IDLEMESH_PAYLOAD: a folder of files) and the manifest that task dialogs need.
+//! Embeds the node's programs (IDLEMESH_PAYLOAD: a folder, with `current` and `versions/<v>/...`, D-53) and the
+//! manifest that task dialogs need.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).expect("IDLEMESH_PAYLOAD").map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            walk(&p, base, out);
+        } else {
+            let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+            out.push((rel, p));
+        }
+    }
+}
 
 fn main() {
     println!("cargo:rerun-if-env-changed=IDLEMESH_PAYLOAD");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("payload.rs");
     let mut items = String::new();
     if let Ok(dir) = std::env::var("IDLEMESH_PAYLOAD") {
-        let mut files: Vec<_> = std::fs::read_dir(&dir).expect("IDLEMESH_PAYLOAD").map(|e| e.unwrap().path()).collect();
-        files.sort();
-        for f in files {
+        let mut files = Vec::new();
+        walk(Path::new(&dir), Path::new(&dir), &mut files);
+        for (name, f) in files {
             println!("cargo:rerun-if-changed={}", f.display());
-            items += &format!("({:?}, include_bytes!({:?})),", f.file_name().unwrap().to_string_lossy(),
-                              f.to_string_lossy());
+            items += &format!("({name:?}, include_bytes!({:?})),", f.to_string_lossy());
         }
     }
     std::fs::write(out, format!("pub static FILES: &[(&str, &[u8])] = &[{items}];")).unwrap();

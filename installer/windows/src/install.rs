@@ -31,10 +31,25 @@ fn computer_name() -> String {
     std::env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows computer".into())
 }
 
+/// The launcher in `app`, or a version's control window in `app\versions\<v>` (D-53).
 pub fn is_installed_copy() -> bool {
+    is_launcher() || {
+        let real = |p: &Path| p.canonicalize().ok();
+        let here = std::env::current_exe().ok().and_then(|p| real(&p));
+        let versions = real(&sys::app().join("versions"));
+        here.as_deref().and_then(Path::parent).and_then(Path::parent).is_some_and(|d| Some(d) == versions.as_deref())
+    }
+}
+
+/// This program is the installed launcher itself.
+pub fn is_launcher() -> bool {
     let real = |p: &Path| p.canonicalize().ok();
     std::env::current_exe().ok().and_then(|p| real(&p)).is_some_and(|p| Some(p) == real(&sys::installed_exe()))
 }
+
+/// Files of the layout before D-53, when everything was in `app`; and what a hand install starts afresh.
+const BEFORE: &[&str] = &["idlemesh-agent.exe", "ggml-rpc-server.exe", "llama-bench.exe", "llama-server.exe",
+                          "THIRD-PARTY-NOTICES.txt", "previous", "next", "failed"];
 
 pub fn is_enrolled() -> bool {
     sys::data().join("state.json").exists()
@@ -85,8 +100,15 @@ pub fn install(choices: &Choices) -> Result<(), String> {
         std::fs::create_dir_all(&d).map_err(|e| format!("Cannot create {}: {e}", d.display()))?;
     }
     sys::log("installing");
+    for name in BEFORE {
+        let _ = std::fs::remove_file(sys::app().join(name));
+    }
     for (name, bytes) in FILES {
-        write(&sys::app().join(name), bytes)?;
+        let path = sys::app().join(name);
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("Cannot create {}: {e}", d.display()))?;
+        }
+        write(&path, bytes)?;
     }
     write(&sys::installed_exe(), program)?; // without the setup code
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).clamp(2, 16);

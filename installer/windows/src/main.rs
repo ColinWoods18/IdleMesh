@@ -15,6 +15,16 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let silent = has("--silent");
+    // The launcher keeps only what must never change (D-53): the window and removal come from the current version.
+    if install::is_launcher() && !has("--run") && !has("--start") && !has("--stop") && (has("--uninstall") || !silent) {
+        if let Some(exe) = sys::current_dir().map(|d| d.join("IdleMesh.exe")).filter(|e| e.exists()) {
+            // Waits, so a silent uninstall is finished when this returns.
+            match std::process::Command::new(&exe).args(&args).current_dir(std::env::temp_dir()).status() {
+                Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+                Err(e) => sys::log(&format!("cannot open {}: {e}", exe.display())),
+            }
+        }
+    }
     let result = if has("--run") {
         runner::run()
     } else if has("--start") {

@@ -71,7 +71,9 @@ def test_idle_samples_survive_a_coordinator_outage(tmp_path):
             until(lambda: len(_samples(app)) >= before + OUTAGE_S, 45, "buffered samples to arrive")
             ts = [datetime.fromisoformat(t) for t in _samples(app)]
             gaps = [(b - a).total_seconds() for a, b in zip(ts, ts[1:])]
-            assert max(gaps) < 3, f"gap in the timeline: {max(gaps):.1f} s"
+            # Samples lost in the outage would leave a gap near OUTAGE_S. A slow runner can miss a tick or two
+            # (Windows CI, 2026-12-29: 3.01 s), which is not a loss.
+            assert max(gaps) < OUTAGE_S / 2, f"gap in the timeline: {max(gaps):.1f} s"
             events = app.state.store.all("SELECT from_state, to_state FROM node_events ORDER BY ts")
             assert events and events[0]["from_state"] is None  # the agent's first state, at startup
     finally:

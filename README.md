@@ -54,10 +54,12 @@ The inherited DIFA prototype, restructured and renamed, plus the sprint 1 founda
 - A llama.cpp RPC adapter. It was tested across macOS (Metal), Windows (CPU) and Linux (CPU), most
   recently on all three at once ([results](experiments/llamacpp-feasibility/results/phase1-findings.md)).
 
-- **Web chat (Sprint 9):** students chat in a browser at `https://<coordinator>:8765/chat/`: sign in, pick a
-  model, watch the answer stream in, see their place in the queue, and stop a reply. Signed-in chats are kept
-  (30 days by default); "Don't save this chat" and, when a site allows it, guest chats are deleted when the person
-  leaves (D-26). Plain HTML and JavaScript served by the coordinator, nothing to install.
+- **Web chat (Sprint 9):** people chat in a browser at `https://<coordinator>:8765/chat/`: sign in, pick a
+  model, watch the answer stream in, and stop a reply. A chat takes one question at a time: while it waits, a bar
+  shows its place in the queue and the elapsed time, and another question goes in a new chat. Signed-in chats are
+  kept (30 days by default); "Don't save this chat" and, when a site allows it, guest chats are deleted when the
+  person signs out or closes the tab (D-26). FAIR lab design (tokens, fonts and marks). Plain HTML and JavaScript
+  served by the coordinator, nothing to install.
 
 Not built yet: peer probes between nodes, campus sign-in (SSO), and gRPC. See the plan and [Sprints.md](Sprints.md).
 

@@ -3,146 +3,228 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IdleMesh chat</title>
-  <link rel="icon" href="data:,">
+  <title>IdleMesh</title>
+  <link rel="icon" type="image/svg+xml" href="brand/favicon.svg">
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
-  <!-- Sign-in (S9.3). Campus sign-in (S9.1) will add a button here. -->
-  <main id="signin" class="signin" hidden>
-    <form id="signin-form" class="card" autocomplete="on">
-      <h1>IdleMesh</h1>
-      <p class="muted" id="signin-group"></p>
-      <label id="group-row" hidden>Group ID
-        <input id="group" name="group" autocomplete="off" spellcheck="false">
-      </label>
-      <label>Login
-        <input id="login" name="username" autocomplete="username" spellcheck="false" required>
-      </label>
-      <label>Passphrase
-        <input id="passphrase" name="password" type="password" autocomplete="current-password" required>
-      </label>
-      <button type="submit" class="primary">Sign in</button>
-      <p class="error" id="signin-error" role="alert"></p>
-      <div id="guest-box" hidden>
-        <div class="or">or</div>
-        <button type="button" id="guest">Continue without signing in</button>
-        <p class="muted small" id="guest-note"></p>
-      </div>
-      <button type="button" id="join-open" class="link small">Have an invitation code?</button>
-    </form>
+  <a class="skip" href="#prompt">Skip to message</a>
+  <header class="mast">
+    <img src="brand/fair-wordmark.svg" alt="FAIR, Falcon AI Research Lab">
+    <span class="product">IdleMesh</span>
+    <span class="who" id="who" hidden>
+      <span id="me-name"></span>
+      <span class="tag" id="me-tag" hidden></span>
+    </span>
+  </header>
 
-    <!-- New people join with an invitation an administrator made (S9.2). -->
-    <form id="join-form" class="card" hidden>
-      <h1>Join IdleMesh</h1>
-      <label>Invitation code
-        <input id="join-code" autocomplete="off" spellcheck="false" required>
-      </label>
-      <label>Your name
-        <input id="join-name" autocomplete="name" maxlength="100" required>
-      </label>
-      <label>Login <span class="muted small">(letters, numbers, . _ -)</span>
-        <input id="join-login" autocomplete="username" spellcheck="false" pattern="[A-Za-z0-9._\-]+" maxlength="64"
-               required>
-      </label>
-      <label>Passphrase <span class="muted small">(at least 15 characters; a few words work well)</span>
-        <input id="join-pass" type="password" autocomplete="new-password" minlength="15" required>
-      </label>
-      <button type="submit" class="primary">Join</button>
-      <p class="error" id="join-error" role="alert"></p>
-      <button type="button" id="join-back" class="link small">Back to sign-in</button>
-    </form>
-
-    <div id="recovery" class="card" hidden>
-      <h1>Save your recovery code</h1>
-      <p>This code is the only way to reset your passphrase if you forget it. Write it down or keep it somewhere
-        safe. It will not be shown again.</p>
-      <code id="recovery-code" class="recovery-code"></code>
-      <button type="button" id="recovery-done" class="primary">I saved it, continue</button>
+  <!-- Sign-in, joining and the recovery code (S9.2, S9.3). Campus sign-in (S9.1) will add a button here. -->
+  <main id="signin" class="gate" hidden>
+   <div class="gate-card">
+    <div class="gate-brand">
+      <h1 class="gate-title">IdleMesh</h1>
+      <p>A large language model that runs on idle computers across this campus network. Your questions stay on
+        the network.</p>
     </div>
+    <div class="gate-forms">
+    <form id="signin-form" class="gate-panel" autocomplete="on">
+      <h2>Sign in</h2>
+      <p class="muted" id="signin-group"></p>
+      <div class="field" id="group-row" hidden>
+        <label for="group">Group ID</label>
+        <input id="group" name="group" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="login">Login</label>
+        <input id="login" name="username" autocomplete="username" spellcheck="false" required>
+      </div>
+      <div class="field">
+        <label for="passphrase">Passphrase</label>
+        <input id="passphrase" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <p class="error" id="signin-error" role="alert"></p>
+      <button type="submit" class="primary wide">Sign in</button>
+      <div class="gate-more">
+        <button type="button" id="join-open" class="link">Join with an invitation code</button>
+        <div id="guest-box" hidden>
+          <button type="button" id="guest" class="link">Chat without signing in</button>
+          <p class="muted small" id="guest-note"></p>
+        </div>
+      </div>
+    </form>
+
+    <form id="join-form" class="gate-panel" hidden>
+      <h2>Join IdleMesh</h2>
+      <p class="muted">An administrator gave you an invitation code. It works once.</p>
+      <div class="field">
+        <label for="join-code">Invitation code</label>
+        <input id="join-code" autocomplete="off" spellcheck="false" required>
+      </div>
+      <div class="field">
+        <label for="join-name">Your name</label>
+        <input id="join-name" autocomplete="name" maxlength="100" required>
+      </div>
+      <div class="field">
+        <label for="join-login">Login</label>
+        <input id="join-login" autocomplete="username" spellcheck="false" pattern="[A-Za-z0-9._\-]+" maxlength="64"
+               aria-describedby="join-login-hint" required>
+        <span class="hint" id="join-login-hint">Letters, numbers, dots, dashes and underscores.</span>
+      </div>
+      <div class="field">
+        <label for="join-pass">Passphrase</label>
+        <input id="join-pass" type="password" autocomplete="new-password" minlength="15"
+               aria-describedby="join-pass-hint" required>
+        <span class="hint" id="join-pass-hint">At least 15 characters. A few unrelated words work well.</span>
+      </div>
+      <p class="error" id="join-error" role="alert"></p>
+      <button type="submit" class="primary wide">Create account</button>
+      <div class="gate-more">
+        <button type="button" id="join-back" class="link">Back to sign-in</button>
+      </div>
+    </form>
+
+    <section id="recovery" class="gate-panel" hidden aria-labelledby="recovery-title">
+      <h2 id="recovery-title">Save your recovery code</h2>
+      <p>This code is the only way to reset your passphrase. Write it down or store it somewhere safe. It is not
+        shown again.</p>
+      <code id="recovery-code" class="recovery-code"></code>
+      <button type="button" id="recovery-done" class="primary wide">I saved it, continue</button>
+    </section>
+    </div>
+   </div>
   </main>
 
-  <div id="app" class="app" hidden>
-    <aside id="sidebar" class="sidebar">
-      <button type="button" id="new-chat" class="primary wide">New chat</button>
-      <label class="check" id="temporary-row"><input type="checkbox" id="temporary"> Don't save this chat</label>
-      <nav id="conversations" aria-label="Conversations"></nav>
-      <div class="me">
-        <span id="me-name"></span>
+  <div id="app" class="workspace" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Chats">
+      <div class="side-head">
+        <h2 class="side-title">Chats</h2>
+        <button type="button" id="new-chat" class="secondary"><span aria-hidden="true">+</span> New chat</button>
+      </div>
+      <nav id="conversations" aria-label="Saved chats"></nav>
+      <p class="muted small side-note" id="history-note"></p>
+      <div class="side-foot">
         <button type="button" id="people-open" class="link" hidden>People</button>
         <button type="button" id="keys-open" class="link">API keys</button>
         <button type="button" id="signout" class="link">Sign out</button>
       </div>
     </aside>
+    <div class="scrim" id="scrim" hidden></div>
 
-    <section class="chat">
-      <header class="bar">
-        <button type="button" id="menu" class="icon" aria-label="Conversations">&#9776;</button>
-        <span id="chat-title" class="title">New chat</span>
-        <label class="model">Model <select id="model"></select></label>
-      </header>
-      <p id="notice" class="notice" hidden></p>
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <form id="composer" class="composer">
-        <textarea id="prompt" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
-        <button type="submit" id="send" class="primary">Send</button>
-        <button type="button" id="stop" hidden>Stop</button>
-      </form>
-      <p id="status" class="status muted small" role="status"></p>
-    </section>
+    <main class="chat">
+      <div class="topic">
+        <button type="button" id="menu" class="mobile-chats" aria-controls="sidebar" aria-expanded="false">Chats</button>
+        <h1 id="chat-title" tabindex="-1">New chat</h1>
+      </div>
+      <p id="notice" class="notice page" role="status" hidden></p>
+      <section id="transcript" aria-label="Conversation" tabindex="0">
+        <div class="page"><div id="messages"></div></div>
+      </section>
+      <div class="compose-area">
+        <form id="composer" class="page">
+          <div class="composer-box" id="composer-box">
+            <label for="prompt" id="prompt-label">Message IdleMesh</label>
+            <textarea id="prompt" rows="2" placeholder="Ask a question"></textarea>
+            <div class="composer-foot">
+              <p class="shortcut" id="shortcut">Enter sends · Shift + Enter for a new line</p>
+              <p class="lock-note" id="lock-note" hidden>One question at a time in a chat.
+                <button type="button" class="link" id="lock-new">Start a new chat</button> to ask something else
+                meanwhile.</p>
+              <button type="submit" id="send" class="primary">Send</button>
+              <button type="button" id="stop" class="primary" hidden>Stop</button>
+            </div>
+          </div>
+          <div class="composer-options">
+            <label class="inline">Model <select id="model"></select></label>
+            <label class="check" id="temporary-row"><input type="checkbox" id="temporary"> Don't save this chat</label>
+          </div>
+        </form>
+      </div>
+    </main>
   </div>
 
+  <!-- About an AI answer -->
+  <dialog id="about-ai" aria-labelledby="about-ai-title">
+    <div class="dialog-head">
+      <h2 id="about-ai-title">About this answer</h2>
+      <button type="button" class="link" data-close>Close</button>
+    </div>
+    <dl class="provenance">
+      <dt>Generated by</dt><dd id="about-model"></dd>
+      <dt>Where</dt><dd>On idle computers on this campus network, coordinated by IdleMesh. Your question does not leave
+        the network.</dd>
+      <dt>Limits</dt><dd>AI answers can be wrong or out of date. Check facts that matter against a trusted source.</dd>
+    </dl>
+  </dialog>
+
+  <!-- Confirm a change before it happens -->
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-body"></p>
+    <div class="dialog-actions">
+      <button type="button" class="secondary" id="confirm-cancel">Cancel</button>
+      <button type="button" class="danger" id="confirm-ok"></button>
+    </div>
+  </dialog>
+
   <!-- People, roles and priority levels, for administrators (S9.2). -->
-  <dialog id="people" aria-labelledby="people-title">
+  <dialog id="people" class="wide-dialog" aria-labelledby="people-title">
     <div class="dialog-head">
       <h2 id="people-title">People</h2>
-      <button type="button" id="people-close" class="icon" aria-label="Close">&times;</button>
+      <button type="button" id="people-close" class="link">Close</button>
     </div>
-    <p class="muted small">Roles: <b>user</b> and <b>professor</b> chat and use the API; <b>admin</b> manages people,
-      machines and settings. A <b>priority</b> level puts that person's questions ahead of everyone with a lower
-      level in the queue.</p>
+    <p class="muted small"><b>User</b> and <b>professor</b> chat and use the API. <b>Admin</b> also manages people,
+      machines and settings. A <b>priority</b> level serves that person's questions before everyone with a lower
+      level. Changes apply to their next question.</p>
     <div class="table-wrap">
       <table class="people">
-        <thead><tr><th>Name</th><th>Role</th><th>Priority</th><th></th></tr></thead>
+        <caption class="sr" id="people-count"></caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Priority</th>
+          <th scope="col"><span class="sr">Actions</span></th></tr></thead>
         <tbody id="people-list"></tbody>
       </table>
     </div>
-    <form id="invite-form" class="key-form">
-      <span class="small">Invite someone as</span>
-      <select id="invite-role" aria-label="Role for the invitation">
-        <option value="user">user</option><option value="professor">professor</option><option value="admin">admin</option>
-      </select>
-      <button type="submit" class="primary">Make invitation</button>
+    <h3 class="dialog-sub">Invite someone</h3>
+    <form id="invite-form" class="row-form">
+      <label class="inline">Role
+        <select id="invite-role">
+          <option value="user">user</option><option value="professor">professor</option><option value="admin">admin</option>
+        </select>
+      </label>
+      <button type="submit" class="secondary">Make invitation code</button>
     </form>
-    <div id="invite-new" class="key-new" hidden>
-      <div class="key-row"><code id="invite-code"></code><button type="button" id="invite-copy">Copy</button></div>
-      <p class="small muted">Send this code to the person. They open this chat page, choose "Have an invitation code?"
-        and pick their own passphrase. It works once, within 24 hours.</p>
+    <div id="invite-new" class="secret-box" hidden>
+      <div class="secret-row"><code id="invite-code"></code><button type="button" id="invite-copy" class="secondary">Copy</button></div>
+      <p class="small muted">Send this code to the person. On this page they choose "Join with an invitation code" and
+        pick their own passphrase. It works once, within 24 hours.</p>
     </div>
+    <p class="small muted" id="people-status" role="status"></p>
     <p class="error small" id="people-error" role="alert"></p>
   </dialog>
 
   <!-- API keys for scripts (S9.6). The secret is shown once. -->
-  <dialog id="keys" aria-labelledby="keys-title">
+  <dialog id="keys" class="wide-dialog" aria-labelledby="keys-title">
     <div class="dialog-head">
       <h2 id="keys-title">API keys</h2>
-      <button type="button" id="keys-close" class="icon" aria-label="Close">&times;</button>
+      <button type="button" id="keys-close" class="link">Close</button>
     </div>
-    <p class="muted small">A key lets your own programs use IdleMesh through the OpenAI-style <code>/v1</code> or
-      the Ollama-style <code>/api</code> endpoints, as you. Keep it secret.</p>
-    <form id="key-form" class="key-form">
-      <input id="key-name" placeholder="Name, e.g. notebook" maxlength="100" required aria-label="Key name">
-      <label class="small">Days <input id="key-days" type="number" min="1" max="90" value="30"></label>
-      <button type="submit" class="primary">Create</button>
+    <p class="muted small">A key lets your own programs ask IdleMesh questions as you, through the OpenAI-style
+      <code>/v1</code> or Ollama-style <code>/api</code> endpoints. Keep it secret; revoke it when you no longer
+      need it.</p>
+    <form id="key-form" class="row-form">
+      <label class="inline grow">Name <input id="key-name" placeholder="e.g. notebook" maxlength="100" required></label>
+      <label class="inline">Valid for <input id="key-days" type="number" min="1" max="90" value="30"> days</label>
+      <button type="submit" class="secondary">Create key</button>
     </form>
-    <div id="key-new" class="key-new" hidden>
-      <p class="small">Copy this key now. It will not be shown again.</p>
-      <div class="key-row"><code id="key-secret"></code><button type="button" id="key-copy">Copy</button></div>
+    <div id="key-new" class="secret-box" hidden>
+      <p class="small">Copy this key now. It is not shown again.</p>
+      <div class="secret-row"><code id="key-secret"></code><button type="button" id="key-copy" class="secondary">Copy</button></div>
       <pre id="key-example" class="small"></pre>
     </div>
     <p class="error small" id="keys-error" role="alert"></p>
-    <ul id="key-list" class="key-list"></ul>
+    <h3 class="dialog-sub" id="key-list-title">Your keys</h3>
+    <ul id="key-list" class="key-list" aria-labelledby="key-list-title"></ul>
   </dialog>
 </body>
 </html>

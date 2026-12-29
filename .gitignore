@@ -12,3 +12,6 @@ config/logs/
 deploy/grafana/.env
 deploy/sim/.data/
 installer/windows/target/
+# FAIR web-ui checker output: keep only the scorecard
+ui-check/*
+!ui-check/critique.md

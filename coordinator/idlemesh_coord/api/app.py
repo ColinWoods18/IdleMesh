@@ -1339,7 +1339,10 @@ def register(app: FastAPI) -> None:
         row = _load_branch(S(request), p, branch_id)
         msgs = [{"message_id": m["id"], "role": m["role"], "content": m["content"], "completion_state": m["completion_state"],
                  "created_at": m["created_at"]} for m in S(request).branch_messages(branch_id)]
-        return {**_branch_out(row), "messages": msgs}
+        # The caller's question still waiting for its answer, so a reopened or reloaded chat can follow or stop it.
+        pending = S(request).one("SELECT * FROM requests WHERE branch_id = ? AND member_id = ? AND status IN "
+                                 "('queued','reserved','running') ORDER BY created_at DESC", (branch_id, p.member_id))
+        return {**_branch_out(row), "messages": msgs, "pending_request": _admission_out(pending) if pending else None}
 
     @app.delete("/api/v1/conversations/{branch_id}", status_code=204, tags=["conversations"])
     async def delete_conversation(branch_id: str, request: Request, p: Principal = Depends(current)):
@@ -1463,6 +1466,11 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
             raise ApiError(409, "VISIBILITY_CONFLICT", "The request visibility does not match the conversation.")
         if not can_write_branch(p, b):
             raise ApiError(403, "SINGLE_WRITER", "Shared conversations have one writer; fork it to continue.")
+        # One question at a time in a conversation: the next waits for this answer (Colin, 2026-12-29).
+        if store.one("SELECT 1 FROM requests WHERE branch_id = ? AND status IN ('queued','reserved','running')",
+                     (branch_id,)):
+            raise ApiError(409, "REQUEST_IN_PROGRESS", "This chat is still waiting for an answer. Wait for it, stop "
+                           "it, or start a new chat to ask something else.")
         history = [m for m in store.branch_messages(branch_id) if m["completion_state"] == "complete"]
 
     new_msgs = [m.model_dump() for m in body.messages]

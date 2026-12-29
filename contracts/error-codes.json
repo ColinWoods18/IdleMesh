@@ -87,6 +87,7 @@
     {"code": "RANGE_REQUIRED", "area": "deploy", "http": 416, "retryable": false, "meaning": "A model-file download must request exactly one assigned byte range."},
     {"code": "RANGE_NOT_ASSIGNED", "area": "deploy", "http": 403, "retryable": false, "meaning": "The requested byte range is not part of this node's partition."},
 
+    {"code": "REQUEST_IN_PROGRESS", "area": "queue", "http": 409, "retryable": true, "meaning": "The conversation already has a question waiting or being answered; one at a time per conversation. Wait, stop it, or start another conversation."},
     {"code": "REQUEST_RATE_LIMITED", "area": "queue", "http": 429, "retryable": true, "meaning": "This user submitted more requests in the last minute than queue.rate_per_minute allows (S8.1)."},
     {"code": "QUOTA_EXCEEDED", "area": "queue", "http": 429, "retryable": true, "meaning": "This user's output tokens today, with what is already queued, would pass queue.daily_output_tokens (S8.1)."},
     {"code": "FEDERATION_BUSY", "area": "deploy", "http": 429, "retryable": true, "meaning": "Another network's coordinator has no share left for this network's requests, or its queue is full (S8.10). The request moves or waits here."},

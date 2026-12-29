@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 where = ["coordinator"]
 
 [tool.setuptools.package-data]
-idlemesh_coord = ["chat/*"]  # the web chat page (S9.3)
+idlemesh_coord = ["chat/*", "chat/brand/*", "chat/brand/fonts/*"]  # the web chat page (S9.3), FAIR fonts and marks
 
 [tool.pytest.ini_options]
 testpaths = ["coordinator/tests"]

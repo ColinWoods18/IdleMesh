@@ -36,11 +36,14 @@ def test_the_page_is_served_with_a_strict_content_policy(client, group):
     r = client.get("/chat", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/chat/"
     page = client.get("/chat/")
-    assert page.status_code == 200 and "IdleMesh chat" in page.text
+    assert page.status_code == 200 and "<title>IdleMesh</title>" in page.text
     assert "script-src 'self'" in page.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-    for name in ("app.js", "style.css"):
+    assert "font-src 'self'" in page.headers["content-security-policy"]
+    for name in ("app.js", "style.css", "tokens.css", "brand/fonts/Arimo.woff2"):
         assert client.get(f"/chat/{name}").status_code == 200
+    mark = client.get("/chat/brand/fair-wordmark.svg")  # its own dark-mode style, and nothing else
+    assert mark.status_code == 200 and mark.headers["content-security-policy"].startswith("default-src 'none'")
     assert client.get("/chat/missing.js").status_code == 404
 
 
@@ -173,3 +176,23 @@ def test_the_site_file_chat_section_reaches_the_settings():
     s = Settings.from_site(site)
     assert (s.chat_guests, s.guest_idle_s, s.guests_per_ip_hour, s.chat_history_days, s.temporary_hours) == \
         (True, 600, 5, 14, 2)
+
+
+def test_a_chat_takes_one_question_at_a_time(client, group, deployed):
+    """Colin, 2026-12-29: no sending again before the answer; a new chat may ask something else."""
+    bob = group["bob"]
+    conv = bob.post("/api/v1/conversations", json={"visibility": "private"}).json()
+    first = bob.post("/api/v1/requests", json=ask("first", branch_id=conv["branch_id"]))
+    assert first.status_code == 202
+    again = bob.post("/api/v1/requests", json=ask("second", branch_id=conv["branch_id"]))
+    assert again.status_code == 409 and again.json()["error"]["code"] == "REQUEST_IN_PROGRESS"
+    # A reopened or reloaded chat finds the question it is waiting on.
+    pending = bob.get(f"/api/v1/conversations/{conv['branch_id']}").json()["pending_request"]
+    assert pending["request_id"] == first.json()["request_id"] and pending["events_url"] == first.json()["events_url"]
+    other =bob.post("/api/v1/conversations", json={"visibility": "private"}).json()
+    assert bob.post("/api/v1/requests", json=ask("elsewhere", branch_id=other["branch_id"])).status_code == 202
+    with bob.client.stream("GET", first.json()["events_url"], headers=bob._h()) as s:
+        list(s.iter_lines())  # the first answer finishes
+    _, events = run(bob, ask("follow-up", branch_id=conv["branch_id"]))
+    assert events[-1]["type"] == "completed"
+    assert bob.get(f"/api/v1/conversations/{conv['branch_id']}").json()["pending_request"] is None

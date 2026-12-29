@@ -28,9 +28,12 @@ from .errors import ApiError
 log = logging.getLogger("idlemesh.chat")
 
 PAGE_DIR = Path(__file__).resolve().parent.parent / "chat"
+# The FAIR marks are SVG images with an inline style (white ink in dark mode); as images they run no script.
+SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'"
 # The page loads only its own files and talks only to this coordinator; model text is never run as HTML.
 PAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                               "font-src 'self'; "
                                "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -151,6 +154,8 @@ def register(app: FastAPI) -> None:
         if request.url.path.startswith("/chat/") or request.url.path == "/chat":
             for k, v in PAGE_HEADERS.items():
                 response.headers[k] = v
+            if request.url.path.endswith(".svg"):
+                response.headers["Content-Security-Policy"] = SVG_POLICY
         return response
 
     app.mount("/chat", StaticFiles(directory=PAGE_DIR, html=True), name="chat")

@@ -396,7 +396,7 @@ one install by hand, every later update pushed (D-53, [docs/design/updates.md](d
 
 | Sprint | Working goal | Notes to expand |
 |---|---|---|
-| 11 | **Phase 2 exit** (D-44) | Students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥3 heterogeneous wired nodes as the test of the split path; kill and drain tests with measured recovery |
+| 11 | **Phase 2 exit** (D-44) | Students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥3 heterogeneous wired nodes as the test of the split path; kill and drain tests with measured recovery. **Two tiers (D-55):** a request names a tier (frontier or fast) or is routed to one; the web chat shows the choice and the expected wait; many users batched into one split (`-np` over RPC, measured) |
 | 12 | Security hardening | Certificate rotation, gRPC + mTLS control (D-06), security review, **telemetry and diagnostic channel security**, state-file permissions |
 | 13 | Pilot 1 | 3–5 nodes and a small user group; acceptable-use policy; weekly health review using the dashboards |
 | 14 | Admin and support dashboard | Node map, cluster health, idle analytics, model catalog, request metrics, **error and crash browser, diagnostic bundle viewer, rollout status** |
@@ -404,7 +404,7 @@ one install by hand, every later update pushed (D-53, [docs/design/updates.md](d
 | 16 | Stage engine 2 | `idlemesh-stage` and router; per-stage telemetry from day one; Petals-style layer selection and route choice, weighted by availability ([backend-options §5.5](docs/research/backend-options.md#55-borrowed-from-petals-choosing-layers-and-routes)) |
 | 17 | Stage engine 3 | Replay to a replica, KV-state migration **during the yield window** (D-12), E2 notice windows, hard leave vs. yield |
 | 18 | Experiments E1–E5 | Baselines (Petals, Parallax, llama.cpp RPC); cost and energy, using the telemetry already collected |
-| 19 | Building-wide pilot | Manual and push installs; operations runbook; on-call basics |
+| 19 | Building-wide pilot | Manual and push installs; operations runbook; on-call basics. **Scale target (D-55):** 40–60 people at once, ~100 nodes on 2–3 networks (installers per network), the ~1T frontier model as one split per network plus the fast tier |
 | 20 | Paper draft | Workshop target; dataset release |
 | 21+ | Phase 4: commercialisation | Licence choice, EULA (D-10), patents, IP agreements, **opt-in vendor support channel for customers' telemetry and diagnostics (D-11)** |
 

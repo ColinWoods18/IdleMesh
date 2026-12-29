@@ -302,6 +302,17 @@ the sprint ID after an item says where it was built.
 **Goal (D-45):** one model too large for any single machine, spread over many modest ones with a light load on each;
 answers may take minutes to hours. First proof: about 10 machines.
 
+**Target (D-55):** a ~1T-parameter open-weight frontier model, local, for 40–60 people at once on about 100
+workstations across 2–3 networks, one coordinator per network. It is served in two tiers:
+
+| Tier | What runs | Size | For | Expected answer time (500 tokens, estimated) |
+|---|---|---|---|---|
+| Frontier | One split of the ~1T model per network, all its users batched into it | 30–60 wired nodes per copy | Hard questions | 30–90 minutes at 50 users |
+| Fast | Copies of smaller models: gpt-oss-120b (3–4 nodes each), gpt-oss-20b (one node each) | The remaining nodes | Everything else | A few minutes |
+
+A student chooses the tier, or the coordinator routes the request. Every design is checked against this scope; no
+simulation of it is planned yet.
+
 **Serving small models (D-44):** replicas, one whole model per node, are the main way to serve students; a split is
 for a model too large for any one node, on wired nodes. Tests on the three machines (2026-12-09) showed that a
 remote stage costs more than it saves over campus links, while one GPU node served thousands of tokens/s.

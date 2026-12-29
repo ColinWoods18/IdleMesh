@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -46,7 +46,10 @@ CREATE TABLE IF NOT EXISTS deployments (
 CREATE TABLE IF NOT EXISTS branches (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), owner_id TEXT NOT NULL REFERENCES members(id),
   visibility TEXT NOT NULL, title TEXT NOT NULL, source_branch_id TEXT, created_at TEXT NOT NULL,
-  retention_deadline TEXT NOT NULL, deleted_at TEXT);
+  retention_deadline TEXT NOT NULL, deleted_at TEXT, temporary INTEGER NOT NULL DEFAULT 0);
+-- People chatting without signing in (S9.5, D-26): a member row that lasts as long as their session.
+CREATE TABLE IF NOT EXISTS guests (
+  member_id TEXT PRIMARY KEY REFERENCES members(id), created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY, branch_id TEXT NOT NULL REFERENCES branches(id), seq INTEGER NOT NULL, author_id TEXT,
   role TEXT NOT NULL, content TEXT NOT NULL, completion_state TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -240,6 +243,8 @@ class Store:
             add_column("requests", "model", "TEXT")
         if version < 8:  # D-48: a setup code for several machines (an installer carries it)
             add_column("enrollment_codes", "uses_left", "INTEGER NOT NULL DEFAULT 1")
+        if version < 9:  # S9.5: a chat that is not kept ("Don't save this chat"); guests come from SCHEMA
+            add_column("branches", "temporary", "INTEGER NOT NULL DEFAULT 0")
         add_column("inference_events", "versions", "TEXT")  # S7.6, added after the first version-7 databases
         add_column("requests", "error_reference", "TEXT")  # S9.4: the reference shown when the request failed
         if version < SCHEMA_VERSION:
@@ -273,11 +278,19 @@ class Store:
                   (group_id, actor_id, operation, object_id, result, iso(now())))
 
     # --- Branches and messages -------------------------------------------------------------
-    def create_branch(self, c, branch_id, group_id, owner_id, visibility, title, retention_days, source=None):
+    def create_branch(self, c, branch_id, group_id, owner_id, visibility, title, retention_days, source=None,
+                      temporary_hours: float | None = None):
+        """A temporary branch (S9.5) is kept `temporary_hours` at most, whatever the retention."""
+        keep = timedelta(hours=temporary_hours) if temporary_hours else timedelta(days=retention_days)
         c.execute("INSERT INTO branches (id, group_id, owner_id, visibility, title, source_branch_id, created_at,"
-                  " retention_deadline) VALUES (?,?,?,?,?,?,?,?)",
+                  " retention_deadline, temporary) VALUES (?,?,?,?,?,?,?,?,?)",
                   (branch_id, group_id, owner_id, visibility, title, source, iso(now()),
-                   iso(now() + timedelta(days=retention_days))))
+                   iso(now() + keep), int(bool(temporary_hours))))
+
+    def purge_branch(self, c, branch_id) -> None:
+        """Delete a conversation's text and mark it deleted; its IDs stay for the audit (S9.5)."""
+        c.execute("UPDATE branches SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?", (iso(now()), branch_id))
+        c.execute("DELETE FROM messages WHERE branch_id = ?", (branch_id,))
 
     def add_message(self, c, message_id, branch_id, author_id, role, content, state="complete"):
         seq = c.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE branch_id = ?", (branch_id,)).fetchone()[0]

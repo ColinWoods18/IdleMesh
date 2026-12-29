@@ -364,8 +364,8 @@ Legend: **[~]** = partly provided by inherited DIFA code (what exists is noted i
 **Student service (queue + chat)**
 - [x] Fair queue: round-robin across users, FIFO within a user, queue position, cancellation, deadlines; many deployments; per-user rate and daily limits — *S7.3, S8.1*
 - [x] Concurrency: `llama-server -np N` per replica; throughput vs. N measured on CPU and an A6000 — *S7.7; the slot default (D-34) waits for a 7B-class run*
-- [~] University SSO (S9.1); per-user quotas and rate limits (*S8.1*); API keys for programmatic use (*credentials exist; UI in S9.6*)
-- [ ] Web chat UI with queue position and streaming — *S9.3*
+- [~] University SSO (S9.1, waits for IT); per-user quotas and rate limits (*S8.1*); API keys for programmatic use (*S9.6*)
+- [x] Web chat UI with queue position and streaming — *S9.3*; privacy defaults, guests and retention — *S9.5, D-26*
 - [ ] Replace DIFA groups/invitations with `org_id`/`site_id` + roles (student, staff, admin) — *S9.2*
 
 **Exit criteria:** students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥ 3 heterogeneous wired nodes as the test of the split path; scripted kill/drain tests pass with measured recovery times (S11).

@@ -34,10 +34,12 @@ one code can be followed across components and counted in metrics.
 | `BOOTSTRAP_LOCAL_ONLY` | 403 | no | Groups can only be created from the coordinator computer itself. |
 | `CSRF` | 403 | no | A browser request is missing a valid CSRF token. |
 | `FORBIDDEN` | 403 | no | The caller is authenticated but not allowed to do this. |
+| `GUESTS_DISABLED` | 403 | no | Chatting without signing in is off on this coordinator (site config chat.guests, S9.5). |
 | `INVALID_LOGIN` | 401 | no | The group, login or passphrase is incorrect. |
 | `INVALID_RECOVERY` | 401 | no | The account recovery details are incorrect. |
 | `INVITATION_INVALID` | 404 | no | The invitation is invalid, expired or already used. (DIFA groups; replaced in sprint 9.) |
 | `LOGIN_TAKEN` | 409 | no | That login is already used in this group. (DIFA groups; replaced in sprint 9.) |
+| `NO_CHAT_GROUP` | 404 | no | The web chat has no group to sign in to: set chat.group_id, or the coordinator has none or several groups (S9.3). |
 | `OWNER_REMOVAL` | 409 | no | The group owner cannot be removed before ownership is transferred. (DIFA groups; replaced in sprint 9.) |
 | `RATE_LIMITED` | 429 | yes | Too many sign-in attempts; try again later. |
 | `UNAUTHENTICATED` | 401 | no | No valid session, credential or device token. |

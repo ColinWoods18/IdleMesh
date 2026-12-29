@@ -38,6 +38,15 @@ class Settings:
     # Sessions (spec 6.5)
     session_idle_s: int = 30 * 60
     session_absolute_s: int = 12 * 3600
+    # Web chat (S9.3, S9.5, D-26; site config section `chat`). chat_group_id: the group people sign in to from
+    # /chat/; None picks the only group, if there is one. Guests chat without signing in; their chats are deleted
+    # when they sign out or after guest_idle_s without a word. A chat kept "temporary" lasts temporary_hours at most.
+    chat_group_id: str | None = None
+    chat_guests: bool = False
+    guest_idle_s: int = 30 * 60
+    guests_per_ip_hour: int = 20
+    chat_history_days: int | None = None  # signed-in chats; None: the group's own retention_days (30)
+    temporary_hours: float = 24
     min_passphrase_len: int = 15
     login_attempts_per_window: int = 10
     login_window_s: int = 15 * 60
@@ -235,4 +244,8 @@ class Settings:
                       "predictor_prior_strength": site.predictor.prior_strength,
                       "predictor_every_s": site.predictor.recompute_every_s,
                       "predictor_accuracy_every_h": site.predictor.accuracy_every_h,
+                      "chat_group_id": site.chat.group_id, "chat_guests": site.chat.guests,
+                      "guest_idle_s": int(site.chat.guest_idle_min * 60),
+                      "guests_per_ip_hour": site.chat.guests_per_ip_per_hour,
+                      "chat_history_days": site.chat.history_days, "temporary_hours": site.chat.temporary_hours,
                       **overrides})

@@ -348,11 +348,16 @@ OpenAI-compatible endpoints, and every request leaves a performance record.
 
 **Demo:** sign in, queue, chat, then trigger an error and trace it from its reference ID.
 
-**Status** (in progress on branch `sprint-9`; details in [changes.md](changes.md), "Sprint 9"):
+**Status** (branch `sprint-9`; details in [changes.md](changes.md), "Sprint 9"):
 
 | ID | Status |
 |---|---|
+| S9.1 | ⛔ Campus sign-in needs IT (the university's identity provider and an app registration). Local accounts are the pilot fallback and work today |
+| S9.2 | ⏸ Waits for Colin's answer on the roles (proposed: student, instructor, site admin, org admin) and for S9.1, which decides where student accounts come from |
+| S9.3 | ✅ Web chat at `/chat/`: sign-in, model choice, conversations, streaming, queue position, Stop, error references; phone and dark mode. API tests and a headless-browser run on the dev PC; live on the server at the next restart |
 | S9.4 | ✅ `error.reference` (`IM-XXXX-XXXX`) on every error a person sees, the same one on every API for a failed reply; `GET /api/v1/support/references/{ref}` and `pilot reference` give the error, its request and its log lines. API tests |
+| S9.5 | ✅ D-26: guests (off by default) and "Don't save this chat" are deleted when left; retention deadlines enforced every minute; history kept 30 days unless the site sets `chat.history_days`. The privacy office's numbers go in the `chat` section when they come |
+| S9.6 | ✅ "API keys" in the chat: make, copy once, revoke; works with `/v1` and `/api` |
 
 ## Sprint 10 · Signed installers and the update channel
 

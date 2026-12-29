@@ -17,6 +17,8 @@
     {"code": "INVALID_LOGIN", "area": "auth", "http": 401, "retryable": false, "meaning": "The group, login or passphrase is incorrect."},
     {"code": "INVALID_RECOVERY", "area": "auth", "http": 401, "retryable": false, "meaning": "The account recovery details are incorrect."},
     {"code": "RATE_LIMITED", "area": "auth", "http": 429, "retryable": true, "meaning": "Too many sign-in attempts; try again later."},
+    {"code": "GUESTS_DISABLED", "area": "auth", "http": 403, "retryable": false, "meaning": "Chatting without signing in is off on this coordinator (site config chat.guests, S9.5)."},
+    {"code": "NO_CHAT_GROUP", "area": "auth", "http": 404, "retryable": false, "meaning": "The web chat has no group to sign in to: set chat.group_id, or the coordinator has none or several groups (S9.3)."},
     {"code": "BOOTSTRAP_LOCAL_ONLY", "area": "auth", "http": 403, "retryable": false, "meaning": "Groups can only be created from the coordinator computer itself."},
     {"code": "INVITATION_INVALID", "area": "auth", "http": 404, "retryable": false, "meaning": "The invitation is invalid, expired or already used. (DIFA groups; replaced in sprint 9.)"},
     {"code": "LOGIN_TAKEN", "area": "auth", "http": 409, "retryable": false, "meaning": "That login is already used in this group. (DIFA groups; replaced in sprint 9.)"},

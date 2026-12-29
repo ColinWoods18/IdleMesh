@@ -45,21 +45,32 @@ and why.
   `test_api.py` (registered once, a year at most).
 - Agent 111 tests and clippy clean; coordinator unit 230 pass; 264 across unit, node config, API and updates.
 
-## 2026-12-28 — Sprint 9 (in progress): user-facing error references
-
-### What changed so far
+## 2026-12-29 — Sprint 9: the web chat and its privacy rules
 
 | ID | Change |
 |---|---|
+| S9.3 | **Web chat at `/chat/`** (`idlemesh_coord/chat/`: `index.html`, `app.js`, `style.css`; plain JavaScript, no build step, packaged with the coordinator). Sign-in with the existing local accounts (the group is named by the new public `GET /api/v1/chat/config`, so nobody types its ID), a model picker from `/v1/models`, conversations in a side list, streaming over the existing event stream, queue position (a status poll every 10 s, which also keeps the session alive through long waits), Stop (also when pressed before the request is admitted), recovery messages while a reply moves, and errors with their reference (S9.4). Model text is only ever inserted as text; a little Markdown (code blocks, inline code, bold, paragraphs) is built as DOM nodes. The page has a strict Content-Security-Policy (own scripts and styles only, no frames). Works on phones (the list slides over the chat) and in dark mode. `GET /api/v1/auth/session` now returns the session's CSRF token, so the page keeps working after a reload. `api/chat.py`. |
+| S9.5 | **Privacy rules (D-26).** *Guests:* with `chat.guests: true` (off by default), "Continue without signing in" makes a guest: a member row listed in the new `guests` table, with a browser-session cookie, private chats only, no API keys, hidden from the member list. Signing out, closing the tab (a keep-alive sign-out) or `chat.guest_idle_min` (30) without a word deletes its chats, sessions and membership, cancelling its replies; at most `chat.guests_per_ip_per_hour` (20) guest sign-ins per address. *Don't save this chat:* a conversation made with `temporary: true` is not listed as history, is deleted when its owner leaves it, and is kept `chat.temporary_hours` (24) at most. *Retention:* every conversation now has its retention deadline enforced: a pass every minute deletes the text of conversations past it (`conversation.expire` in the audit). Signed-in chats are kept `chat.history_days`, or the group's `retention_days` (30) when unset. Telemetry retention was already enforced (S2.3). The privacy office's own numbers go into the `chat` section when they come. New error codes `GUESTS_DISABLED`, `NO_CHAT_GROUP`; schema version 9 (`guests`, `branches.temporary`). |
+| S9.6 | **API keys page.** "API keys" in the chat (signed-in people, not guests) lists a person's keys, makes one (a name and 1–90 days; the secret is shown once, with a copy button and a `curl` example for `/v1/chat/completions`) and revokes one. The keys are the ones DIFA already had (`/api/v1/credentials`); they work with `/v1` and the Ollama-style `/api`. These are IdleMesh's own keys for people's scripts; nothing in IdleMesh needs an outside service's key (Colin, 2026-12-29: fully local). |
 | S9.4 | Every error a person sees carries `error.reference`, a short ID such as `IM-7K3Q-9M2X` (`IM-` and 8 Crockford base32 characters, 40 random bits). It is on every JSON error (`api/errors.py` `respond`: API errors, invalid fields, 404/405, 413 and the last-resort 500, whose message now quotes the reference instead of the trace ID), on a failed reply's `failed` event, in the OpenAI-style and Ollama-style errors (streamed or not), and as `error_reference` on the request. A failed request issues one reference, and every API shows that same one. Each is recorded in the new `error_refs` table (code, status, path without query, trace ID, request ID, group, member; never any text the person sent), logged as "error reference issued", and named on the exchange's access line. `GET /api/v1/support/references/{ref}` (administrators of its group) returns the error, its request and every coordinator log line with its trace or request ID, oldest first (at most 500; rotated files included); a reference may be typed in lower case, without dashes or with O for 0. `pilot reference IM-XXXX-XXXX` prints it. References follow the telemetry retention. |
 
-### Verified so far
+### Verified
 
+- `tests/integration/test_chat.py` (12): the page and its content policy; the config names the only group and none
+  when there are several; the CSRF token after a reload; guests off by default; a guest chats privately, cannot
+  share or make a key, is not listed, and everything goes when it signs out; an idle guest is deleted by the
+  retention pass while an active one stays; the per-address guest limit; a temporary chat is not history and
+  expires within a day; conversations past their deadline are deleted and audited; `chat.history_days`; the site
+  file's `chat` section.
+- Headless Edge on the dev PC against a coordinator with the fake model (10 checks, no console errors): the
+  sign-in page names the group; a guest chat answers and has no history; sign-in, two turns, Stop (also pressed
+  at once), history after a reload; a key made in the page works with `/v1` and `/api` and is refused once revoked;
+  the phone layout.
 - `tests/integration/test_error_references.py` (7): format and loose typing; an HTTP error leads to its trace and
   log lines; a failed reply has one reference in its event, its row and the lookup, with no prompt text stored; the
   OpenAI and Ollama endpoints show the request's own reference; a crash quotes its reference; only administrators
   of the group look it up; retention. `test_logging.py` updated: the 500 message quotes the reference.
-- Unit 230 passed; integration all passed except `test_prefetch.py::test_unaccepted_license_fails_the_deployment`
+- 2026-12-29: the whole coordinator suite, 479 passed and 7 skipped, apart from `test_prefetch.py::test_unaccepted_license_fails_the_deployment`
   (needs a Mac; fails the same before this change).
 
 ## 2026-12-09 — Hardware checks on the three machines (Sprints 5, 7 and 8)

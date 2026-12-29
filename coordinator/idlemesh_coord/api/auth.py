@@ -69,7 +69,10 @@ async def _current(request: Request) -> Principal:
         raise ApiError(403, "CSRF", "Missing or invalid CSRF token.")
     with store.tx() as c:
         c.execute("UPDATE sessions SET last_seen = ? WHERE verifier = ?", (iso(t), s["verifier"]))
-    return _member_principal(store, s["member_id"], "session", frozenset({Scope.INFERENCE, Scope.SHARE}))
+    # A guest (S9.5) makes private chats only: what it writes is deleted with it, so it shares nothing.
+    guest = store.one("SELECT 1 FROM guests WHERE member_id = ?", (s["member_id"],)) is not None
+    scopes = frozenset({Scope.INFERENCE}) if guest else frozenset({Scope.INFERENCE, Scope.SHARE})
+    return _member_principal(store, s["member_id"], "session", scopes)
 
 
 def device_by_token(request: Request, device_id: str):

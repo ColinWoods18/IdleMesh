@@ -370,6 +370,7 @@ class DeploymentIn(Strict):
 class ConversationIn(Strict):
     visibility: Visibility
     title: str | None = Field(default=None, max_length=120)
+    temporary: bool = False  # S9.5: "Don't save this chat"; deleted when left, or after chat.temporary_hours
 
 
 class ForkIn(Strict):

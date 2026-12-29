@@ -54,8 +54,12 @@ The inherited DIFA prototype, restructured and renamed, plus the sprint 1 founda
 - A llama.cpp RPC adapter. It was tested across macOS (Metal), Windows (CPU) and Linux (CPU), most
   recently on all three at once ([results](experiments/llamacpp-feasibility/results/phase1-findings.md)).
 
-Not built yet: peer probes between nodes, coordinator federation,
-SSO, the web chat UI, installers, and gRPC. See the plan and [Sprints.md](Sprints.md).
+- **Web chat (Sprint 9):** students chat in a browser at `https://<coordinator>:8765/chat/`: sign in, pick a
+  model, watch the answer stream in, see their place in the queue, and stop a reply. Signed-in chats are kept
+  (30 days by default); "Don't save this chat" and, when a site allows it, guest chats are deleted when the person
+  leaves (D-26). Plain HTML and JavaScript served by the coordinator, nothing to install.
+
+Not built yet: peer probes between nodes, campus sign-in (SSO), and gRPC. See the plan and [Sprints.md](Sprints.md).
 
 > **llama.cpp RPC is research-grade.** It has no authentication or encryption. Workers must stay on
 > loopback behind the agent's mTLS tunnel (`--tunnel-listen`), and the agent refuses to expose a

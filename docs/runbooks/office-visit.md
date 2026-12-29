@@ -43,6 +43,10 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 
 - [ ] `pilot versions`: every node on `2026.12.28-1` with `llama.cpp-5f73971`.
 - [ ] gpt-oss-120b deployed again across the same machines; one `pilot ask` answers.
+- [ ] **Web chat (S9.3), first live use:** open `https://10.100.10.19:8765/chat/` in a browser on campus or the
+      VPN, sign in (Claude makes you a login and passphrase first if you have none you know), ask one homework-style question and watch it stream. The browser warns
+      about the certificate (self-signed until S12): accept it for this address. Guests stay off unless you want
+      them (`chat.guests` in `site.yaml`).
 - [ ] **First real push:** a small test release (`2026.12.28-2`) rolled out with `pilot release roll`. Free nodes
       switch at once, a split's nodes switch together, and the model loads once. Nobody touches a machine.
 - [ ] A deliberately bad build halts at the canary stage (S10.7 acceptance). The canary node's launcher rolls

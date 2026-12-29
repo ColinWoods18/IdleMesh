@@ -30,7 +30,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, compat, support, updates, node_config, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, chat, compat, support, updates, node_config, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
@@ -166,6 +166,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     replicas.register(app, device_by_token)
     models.register(app)
     ollama.register(app)
+    chat.register(app)  # the web chat at /chat/ (S9.3, S9.5); last, as it mounts the page
     return app
 
 
@@ -323,6 +324,10 @@ async def _liveness_monitor(app) -> None:
             netprobe.maybe_sweep(app)
         except Exception:  # noqa: BLE001 - never let probes stop the liveness monitor
             log.exception("cannot start the bandwidth sweep", extra={"error_code": "INTERNAL"})
+        try:  # chat retention (S9.5): idle guests, temporary chats and expired conversations, once a minute
+            await chat.tick(app)
+        except Exception:  # noqa: BLE001 - retention must never stop the liveness monitor
+            log.exception("chat retention failed", extra={"error_code": "INTERNAL"})
         if time.monotonic() >= next_prune:  # telemetry retention (S2.3), hourly
             next_prune = time.monotonic() + 3600
             try:
@@ -661,15 +666,24 @@ def register(app: FastAPI) -> None:
         if sid:
             with S(request).tx() as c:
                 c.execute("DELETE FROM sessions WHERE verifier = ?", (verifier(sid),))
+        if chat.is_guest(S(request), p.member_id):  # a guest's chats go when it signs out (D-26)
+            chat.end_guest(request.app, p.member_id, "signed out")
         response.delete_cookie(SESSION_COOKIE, path="/")
 
     @app.get("/api/v1/auth/session", tags=["auth"])
     async def session(request: Request, p: Principal = Depends(current)):
         m = S(request).one("SELECT display_name, login FROM members WHERE id = ?", (p.member_id,))
         g = S(request).one("SELECT display_name, fingerprint FROM groups WHERE id = ?", (p.group_id,))
-        return {"member_id": p.member_id, "group_id": p.group_id, "role": p.role.value, "via": p.via,
-                "display_name": m["display_name"], "login": m["login"], "group_name": g["display_name"],
-                "group_fingerprint": g["fingerprint"]}
+        out = {"member_id": p.member_id, "group_id": p.group_id, "role": p.role.value, "via": p.via,
+               "display_name": m["display_name"], "login": m["login"], "group_name": g["display_name"],
+               "group_fingerprint": g["fingerprint"], "guest": chat.is_guest(S(request), p.member_id)}
+        sid = request.cookies.get(SESSION_COOKIE)
+        if p.via == "session" and sid:
+            # The page reloads with only its cookie; it reads the CSRF token here. Other sites cannot read this
+            # answer (same-origin rules, no CORS), so the token still proves the request came from the page.
+            s = S(request).one("SELECT csrf FROM sessions WHERE verifier = ?", (verifier(sid),))
+            out["csrf_token"] = s["csrf"] if s else None
+        return out
 
     @app.post("/api/v1/auth/recover", tags=["auth"])
     async def recover(body: RecoverIn, request: Request):
@@ -750,8 +764,8 @@ def register(app: FastAPI) -> None:
     @app.get("/api/v1/groups/{group_id}/members", tags=["groups"])
     async def list_members(group_id: str, request: Request, p: Principal = Depends(current)):
         require_group(p, group_id)
-        rows = S(request).all("SELECT id, display_name, role, status FROM members WHERE group_id = ? AND status = 'active'",
-                              (group_id,))
+        rows = S(request).all("SELECT id, display_name, role, status FROM members WHERE group_id = ? AND status = 'active'"
+                              " AND id NOT IN (SELECT member_id FROM guests)", (group_id,))
         return {"members": [{"member_id": r["id"], "display_name": r["display_name"], "role": r["role"]} for r in rows]}
 
     @app.delete("/api/v1/groups/{group_id}/members/{member_id}", status_code=204, tags=["groups"])
@@ -777,6 +791,8 @@ def register(app: FastAPI) -> None:
     @app.post("/api/v1/credentials", status_code=201, tags=["credentials"])
     async def create_credential(body: CredentialIn, request: Request, p: Principal = Depends(current)):
         require_session(p)  # fresh, interactive authentication path (spec 6.5)
+        if chat.is_guest(S(request), p.member_id):
+            raise ApiError(403, "FORBIDDEN", "Sign in to make an API key.")
         cid, secret = new_id("key"), "difa_" + new_secret(32)
         expires = now() + timedelta(days=body.expires_days)
         if "metrics" in body.scopes:  # a dashboard key: read-only metrics, nothing else (S3.6)
@@ -1284,23 +1300,28 @@ def register(app: FastAPI) -> None:
     # --- Conversations ----------------------------------------------------------------------
     def _branch_out(row) -> dict:
         return {"branch_id": row["id"], "visibility": row["visibility"], "title": row["title"],
-                "owner_id": row["owner_id"], "source_branch_id": row["source_branch_id"], "created_at": row["created_at"]}
+                "owner_id": row["owner_id"], "source_branch_id": row["source_branch_id"], "created_at": row["created_at"],
+                "temporary": bool(row["temporary"]), "keep_until": row["retention_deadline"]}
 
     @app.post("/api/v1/conversations", status_code=201, tags=["conversations"])
     async def create_conversation(body: ConversationIn, request: Request, p: Principal = Depends(current)):
         if not can_create_with_visibility(p, body.visibility):
             raise ApiError(403, "FORBIDDEN", "This credential cannot create shared conversations.")
         bid = new_id("br")
-        retention = S(request).one("SELECT retention_days FROM groups WHERE id = ?", (p.group_id,))["retention_days"]
+        retention = chat.history_days(S(request), settings, p.group_id)
+        # A guest's chats, and a chat its owner asked not to keep, are temporary (S9.5, D-26).
+        temporary = body.temporary or chat.is_guest(S(request), p.member_id)
         with S(request).tx() as c:
             S(request).create_branch(c, bid, p.group_id, p.member_id, body.visibility.value,
-                                     body.title or "New conversation", retention)
+                                     body.title or "New conversation", retention,
+                                     temporary_hours=settings.temporary_hours if temporary else None)
         return _branch_out(S(request).one("SELECT * FROM branches WHERE id = ?", (bid,)))
 
     @app.get("/api/v1/conversations", tags=["conversations"])
     async def list_conversations(request: Request, p: Principal = Depends(current)):
         rows = S(request).all("SELECT * FROM branches WHERE group_id = ? AND deleted_at IS NULL AND "
-                              "(visibility = 'group' OR owner_id = ?) ORDER BY created_at DESC", (p.group_id, p.member_id))
+                              "(visibility = 'group' OR owner_id = ?) AND temporary = 0 ORDER BY created_at DESC",
+                              (p.group_id, p.member_id))
         return {"conversations": [_branch_out(r) for r in rows if can_read_branch(p, _branch(r))]}
 
     @app.get("/api/v1/conversations/{branch_id}", tags=["conversations"])
@@ -1338,10 +1359,11 @@ def register(app: FastAPI) -> None:
         # never inherits one; the user names the shared branch explicitly or gets a neutral title.
         widening = row["visibility"] == Visibility.PRIVATE.value and body.visibility is Visibility.GROUP
         title = body.title or ("Shared conversation" if widening else row["title"])
-        retention = store.one("SELECT retention_days FROM groups WHERE id = ?", (p.group_id,))["retention_days"]
+        retention = chat.history_days(store, settings, p.group_id)
         with store.tx() as c:
             store.create_branch(c, bid, p.group_id, p.member_id, body.visibility.value,
-                                title, retention, source=branch_id)
+                                title, retention, source=branch_id,
+                                temporary_hours=settings.temporary_hours if row["temporary"] else None)
             for mid in copy_ids:
                 m = by_id[mid]
                 store.add_message(c, new_id("msg"), bid, m["author_id"], m["role"], m["content"], m["completion_state"])
@@ -1458,12 +1480,14 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
         raise ApiError(429, "QUEUE_FULL", msg, True, headers={"Retry-After": "10"})
 
     rid = new_id("req")
-    retention = store.one("SELECT retention_days FROM groups WHERE id = ?", (p.group_id,))["retention_days"]
+    retention = chat.history_days(store, settings, p.group_id)
+    guest = chat.is_guest(store, p.member_id)
     with store.tx() as c:
         if not branch_id:
             branch_id = new_id("br")
             title = (new_msgs[-1]["content"][:60] or "New conversation")
-            store.create_branch(c, branch_id, p.group_id, p.member_id, body.visibility.value, title, retention)
+            store.create_branch(c, branch_id, p.group_id, p.member_id, body.visibility.value, title, retention,
+                                temporary_hours=settings.temporary_hours if guest else None)
         ids = [m["id"] for m in history]
         for m in new_msgs:
             mid = new_id("msg")

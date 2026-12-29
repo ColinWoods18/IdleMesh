@@ -24,6 +24,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["coordinator"]
 
+[tool.setuptools.package-data]
+idlemesh_coord = ["chat/*"]  # the web chat page (S9.3)
+
 [tool.pytest.ini_options]
 testpaths = ["coordinator/tests"]
 pythonpath = ["coordinator", "coordinator/tests"]

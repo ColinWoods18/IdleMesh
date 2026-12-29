@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IdleMesh chat</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- Sign-in (S9.3). Campus sign-in (S9.1) will add a button here. -->
+  <main id="signin" class="signin" hidden>
+    <form id="signin-form" class="card" autocomplete="on">
+      <h1>IdleMesh</h1>
+      <p class="muted" id="signin-group"></p>
+      <label id="group-row" hidden>Group ID
+        <input id="group" name="group" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Login
+        <input id="login" name="username" autocomplete="username" spellcheck="false" required>
+      </label>
+      <label>Passphrase
+        <input id="passphrase" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button type="submit" class="primary">Sign in</button>
+      <p class="error" id="signin-error" role="alert"></p>
+      <div id="guest-box" hidden>
+        <div class="or">or</div>
+        <button type="button" id="guest">Continue without signing in</button>
+        <p class="muted small" id="guest-note"></p>
+      </div>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <aside id="sidebar" class="sidebar">
+      <button type="button" id="new-chat" class="primary wide">New chat</button>
+      <label class="check" id="temporary-row"><input type="checkbox" id="temporary"> Don't save this chat</label>
+      <nav id="conversations" aria-label="Conversations"></nav>
+      <div class="me">
+        <span id="me-name"></span>
+        <button type="button" id="keys-open" class="link">API keys</button>
+        <button type="button" id="signout" class="link">Sign out</button>
+      </div>
+    </aside>
+
+    <section class="chat">
+      <header class="bar">
+        <button type="button" id="menu" class="icon" aria-label="Conversations">&#9776;</button>
+        <span id="chat-title" class="title">New chat</span>
+        <label class="model">Model <select id="model"></select></label>
+      </header>
+      <p id="notice" class="notice" hidden></p>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="composer" class="composer">
+        <textarea id="prompt" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
+        <button type="submit" id="send" class="primary">Send</button>
+        <button type="button" id="stop" hidden>Stop</button>
+      </form>
+      <p id="status" class="status muted small" role="status"></p>
+    </section>
+  </div>
+
+  <!-- API keys for scripts (S9.6). The secret is shown once. -->
+  <dialog id="keys" aria-labelledby="keys-title">
+    <div class="dialog-head">
+      <h2 id="keys-title">API keys</h2>
+      <button type="button" id="keys-close" class="icon" aria-label="Close">&times;</button>
+    </div>
+    <p class="muted small">A key lets your own programs use IdleMesh through the OpenAI-style <code>/v1</code> or
+      the Ollama-style <code>/api</code> endpoints, as you. Keep it secret.</p>
+    <form id="key-form" class="key-form">
+      <input id="key-name" placeholder="Name, e.g. notebook" maxlength="100" required aria-label="Key name">
+      <label class="small">Days <input id="key-days" type="number" min="1" max="90" value="30"></label>
+      <button type="submit" class="primary">Create</button>
+    </form>
+    <div id="key-new" class="key-new" hidden>
+      <p class="small">Copy this key now. It will not be shown again.</p>
+      <div class="key-row"><code id="key-secret"></code><button type="button" id="key-copy">Copy</button></div>
+      <pre id="key-example" class="small"></pre>
+    </div>
+    <p class="error small" id="keys-error" role="alert"></p>
+    <ul id="key-list" class="key-list"></ul>
+  </dialog>
+</body>
+</html>

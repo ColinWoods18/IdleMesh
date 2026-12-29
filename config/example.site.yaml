@@ -120,5 +120,13 @@ queue:                              # applies now: the student fair queue
   max_output_tokens: 16384          # the longest reply a request may ask for, hidden reasoning included
   default_output_tokens: 8192       # when it does not ask
 
+chat:                               # applies now (S9.3, S9.5): the web chat at https://<coordinator>/chat/
+  group_id: null                    # the group people sign in to; null: the only group
+  guests: false                     # true: "Continue without signing in"; the chat is deleted when they leave (D-26)
+  guest_idle_min: 30                # a guest who says nothing this long has left
+  guests_per_ip_per_hour: 20        # guest sign-ins one address may start in an hour
+  history_days: null                # how long signed-in chats are kept; null: the group's retention (30 days)
+  temporary_hours: 24               # a "Don't save this chat" chat is deleted when left, or after this at most
+
 model_temperatures:                 # sampling temperature by model name or pattern; any other model runs at 0
   "gpt-oss-*": 1.8                  # at 0, gpt-oss loops in its hidden reasoning

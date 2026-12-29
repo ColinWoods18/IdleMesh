@@ -256,6 +256,11 @@
       "ConversationIn": {
         "additionalProperties": false,
         "properties": {
+          "temporary": {
+            "default": false,
+            "title": "Temporary",
+            "type": "boolean"
+          },
           "title": {
             "anyOf": [
               {
@@ -2614,6 +2619,26 @@
         ]
       }
     },
+    "/api/v1/auth/guest": {
+      "post": {
+        "description": "A session for someone who does not sign in (D-26). Its chats are deleted when it ends.",
+        "operationId": "guest_api_v1_auth_guest_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Guest",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login_api_v1_auth_login_post",
@@ -2723,6 +2748,26 @@
         "summary": "Session",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/chat/config": {
+      "get": {
+        "description": "What the sign-in page needs. Names the group, so people need not type its ID.",
+        "operationId": "chat_config_api_v1_chat_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Chat Config",
+        "tags": [
+          "chat"
         ]
       }
     },

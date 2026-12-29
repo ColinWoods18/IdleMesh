@@ -223,6 +223,16 @@ class Queue(_Strict):
     default_output_tokens: int = Field(8192, ge=1, le=32_768)
 
 
+class Chat(_Strict):
+    """The web chat at /chat/ (S9.3) and its privacy defaults (S9.5, D-26)."""
+    group_id: str | None = None          # the group people sign in to; None: the only group
+    guests: bool = False                 # chat without signing in; the chat is gone when the person leaves
+    guest_idle_min: float = Field(30, ge=1, le=24 * 60)
+    guests_per_ip_per_hour: int = Field(20, ge=1, le=10_000)
+    history_days: int | None = Field(None, ge=1, le=3650)  # signed-in chats; None: the group's retention_days
+    temporary_hours: float = Field(24, gt=0, le=24 * 30)    # a "don't save" chat lasts this long at most
+
+
 class SiteConfig(_Strict):
     site: Site
     logging: Logging = Logging()
@@ -237,6 +247,7 @@ class SiteConfig(_Strict):
     federation: Federation = Federation()
     recovery: Recovery = Recovery()
     updates: Updates = Updates()
+    chat: Chat = Chat()
     model_temperatures: dict[str, Annotated[float, Field(ge=0, le=2)]] = {}  # model name or pattern; others: 0
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."

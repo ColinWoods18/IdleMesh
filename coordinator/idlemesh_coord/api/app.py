@@ -30,7 +30,7 @@ from ..security import Passwords, fingerprint, matches, new_id, new_secret, veri
 from ..store import Store, iso, now, parse
 from ..tokens import context_tokens
 from ..transport import CoordinatorIdentity, TunnelError, TunnelManager, cert_fingerprint, is_certificate
-from . import alerts, canary, chat, compat, support, updates, node_config, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
+from . import alerts, canary, chat, compat, people, support, updates, node_config, federation, fleet, diagnostics, errors, liveness, metrics, models, netprobe, ollama, replicas, standby, yielding
 from .auth import SESSION_COOKIE, bearer, current, device_by_token, require_admin, require_group, require_session
 from .errors import ApiError, not_found
 from .schemas import (CodeIn, ConversationIn, CreateGroupIn, CredentialIn, DeploymentIn, EnrollIn,
@@ -166,6 +166,7 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
     replicas.register(app, device_by_token)
     models.register(app)
     ollama.register(app)
+    people.register(app)  # roles and priority levels (S9.2)
     chat.register(app)  # the web chat at /chat/ (S9.3, S9.5); last, as it mounts the page
     return app
 
@@ -634,7 +635,7 @@ def register(app: FastAPI) -> None:
             c.execute("INSERT INTO groups (id, display_name, fingerprint, created_at) VALUES (?,?,?,?)",
                       (gid, body.name, fp, iso(now())))
             c.execute("INSERT INTO members VALUES (?,?,?,?,?,?,?,?,?,?)",
-                      (mid, gid, body.owner_login, body.owner_display_name, pw, verifier(recovery), "owner", "active",
+                      (mid, gid, body.owner_login, body.owner_display_name, pw, verifier(recovery), "admin", "active",
                        iso(now()), None))
             store.audit(c, gid, mid, "group.create", gid)
         return {"group_id": gid, "member_id": mid, "fingerprint": fp, "recovery_code": recovery}
@@ -675,6 +676,7 @@ def register(app: FastAPI) -> None:
         m = S(request).one("SELECT display_name, login FROM members WHERE id = ?", (p.member_id,))
         g = S(request).one("SELECT display_name, fingerprint FROM groups WHERE id = ?", (p.group_id,))
         out = {"member_id": p.member_id, "group_id": p.group_id, "role": p.role.value, "via": p.via,
+               "priority": people.priority_of(S(request), p.member_id),
                "display_name": m["display_name"], "login": m["login"], "group_name": g["display_name"],
                "group_fingerprint": g["fingerprint"], "guest": chat.is_guest(S(request), p.member_id)}
         sid = request.cookies.get(SESSION_COOKIE)
@@ -764,9 +766,16 @@ def register(app: FastAPI) -> None:
     @app.get("/api/v1/groups/{group_id}/members", tags=["groups"])
     async def list_members(group_id: str, request: Request, p: Principal = Depends(current)):
         require_group(p, group_id)
-        rows = S(request).all("SELECT id, display_name, role, status FROM members WHERE group_id = ? AND status = 'active'"
-                              " AND id NOT IN (SELECT member_id FROM guests)", (group_id,))
-        return {"members": [{"member_id": r["id"], "display_name": r["display_name"], "role": r["role"]} for r in rows]}
+        rows = S(request).all("SELECT m.id, m.display_name, m.login, m.role, p.level FROM members m LEFT JOIN priorities p "
+                              "ON p.member_id = m.id WHERE m.group_id = ? AND m.status = 'active' AND m.id NOT IN "
+                              "(SELECT member_id FROM guests) ORDER BY m.display_name", (group_id,))
+
+        def out(r):
+            m = {"member_id": r["id"], "display_name": r["display_name"], "role": Role(r["role"]).value}
+            if p.is_admin:  # logins and priority levels are for administrators (S9.2)
+                m.update(login=r["login"], priority=r["level"])
+            return m
+        return {"members": [out(r) for r in rows]}
 
     @app.delete("/api/v1/groups/{group_id}/members/{member_id}", status_code=204, tags=["groups"])
     async def remove_member(group_id: str, member_id: str, request: Request, p: Principal = Depends(current)):
@@ -777,9 +786,10 @@ def register(app: FastAPI) -> None:
         m = store.one("SELECT * FROM members WHERE id = ? AND group_id = ? AND status = 'active'", (member_id, group_id))
         if not m:
             raise not_found()
-        if m["role"] == "owner":
-            raise ApiError(409, "OWNER_REMOVAL", "Transfer ownership before removing the owner.")
         with store.tx() as c:
+            if Role(m["role"]) is Role.ADMIN and people.admins_left(c, group_id, member_id) == 0:
+                raise ApiError(409, "LAST_ADMIN", "This is the group's last administrator. Make someone else an "
+                               "administrator first.")
             c.execute("UPDATE members SET status = 'revoked', revoked_at = ? WHERE id = ?", (iso(now()), member_id))
             c.execute("DELETE FROM sessions WHERE member_id = ?", (member_id,))
             c.execute("UPDATE credentials SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL", (iso(now()), member_id))
@@ -1292,7 +1302,7 @@ def register(app: FastAPI) -> None:
         g = request.app.state.scheduler.group(group_id)
         names = {r["id"]: r["display_name"] for r in S(request).all("SELECT id, display_name FROM members WHERE group_id = ?",
                                                                      (group_id,))}
-        items = [{"position": i + 1, "request_id": rid, "member": names.get(g.queue._owner.get(rid)), "state": "queued"}
+        items = [{"position": i + 1, "request_id": rid, "member": names.get(g.queue.member_of(rid)), "state": "queued"}
                  for i, rid in enumerate(g.queue.service_order())]
         running = [{"request_id": rid, "state": "running"} for rid in g.running]
         return {"running": running, "queued": items}
@@ -1501,7 +1511,7 @@ def admit_request(request: Request, p: Principal, body: RequestIn) -> dict:
                    json.dumps(ids), max_output, body.temperature, body.seed, body.client_request_id,
                    payload_fp, iso(now()), iso(now()), model))
         store.audit(c, p.group_id, p.member_id, "request.admit", rid)
-    sched.admit(p.group_id, p.member_id, rid, model)
+    sched.admit(p.group_id, p.member_id, rid, model, people.rank_of(store, settings, p.member_id))
     request.app.state.request_times.setdefault((p.group_id, p.member_id), deque()).append(time.monotonic())
     with obs.bound(request_id=rid, deployment_id=serving[-1].deployment_id):
         obs.log(log, logging.INFO, "request admitted", visibility=body.visibility.value,

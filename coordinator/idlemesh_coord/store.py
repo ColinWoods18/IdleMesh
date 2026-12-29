@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS branches (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), owner_id TEXT NOT NULL REFERENCES members(id),
   visibility TEXT NOT NULL, title TEXT NOT NULL, source_branch_id TEXT, created_at TEXT NOT NULL,
   retention_deadline TEXT NOT NULL, deleted_at TEXT, temporary INTEGER NOT NULL DEFAULT 0);
+-- Priority levels an administrator gave people (S9.2, D-56); a level's name is one of the site's priority.levels.
+CREATE TABLE IF NOT EXISTS priorities (
+  member_id TEXT PRIMARY KEY REFERENCES members(id), level TEXT NOT NULL, set_by TEXT, set_at TEXT NOT NULL);
 -- People chatting without signing in (S9.5, D-26): a member row that lasts as long as their session.
 CREATE TABLE IF NOT EXISTS guests (
   member_id TEXT PRIMARY KEY REFERENCES members(id), created_at TEXT NOT NULL);
@@ -245,6 +248,10 @@ class Store:
             add_column("enrollment_codes", "uses_left", "INTEGER NOT NULL DEFAULT 1")
         if version < 9:  # S9.5: a chat that is not kept ("Don't save this chat"); guests come from SCHEMA
             add_column("branches", "temporary", "INTEGER NOT NULL DEFAULT 0")
+        if version < 10:  # S9.2, D-56: roles are user, professor and admin (priorities come from SCHEMA)
+            for table in ("members", "invitations"):
+                c.execute(f"UPDATE {table} SET role = 'admin' WHERE role = 'owner'")
+                c.execute(f"UPDATE {table} SET role = 'user' WHERE role = 'member'")
         add_column("inference_events", "versions", "TEXT")  # S7.6, added after the first version-7 databases
         add_column("requests", "error_reference", "TEXT")  # S9.4: the reference shown when the request failed
         if version < SCHEMA_VERSION:

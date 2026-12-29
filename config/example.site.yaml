@@ -120,6 +120,11 @@ queue:                              # applies now: the student fair queue
   max_output_tokens: 16384          # the longest reply a request may ask for, hidden reasoning included
   default_output_tokens: 8192       # when it does not ask
 
+priority:                           # applies now (S9.2, D-56): levels an admin gives people so they skip ahead
+  levels:                           # highest first; a level's questions are served before every lower one
+    - Superintendent
+    - General
+
 chat:                               # applies now (S9.3, S9.5): the web chat at https://<coordinator>/chat/
   group_id: null                    # the group people sign in to; null: the only group
   guests: false                     # true: "Continue without signing in"; the chat is deleted when they leave (D-26)

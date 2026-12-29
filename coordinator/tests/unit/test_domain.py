@@ -10,9 +10,9 @@ from idlemesh_coord.domain.ledger import InsufficientCapacity, Ledger
 from idlemesh_coord.domain.lifecycle import TERMINAL, InvalidTransition, RequestState, check_transition
 from idlemesh_coord.domain.placement import GB, DeviceProfile, PlacementPolicy, plan
 
-ALICE = Principal("m_alice", "g1", Role.OWNER)
-BOB = Principal("m_bob", "g1", Role.MEMBER)
-EVE = Principal("m_eve", "g2", Role.OWNER)
+ALICE = Principal("m_alice", "g1", Role.ADMIN)
+BOB = Principal("m_bob", "g1", Role.USER)
+EVE = Principal("m_eve", "g2", Role.ADMIN)
 
 
 # --- Visibility (FR 17 to FR 21) -----------------------------------------------------------------
@@ -31,7 +31,7 @@ def test_shared_branch_readable_by_group_but_single_writer():
 
 
 def test_revoked_member_reads_nothing():
-    gone = Principal("m_bob", "g1", Role.MEMBER, active=False)
+    gone = Principal("m_bob", "g1", Role.USER, active=False)
     assert not can_read_branch(gone, Branch("b", "g1", "m_bob", Visibility.PRIVATE))
 
 
@@ -65,7 +65,7 @@ def test_fork_rejects_foreign_messages_and_unreadable_sources():
 
 
 def test_credential_without_share_scope_cannot_publish():
-    key = Principal("m_bob", "g1", Role.MEMBER, via="credential", scopes=frozenset({Scope.INFERENCE}))
+    key = Principal("m_bob", "g1", Role.USER, via="credential", scopes=frozenset({Scope.INFERENCE}))
     with pytest.raises(ForkError) as e:
         plan_fork(key, Branch("b", "g1", "m_bob", Visibility.PRIVATE), Visibility.GROUP, [], [], False, False)
     assert e.value.code == "FORBIDDEN"
@@ -400,3 +400,24 @@ def test_machines_that_come_and_go_leave_the_others_in_order():
     out = plan(nodes, model, SPREAD, ["b", "gone", "a", "coord"])
     assert [s["device_id"] for s in out["stages"]] == ["new", "b", "a", "coord"]
     assert out["stages"][-1]["holds_output_head"] and sum(_layers(out).values()) == model.layers
+
+
+def test_priority_ranks_are_served_first_and_members_take_turns_within_a_rank():
+    """S9.2, D-56: a higher rank goes first; within one rank, round-robin; limits count every rank."""
+    q = FairQueue(per_member=3, group_limit=10)
+    q.push("u1", "a1")
+    q.push("u2", "b1")
+    q.push("u1", "a2")
+    q.push("gen", "g1", rank=1)
+    q.push("sup", "s1", rank=2)
+    q.push("gen2", "h1", rank=1)
+    assert q.service_order() == ["s1", "g1", "h1", "a1", "b1", "a2"]
+    assert q.position("s1") == 1 and q.position("a1") == 4
+    assert q.pop() == ("sup", "s1")
+    assert q.take("h1") and q.service_order() == ["g1", "a1", "b1", "a2"]
+    assert q.member_of("a2") == "u1" and q.member_of("s1") is None
+    q.push("u1", "a3", rank=1)  # a member whose level changed keeps one limit across ranks
+    assert q.requests_of("u1") == ["a3", "a1", "a2"]
+    with pytest.raises(QueueFull):
+        q.push("u1", "a4")
+    assert q.remove("g1") and q.remove("a3") and q.service_order() == ["a1", "b1", "a2"]

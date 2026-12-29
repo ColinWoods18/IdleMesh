@@ -132,14 +132,14 @@ def register(app: FastAPI) -> None:
         with store.tx() as c:
             # An empty passphrase hash never verifies, so nobody can sign in as a guest (security.Passwords).
             c.execute("INSERT INTO members VALUES (?,?,?,?,?,?,?,?,?,?)",
-                      (mid, g["id"], login, "Guest", "", verifier(new_secret()), "member", "active", iso(now()), None))
+                      (mid, g["id"], login, "Guest", "", verifier(new_secret()), "user", "active", iso(now()), None))
             c.execute("INSERT INTO guests VALUES (?,?)", (mid, iso(now())))
             c.execute("INSERT INTO sessions VALUES (?,?,?,?,?)", (verifier(sid), mid, csrf, iso(now()), iso(now())))
             store.audit(c, g["id"], mid, "guest.start", mid)
         # No max_age: the browser forgets the cookie when it closes, and purge() deletes what is left.
         response.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", secure=settings.cookie_secure,
                             path="/")
-        return {"member_id": mid, "group_id": g["id"], "role": "member", "guest": True, "csrf_token": csrf}
+        return {"member_id": mid, "group_id": g["id"], "role": "user", "guest": True, "csrf_token": csrf}
 
     @app.get("/chat", include_in_schema=False)
     async def chat_root():

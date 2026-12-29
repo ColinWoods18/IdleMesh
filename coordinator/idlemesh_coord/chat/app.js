@@ -65,6 +65,7 @@ function showSignin(message) {
   const cfg = state.cfg || {};
   $("app").hidden = true;
   $("signin").hidden = false;
+  showCard("signin-form");
   $("signin-group").textContent = cfg.group_name ? `Sign in to ${cfg.group_name}` : "Sign in";
   $("group-row").hidden = !!cfg.group_id;
   $("guest-box").hidden = !cfg.guests;
@@ -117,6 +118,8 @@ async function showApp() {
   $("me-name").textContent = guest ? "Guest" : state.me.display_name;
   $("temporary-row").hidden = guest;
   $("keys-open").hidden = guest;
+  $("people-open").hidden = state.me.role !== "admin";
+  $("me-name").title = state.me.priority ? `${state.me.role} · priority ${state.me.priority}` : state.me.role;
   $("conversations").hidden = guest;
   if (guest) notice(`Guest chat: it is deleted when you sign out, close this tab, or leave it for ` +
                     `${state.cfg.guest_idle_min} minutes. Keep the tab open until your answer arrives.`);
@@ -434,6 +437,115 @@ window.addEventListener("pagehide", () => {
   if (!state.me) return;
   if (state.me.guest) api("POST", "/api/v1/auth/logout", {}, { keepalive: true, quiet: true }).catch(() => {});
   else forgetTemporary({ keepalive: true, quiet: true });
+});
+
+// --- Joining with an invitation (S9.2) -------------------------------------------------------------
+function showCard(id) {
+  for (const c of ["signin-form", "join-form", "recovery"]) $(c).hidden = c !== id;
+}
+$("join-open").addEventListener("click", () => { showCard("join-form"); $("join-code").focus(); });
+$("join-back").addEventListener("click", () => { showCard("signin-form"); });
+$("join-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("join-error").textContent = "";
+  const login = $("join-login").value.trim(), pass = $("join-pass").value;
+  try {
+    const out = await api("POST", "/api/v1/invitations/redeem", {
+      code: $("join-code").value.trim(), login, display_name: $("join-name").value.trim(), passphrase: pass,
+    }, { quiet: true });
+    const signed = await api("POST", "/api/v1/auth/login", { group_id: out.group_id, login, passphrase: pass },
+                             { quiet: true });
+    state.csrf = signed.csrf_token;
+    $("join-pass").value = "";
+    $("recovery-code").textContent = out.recovery_code;
+    showCard("recovery");
+  } catch (err) {
+    $("join-error").textContent = describe(err);
+  }
+});
+$("recovery-done").addEventListener("click", async () => {
+  $("recovery-code").textContent = "";
+  showCard("signin-form");
+  try { state.me = await api("GET", "/api/v1/auth/session"); await showApp(); }
+  catch (err) { showSignin(describe(err)); }
+});
+
+// --- People, roles and priority (S9.2, administrators) ---------------------------------------------
+function option(value, label, selected) {
+  const o = document.createElement("option");
+  o.value = value; o.textContent = label; o.selected = selected;
+  return o;
+}
+
+async function loadPeople() {
+  $("people-error").textContent = "";
+  const gid = state.me.group_id;
+  try {
+    const [{ members }, { levels, roles }] = await Promise.all([
+      api("GET", `/api/v1/groups/${gid}/members`), api("GET", `/api/v1/groups/${gid}/priority-levels`)]);
+    $("people-list").replaceChildren(...members.map((m) => {
+      const tr = document.createElement("tr");
+      const name = document.createElement("td");
+      name.textContent = m.display_name;
+      const login = document.createElement("span"); login.className = "login"; login.textContent = m.login || "";
+      name.append(login);
+      const change = async (body, sel, previous) => {
+        try { await api("PATCH", `/api/v1/groups/${gid}/members/${m.member_id}`, body); $("people-error").textContent = ""; }
+        catch (err) { $("people-error").textContent = describe(err); sel.value = previous; }
+        if (m.member_id === state.me.member_id) state.me = await api("GET", "/api/v1/auth/session");
+      };
+      const role = document.createElement("select");
+      role.setAttribute("aria-label", `Role of ${m.display_name}`);
+      role.append(...roles.map((r) => option(r, r, r === m.role)));
+      role.addEventListener("change", () => { const was = m.role; m.role = role.value; change({ role: role.value }, role, was); });
+      const prio = document.createElement("select");
+      prio.setAttribute("aria-label", `Priority of ${m.display_name}`);
+      prio.append(option("", "none", !m.priority), ...levels.map((l) => option(l, l, l === m.priority)));
+      if (m.priority && !levels.includes(m.priority)) prio.append(option(m.priority, `${m.priority} (retired)`, true));
+      prio.addEventListener("change", () => {
+        const was = m.priority || ""; m.priority = prio.value || null; change({ priority: prio.value || null }, prio, was);
+      });
+      const tdRole = document.createElement("td"); tdRole.append(role);
+      const tdPrio = document.createElement("td"); tdPrio.append(prio);
+      const tdAct = document.createElement("td");
+      if (m.member_id !== state.me.member_id) {
+        const rm = document.createElement("button");
+        rm.type = "button"; rm.textContent = "Remove";
+        rm.addEventListener("click", async () => {
+          if (!confirm(`Remove ${m.display_name}? Their sessions, keys and queued questions end now.`)) return;
+          try { await api("DELETE", `/api/v1/groups/${gid}/members/${m.member_id}`); loadPeople(); }
+          catch (err) { $("people-error").textContent = describe(err); }
+        });
+        tdAct.append(rm);
+      }
+      tr.append(name, tdRole, tdPrio, tdAct);
+      return tr;
+    }));
+  } catch (err) {
+    $("people-error").textContent = describe(err);
+  }
+}
+
+$("people-open").addEventListener("click", () => {
+  $("invite-new").hidden = true; $("invite-code").textContent = "";
+  $("people").showModal(); loadPeople();
+});
+$("people-close").addEventListener("click", () => $("people").close());
+$("people").addEventListener("close", () => { $("invite-code").textContent = ""; $("invite-new").hidden = true; });
+$("invite-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const out = await api("POST", `/api/v1/groups/${state.me.group_id}/invites`, { role: $("invite-role").value });
+    $("invite-code").textContent = out.code;
+    $("invite-new").hidden = false;
+  } catch (err) {
+    $("people-error").textContent = describe(err);
+  }
+});
+$("invite-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("invite-code").textContent); $("invite-copy").textContent = "Copied"; }
+  catch (err) { $("invite-copy").textContent = "Select and copy"; }
+  setTimeout(() => { $("invite-copy").textContent = "Copy"; }, 2000);
 });
 
 // --- API keys (S9.6) ----------------------------------------------------------------------------

@@ -403,6 +403,40 @@ def cmd_kill_switch(a) -> None:
     print(f"sharing {a.state} (node configuration version {r['version']})")
 
 
+def cmd_people(a) -> None:
+    """People, roles and priority levels (S9.2): list, role LOGIN ROLE, priority LOGIN LEVEL|none, invite [ROLE]."""
+    state = load()
+    c, gid = client(state), state["group_id"]
+    members = check(c.get(f"/api/v1/groups/{gid}/members"))["members"]
+
+    def find(login: str) -> dict:
+        if not any("login" in m for m in members):
+            sys.exit("only administrators can change people")
+        m = next((m for m in members if m.get("login") == login), None)
+        if not m:
+            sys.exit(f"no one with login {login!r} (pilot people lists everyone)")
+        return m
+    if a.action == "role":
+        if len(a.args) != 2:
+            sys.exit("people role LOGIN user|professor|admin")
+        r = check(c.patch(f"/api/v1/groups/{gid}/members/{find(a.args[0])['member_id']}", json={"role": a.args[1]}))
+        print(f"{r['login']}: {r['role']}")
+    elif a.action == "priority":
+        if len(a.args) != 2:
+            levels = check(c.get(f"/api/v1/groups/{gid}/priority-levels"))["levels"]
+            sys.exit(f"people priority LOGIN LEVEL|none; levels, highest first: {', '.join(levels)}")
+        level = None if a.args[1].lower() == "none" else a.args[1]
+        r = check(c.patch(f"/api/v1/groups/{gid}/members/{find(a.args[0])['member_id']}", json={"priority": level}))
+        print(f"{r['login']}: priority {r['priority'] or 'none'}")
+    elif a.action == "invite":
+        r = check(c.post(f"/api/v1/groups/{gid}/invites", json={"role": a.args[0] if a.args else "user"}))
+        print(r["code"])
+        print(f"one use, until {r['expires_at']}: the person opens /chat/ and chooses \"Have an invitation code?\"")
+    else:
+        for m in members:
+            print(f"{m['display_name']:<24} {m.get('login', ''):<20} {m['role']:<10} {m.get('priority') or ''}")
+
+
 def cmd_ask(a) -> None:
     res = ask(client(load()), a.prompt, a.max_tokens)
     print(res["answer"])
@@ -518,6 +552,9 @@ def main() -> None:
     ks = sub.add_parser("kill-switch", help="off: every node stops sharing at once; on: they share again")
     ks.add_argument("state", choices=["off", "on"])
     ks.add_argument("--note", default="")
+    pe = sub.add_parser("people", help="list; role LOGIN ROLE; priority LOGIN LEVEL|none; invite [ROLE] (S9.2)")
+    pe.add_argument("action", nargs="?", choices=["list", "role", "priority", "invite"], default="list")
+    pe.add_argument("args", nargs="*")
     b = sub.add_parser("bench")
     b.add_argument("--n", type=int, default=10)
     b.add_argument("--max-tokens", type=int, default=64)
@@ -529,7 +566,7 @@ def main() -> None:
      "status": cmd_status, "ask": cmd_ask, "bench": cmd_bench, "policy": cmd_policy, "network": cmd_network,
      "bandwidth-test": cmd_bandwidth_test, "reference": cmd_reference,
      "release": cmd_release, "versions": cmd_versions, "config": cmd_config,
-     "kill-switch": cmd_kill_switch}[a.cmd](a)
+     "kill-switch": cmd_kill_switch, "people": cmd_people}[a.cmd](a)
 
 
 if __name__ == "__main__":

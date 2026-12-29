@@ -1266,9 +1266,10 @@
         "additionalProperties": false,
         "properties": {
           "role": {
-            "default": "member",
+            "default": "user",
             "enum": [
-              "member",
+              "user",
+              "professor",
               "admin"
             ],
             "title": "Role",
@@ -1386,6 +1387,42 @@
           "passphrase"
         ],
         "title": "LoginIn",
+        "type": "object"
+      },
+      "MemberUpdateIn": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change. `priority: null` takes a person's level away.",
+        "properties": {
+          "priority": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "professor",
+                  "admin"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "title": "MemberUpdateIn",
         "type": "object"
       },
       "MessageIn": {
@@ -4864,6 +4901,64 @@
         "tags": [
           "groups"
         ]
+      },
+      "patch": {
+        "description": "Change a person's role or priority level (administrators). `priority: null` takes the level away.",
+        "operationId": "update_member_api_v1_groups__group_id__members__member_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_id",
+            "required": true,
+            "schema": {
+              "title": "Member Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Member",
+        "tags": [
+          "groups"
+        ]
       }
     },
     "/api/v1/groups/{group_id}/models": {
@@ -5268,6 +5363,47 @@
         "summary": "Rollback Node Config",
         "tags": [
           "devices"
+        ]
+      }
+    },
+    "/api/v1/groups/{group_id}/priority-levels": {
+      "get": {
+        "description": "The levels an administrator may give, highest first.",
+        "operationId": "priority_levels_api_v1_groups__group_id__priority_levels_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Priority Levels",
+        "tags": [
+          "groups"
         ]
       }
     },

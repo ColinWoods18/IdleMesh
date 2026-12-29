@@ -8,9 +8,14 @@ from enum import Enum
 
 
 class Role(str, Enum):
-    OWNER = "owner"
+    """S9.2, D-56. Databases from before schema 10 said "owner" (now admin) and "member" (now user)."""
+    USER = "user"
+    PROFESSOR = "professor"
     ADMIN = "admin"
-    MEMBER = "member"
+
+    @classmethod
+    def _missing_(cls, value):
+        return {"owner": cls.ADMIN, "member": cls.USER}.get(value)
 
 
 class Visibility(str, Enum):
@@ -35,11 +40,7 @@ class Principal:
 
     @property
     def is_admin(self) -> bool:
-        return self.role in (Role.OWNER, Role.ADMIN)
-
-    @property
-    def is_owner(self) -> bool:
-        return self.role is Role.OWNER
+        return self.role is Role.ADMIN
 
 
 @dataclass(frozen=True)

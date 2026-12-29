@@ -2,7 +2,7 @@
 import ipaddress
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, AwareDatetime, BeforeValidator, BaseModel, ConfigDict, Field, model_validator
 
 from ..domain.access import Visibility
 
@@ -35,9 +35,23 @@ class RecoverIn(Strict):
     new_passphrase: str = Passphrase
 
 
+RoleName = Literal["user", "professor", "admin"]  # S9.2, D-56
+
+
+def _old_role(v):
+    """Clients from before S9.2 say "member" for a user."""
+    return "user" if v == "member" else v
+
+
 class InviteIn(Strict):
-    role: Literal["member", "admin"] = "member"
+    role: Annotated[RoleName, BeforeValidator(_old_role)] = "user"
     ttl_hours: int = Field(default=24, ge=1, le=168)
+
+
+class MemberUpdateIn(Strict):
+    """Only the fields sent change. `priority: null` takes a person's level away."""
+    role: Annotated[RoleName, BeforeValidator(_old_role)] | None = None
+    priority: str | None = Field(default=None, max_length=40)
 
 
 class CodeIn(Strict):

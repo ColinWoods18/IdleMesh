@@ -38,9 +38,9 @@ one code can be followed across components and counted in metrics.
 | `INVALID_LOGIN` | 401 | no | The group, login or passphrase is incorrect. |
 | `INVALID_RECOVERY` | 401 | no | The account recovery details are incorrect. |
 | `INVITATION_INVALID` | 404 | no | The invitation is invalid, expired or already used. (DIFA groups; replaced in sprint 9.) |
+| `LAST_ADMIN` | 409 | no | The group's last administrator cannot be removed or given another role; make someone else an administrator first (S9.2). |
 | `LOGIN_TAKEN` | 409 | no | That login is already used in this group. (DIFA groups; replaced in sprint 9.) |
 | `NO_CHAT_GROUP` | 404 | no | The web chat has no group to sign in to: set chat.group_id, or the coordinator has none or several groups (S9.3). |
-| `OWNER_REMOVAL` | 409 | no | The group owner cannot be removed before ownership is transferred. (DIFA groups; replaced in sprint 9.) |
 | `RATE_LIMITED` | 429 | yes | Too many sign-in attempts; try again later. |
 | `UNAUTHENTICATED` | 401 | no | No valid session, credential or device token. |
 

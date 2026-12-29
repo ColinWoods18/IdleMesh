@@ -30,7 +30,37 @@
         <button type="button" id="guest">Continue without signing in</button>
         <p class="muted small" id="guest-note"></p>
       </div>
+      <button type="button" id="join-open" class="link small">Have an invitation code?</button>
     </form>
+
+    <!-- New people join with an invitation an administrator made (S9.2). -->
+    <form id="join-form" class="card" hidden>
+      <h1>Join IdleMesh</h1>
+      <label>Invitation code
+        <input id="join-code" autocomplete="off" spellcheck="false" required>
+      </label>
+      <label>Your name
+        <input id="join-name" autocomplete="name" maxlength="100" required>
+      </label>
+      <label>Login <span class="muted small">(letters, numbers, . _ -)</span>
+        <input id="join-login" autocomplete="username" spellcheck="false" pattern="[A-Za-z0-9._\-]+" maxlength="64"
+               required>
+      </label>
+      <label>Passphrase <span class="muted small">(at least 15 characters; a few words work well)</span>
+        <input id="join-pass" type="password" autocomplete="new-password" minlength="15" required>
+      </label>
+      <button type="submit" class="primary">Join</button>
+      <p class="error" id="join-error" role="alert"></p>
+      <button type="button" id="join-back" class="link small">Back to sign-in</button>
+    </form>
+
+    <div id="recovery" class="card" hidden>
+      <h1>Save your recovery code</h1>
+      <p>This code is the only way to reset your passphrase if you forget it. Write it down or keep it somewhere
+        safe. It will not be shown again.</p>
+      <code id="recovery-code" class="recovery-code"></code>
+      <button type="button" id="recovery-done" class="primary">I saved it, continue</button>
+    </div>
   </main>
 
   <div id="app" class="app" hidden>
@@ -40,6 +70,7 @@
       <nav id="conversations" aria-label="Conversations"></nav>
       <div class="me">
         <span id="me-name"></span>
+        <button type="button" id="people-open" class="link" hidden>People</button>
         <button type="button" id="keys-open" class="link">API keys</button>
         <button type="button" id="signout" class="link">Sign out</button>
       </div>
@@ -61,6 +92,36 @@
       <p id="status" class="status muted small" role="status"></p>
     </section>
   </div>
+
+  <!-- People, roles and priority levels, for administrators (S9.2). -->
+  <dialog id="people" aria-labelledby="people-title">
+    <div class="dialog-head">
+      <h2 id="people-title">People</h2>
+      <button type="button" id="people-close" class="icon" aria-label="Close">&times;</button>
+    </div>
+    <p class="muted small">Roles: <b>user</b> and <b>professor</b> chat and use the API; <b>admin</b> manages people,
+      machines and settings. A <b>priority</b> level puts that person's questions ahead of everyone with a lower
+      level in the queue.</p>
+    <div class="table-wrap">
+      <table class="people">
+        <thead><tr><th>Name</th><th>Role</th><th>Priority</th><th></th></tr></thead>
+        <tbody id="people-list"></tbody>
+      </table>
+    </div>
+    <form id="invite-form" class="key-form">
+      <span class="small">Invite someone as</span>
+      <select id="invite-role" aria-label="Role for the invitation">
+        <option value="user">user</option><option value="professor">professor</option><option value="admin">admin</option>
+      </select>
+      <button type="submit" class="primary">Make invitation</button>
+    </form>
+    <div id="invite-new" class="key-new" hidden>
+      <div class="key-row"><code id="invite-code"></code><button type="button" id="invite-copy">Copy</button></div>
+      <p class="small muted">Send this code to the person. They open this chat page, choose "Have an invitation code?"
+        and pick their own passphrase. It works once, within 24 hours.</p>
+    </div>
+    <p class="error small" id="people-error" role="alert"></p>
+  </dialog>
 
   <!-- API keys for scripts (S9.6). The secret is shown once. -->
   <dialog id="keys" aria-labelledby="keys-title">

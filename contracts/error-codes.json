@@ -22,7 +22,7 @@
     {"code": "BOOTSTRAP_LOCAL_ONLY", "area": "auth", "http": 403, "retryable": false, "meaning": "Groups can only be created from the coordinator computer itself."},
     {"code": "INVITATION_INVALID", "area": "auth", "http": 404, "retryable": false, "meaning": "The invitation is invalid, expired or already used. (DIFA groups; replaced in sprint 9.)"},
     {"code": "LOGIN_TAKEN", "area": "auth", "http": 409, "retryable": false, "meaning": "That login is already used in this group. (DIFA groups; replaced in sprint 9.)"},
-    {"code": "OWNER_REMOVAL", "area": "auth", "http": 409, "retryable": false, "meaning": "The group owner cannot be removed before ownership is transferred. (DIFA groups; replaced in sprint 9.)"},
+    {"code": "LAST_ADMIN", "area": "auth", "http": 409, "retryable": false, "meaning": "The group's last administrator cannot be removed or given another role; make someone else an administrator first (S9.2)."},
 
     {"code": "ENROLLMENT_INVALID", "area": "node", "http": 404, "retryable": false, "meaning": "The enrollment code is invalid, expired or already used."},
     {"code": "INVALID_DEVICE_KEY", "area": "node", "http": 400, "retryable": false, "meaning": "The device certificate sent at enrollment could not be parsed."},

@@ -267,9 +267,10 @@ class Scheduler:
     def check_capacity(self, group_id: str, member_id: str) -> None:
         self.group(group_id).queue.check(member_id)
 
-    def admit(self, group_id: str, member_id: str, request_id: str, model: str | None = None) -> None:
+    def admit(self, group_id: str, member_id: str, request_id: str, model: str | None = None, rank: int = 0) -> None:
+        """`rank` is the member's priority (S9.2, D-56): higher ranks are served first."""
         g = self.group(group_id)
-        g.queue.push(member_id, request_id)
+        g.queue.push(member_id, request_id, rank)
         g.models[request_id] = g.model_of(model)
         g.admitted_at[request_id] = time.perf_counter()
         self.channels[request_id] = ch = Channel(request_id)

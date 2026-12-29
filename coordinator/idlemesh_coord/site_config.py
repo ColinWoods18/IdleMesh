@@ -223,6 +223,19 @@ class Queue(_Strict):
     default_output_tokens: int = Field(8192, ge=1, le=32_768)
 
 
+class Priority(_Strict):
+    """Levels an administrator gives people so their requests skip ahead (S9.2, D-56), highest first."""
+    levels: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(["Superintendent", "General"],
+                                                                             max_length=10)
+
+    @field_validator("levels")
+    @classmethod
+    def _unique(cls, v):
+        if len({x.casefold() for x in v}) != len(v):
+            raise ValueError("priority levels must have different names")
+        return v
+
+
 class Chat(_Strict):
     """The web chat at /chat/ (S9.3) and its privacy defaults (S9.5, D-26)."""
     group_id: str | None = None          # the group people sign in to; None: the only group
@@ -248,6 +261,7 @@ class SiteConfig(_Strict):
     recovery: Recovery = Recovery()
     updates: Updates = Updates()
     chat: Chat = Chat()
+    priority: Priority = Priority()
     model_temperatures: dict[str, Annotated[float, Field(ge=0, le=2)]] = {}  # model name or pattern; others: 0
     # Directory of the file it was loaded from; relative paths (the log file) resolve against it.
     base_dir: str = "."

@@ -42,6 +42,9 @@ class Settings:
     # /chat/; None picks the only group, if there is one. Guests chat without signing in; their chats are deleted
     # when they sign out or after guest_idle_s without a word. A chat kept "temporary" lasts temporary_hours at most.
     chat_group_id: str | None = None
+    # Priority levels an administrator can give people, highest first (S9.2, D-56; site config `priority.levels`).
+    # A level's requests are served before every lower one; people at one level take turns.
+    priority_levels: tuple = ("Superintendent", "General")
     chat_guests: bool = False
     guest_idle_s: int = 30 * 60
     guests_per_ip_hour: int = 20
@@ -244,6 +247,7 @@ class Settings:
                       "predictor_prior_strength": site.predictor.prior_strength,
                       "predictor_every_s": site.predictor.recompute_every_s,
                       "predictor_accuracy_every_h": site.predictor.accuracy_every_h,
+                      "priority_levels": tuple(site.priority.levels),
                       "chat_group_id": site.chat.group_id, "chat_guests": site.chat.guests,
                       "guest_idle_s": int(site.chat.guest_idle_min * 60),
                       "guests_per_ip_hour": site.chat.guests_per_ip_per_hour,

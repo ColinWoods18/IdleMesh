@@ -186,6 +186,9 @@ input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--acti
 .progress-state { font-weight: var(--weight-strong); }
 .progress-time { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .progress-detail { font-size: var(--type-caption); color: var(--text-muted); }
+.progress-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
+.progress-foot .progress-detail { flex: 1 1 14rem; }
+.progress-foot .secondary { min-height: var(--space-8); padding: var(--space-1) var(--space-3); }
 .bar { position: relative; height: 0.5rem; border-radius: var(--radius-pill); background: var(--surface-recessed); overflow: hidden;
        border: var(--stroke-hairline) solid var(--border-control); }
 .bar-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--action-primary); border-radius: inherit;

@@ -1,4 +1,5 @@
 """The web chat (S9.3) and its privacy rules (S9.5, D-26): the page, guests, temporary chats and retention."""
+import time
 from datetime import timedelta
 
 import pytest
@@ -196,3 +197,24 @@ def test_a_chat_takes_one_question_at_a_time(client, group, deployed):
     _, events = run(bob, ask("follow-up", branch_id=conv["branch_id"]))
     assert events[-1]["type"] == "completed"
     assert bob.get(f"/api/v1/conversations/{conv['branch_id']}").json()["pending_request"] is None
+
+
+def test_leaving_the_queue_cancels_the_question_and_moves_the_rest_up(client, group, deployed, runtime):
+    """Colin, 2026-12-29: someone who sees a long wait can back out and cancel their question."""
+    runtime.token_delay_s = 0.05
+    alice, bob = group["alice"], group["bob"]
+    busy = alice.post("/api/v1/requests", json=ask("keep the computer busy")).json()
+    for _ in range(200):
+        if alice.get(busy["status_url"]).json()["status"] == "running":
+            break
+        time.sleep(0.02)
+    first = bob.post("/api/v1/requests", json=ask("first in line")).json()
+    second = alice.post("/api/v1/requests", json=ask("second in line")).json()
+    ahead = alice.get(second["status_url"]).json()
+    assert ahead["status"] == "queued" and bob.get(first["status_url"]).json()["status"] == "queued"
+    assert bob.post(f"/api/v1/requests/{first['request_id']}/cancel").status_code == 200
+    assert bob.get(first["status_url"]).json()["status"] == "cancelled"
+    assert alice.get(second["status_url"]).json()["position"] == ahead["position"] - 1
+    # The chat no longer waits on it: the person can ask again there.
+    assert bob.get(f"/api/v1/conversations/{first['branch_id']}").json()["pending_request"] is None
+    assert bob.post("/api/v1/requests", json=ask("asked again", branch_id=first["branch_id"])).status_code == 202

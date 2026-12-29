@@ -6,6 +6,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const LEFT_QUEUE = "You left the queue. This question was cancelled and not answered.";
 const state = {
   cfg: null,           // GET /api/v1/chat/config
   me: null,            // GET /api/v1/auth/session
@@ -364,7 +365,8 @@ function updateComposer() {
   $("send").disabled = !state.models.length;
   $("stop").hidden = !locked;
   $("stop").disabled = !!(job && job.stopping);
-  $("stop").textContent = job && job.stopping ? "Stopping" : "Stop";
+  $("stop").textContent = !job ? "Stop" : job.stopping ? (job.leaving ? "Leaving the queue" : "Stopping")
+                         : waiting(job) ? "Leave the queue" : "Stop";
   $("model").disabled = locked;
   $("lock-note").hidden = !locked;
   $("shortcut").hidden = locked;
@@ -407,9 +409,15 @@ function progressTurn(job) {
   bar.setAttribute("role", "progressbar");
   bar.setAttribute("aria-label", "Progress of your question");
   bar.append(el("div", "bar-fill"));
-  box.append(head, bar, el("div", "progress-detail"));
+  // Leaving the queue (Colin, 2026-12-29): someone who sees a long wait can back out of it in one click.
+  const leave = el("button", "secondary", "Leave the queue");
+  leave.type = "button";
+  leave.addEventListener("click", () => stopJob(job));
+  const foot = el("div", "progress-foot");
+  foot.append(el("div", "progress-detail"), leave);
+  box.append(head, bar, foot);
   t.querySelector(".body").after(box);
-  return { el: t, body: t.querySelector(".body"), box, st, time, bar, fill: bar.firstChild,
+  return { el: t, body: t.querySelector(".body"), box, st, time, bar, fill: bar.firstChild, leave,
            detail: box.querySelector(".progress-detail") };
 }
 
@@ -422,7 +430,7 @@ function showTime(job) { job.turn.time.textContent = `${elapsed(Date.now() - job
 function showPhase(job) {
   const t = job.turn, p = job.position;
   let text, detail = "", fraction = null;
-  if (job.stopping) { text = "Stopping"; }
+  if (job.stopping) { text = job.leaving ? "Leaving the queue" : "Stopping"; }
   else if (job.phase === "sending") { text = "Sending your question"; }
   else if (job.phase === "queued" && p) {
     job.startPos = Math.max(job.startPos || 0, p);
@@ -436,7 +444,10 @@ function showPhase(job) {
   else if (job.phase === "recovering") {
     text = "Moving to another computer"; detail = "A computer serving your answer left. The answer continues there.";
   }
-  if (job.phase === "queued" && !job.stopping) detail += " You can start a new chat while you wait.";
+  if (job.phase === "queued" && !job.stopping) {
+    detail += " You can start a new chat while you wait, or leave the queue to cancel this question.";
+  }
+  t.leave.hidden = !waiting(job) || job.stopping;
   t.st.textContent = text;
   t.detail.textContent = detail.trim();
   t.detail.hidden = !detail.trim();
@@ -535,7 +546,7 @@ function follow(job, url) {
   on("recovering", () => phase("recovering"));
   on("recovered", () => phase(job.text ? "writing" : "started"));
   on("completed", (p) => finish(job, p.finish_reason === "length" ? "Stopped at the length limit." : ""));
-  on("cancelled", () => finish(job, "Stopped."));
+  on("cancelled", () => finish(job, job.text ? "Stopped." : LEFT_QUEUE, false, !job.text));
   on("failed", (p) => finish(job, `${p.message || "The answer failed."}` +
                               (p.reference ? ` (reference ${p.reference})` : ""), true));
   job.events.onerror = () => {
@@ -560,7 +571,7 @@ async function poll(job, streamGone) {
       const full = await api("GET", `/api/v1/conversations/${job.branch}`);  // the stream is gone: use the stored answer
       const last = full.messages.filter((m) => m.role === "assistant").pop();
       if (last) job.text = last.content;
-      finish(job, r.status === "completed" ? "" : r.status === "cancelled" ? "Stopped." :
+      finish(job, r.status === "completed" ? "" : r.status === "cancelled" ? (job.text ? "Stopped." : LEFT_QUEUE) :
              `The answer failed${r.error_reference ? ` (reference ${r.error_reference})` : ""}.`,
              r.status !== "completed" && r.status !== "cancelled");
     }
@@ -574,7 +585,7 @@ function stopFollowing(job) {
   clearInterval(job.timer); clearInterval(job.tick);
 }
 
-function finish(job, text, isError) {
+function finish(job, text, isError, askAgain) {
   if (job.done) return;
   const visible = isVisible(job);
   stopFollowing(job);
@@ -583,8 +594,8 @@ function finish(job, text, isError) {
   render(job.turn.body, job.text);
   const foot = footText(job.turn.el, text, isError ? "fail" : text ? "warn" : "");
   if (!job.text && !text) footText(job.turn.el, "The model gave an empty answer.", "fail");
-  if (isError && job.prompt) {
-    const again = el("button", "secondary", "Try again");
+  if ((isError || askAgain) && job.prompt) {
+    const again = el("button", "secondary", isError ? "Try again" : "Ask again");
     again.type = "button";
     again.addEventListener("click", () => {
       if (viewJob()) return;
@@ -603,13 +614,17 @@ function finish(job, text, isError) {
   }
 }
 
-$("stop").addEventListener("click", () => {
-  const job = viewJob();
+function waiting(job) { return job.phase === "sending" || job.phase === "queued"; }
+
+// Stop an answer, or leave the queue before it starts: the coordinator takes the question out of the queue.
+function stopJob(job) {
   if (!job || job.done || job.stopping) return;
   job.stopping = true;
+  job.leaving = waiting(job);
   showPhase(job);
   if (job.id) cancel(job); else job.stopWanted = true;  // send() cancels as soon as it has the request's ID
-});
+}
+$("stop").addEventListener("click", () => stopJob(viewJob()));
 
 async function cancel(job) {
   try { await api("POST", `/api/v1/requests/${job.id}/cancel`, {}); }

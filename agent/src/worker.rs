@@ -110,6 +110,7 @@ pub struct OsLimit {
 /// memory it uses: an rpc-server holding a 0.29 GB stage reserved 446 MB and used 328 MB. A limit at the cap
 /// itself made the real cap lower than the owner's and the planner's, and aborted a stage that fit (D-43). The
 /// watchdog enforces the cap on memory in use; the backstop stops a runaway between its checks.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))] // macOS has no OS limit to size (CI clippy)
 pub fn os_limit_bytes(cap_bytes: u64) -> u64 {
     cap_bytes.saturating_add(cap_bytes / 4)
 }

@@ -1,7 +1,7 @@
 # Office visit checklist
 
 Everything that needs someone on campus, in one place. Work from the top. Tick items here as they are done, and
-add new ones as they come up. Last updated 2026-12-28.
+add new ones as they come up. Last updated 2026-12-29.
 
 Files: `C:\Users\colin\Documents\IdleMesh\` on the home PC holds `IdleMeshSetup.exe` (Windows),
 `IdleMeshSetup.run` (Linux) and `release-key.pem`. Take the two installers on a USB stick. Leave the key at home.
@@ -32,7 +32,9 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 **You do this at each machine:**
 
 - [ ] **FALCON5 (Windows):** double-click `IdleMeshSetup.exe`. It installs over the old one and keeps the
-      enrollment.
+      enrollment. The installer is not code-signed yet (S10.2), so Windows may show "Windows protected your PC":
+      click **More info**, then **Run anyway**. If Smart App Control blocks it with no such button, stop and tell
+      Claude (that is the S10.2 acceptance failing, and it changes the plan).
 - [ ] **falcon2 (Ubuntu):** `bash IdleMeshSetup.run --always-idle --at-sign-in`
 - [ ] **falcon6 (Ubuntu):** the same.
 - [ ] Tell Claude when each one is done.
@@ -43,7 +45,8 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 - [ ] gpt-oss-120b deployed again across the same machines; one `pilot ask` answers.
 - [ ] **First real push:** a small test release (`2026.12.28-2`) rolled out with `pilot release roll`. Free nodes
       switch at once, a split's nodes switch together, and the model loads once. Nobody touches a machine.
-- [ ] A deliberately bad build halts at the canary stage (S10.7 acceptance).
+- [ ] A deliberately bad build halts at the canary stage (S10.7 acceptance). The canary node's launcher rolls
+      itself back to `2026.12.28-1` after three crashes, and the other nodes never receive the bad build.
 - [ ] Kill switch live (S10.8): `pilot kill-switch off` stops every node within a heartbeat; `on` brings them
       back. Then a config change and its rollback (`pilot config set yield_level=0.05`, `pilot config rollback 0`)
       shows on every node in `pilot config show`.
@@ -52,7 +55,13 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 
 - [ ] **FALCON4:** silent since 2026-12-22. Check power and network, then run the new installer.
 - [ ] **falcon1, falcon3:** not on IdleMesh. Install with `IdleMeshSetup.run` (Ubuntu) or `.exe` (Windows).
-      Never lock the EliteBooks: nobody has their password.
+      Use the silent form on one of them to prove the IT-push install on real hardware (S10.5):
+      `bash IdleMeshSetup.run --yes --always-idle --at-sign-in` (or `IdleMeshSetup.exe --silent --at-sign-in`).
+      No prompts should appear. Never lock the EliteBooks: nobody has their password.
+- [ ] **Clean uninstall on a real machine (S10.10):** so far checked only on a trial folder. On one spare
+      machine (falcon1 or falcon3, after the push test), uninstall from Settings > Apps (Windows) or
+      `bash ~/.local/share/idlemesh/app/idlemesh remove` (Linux). Claude then checks that no files, autostart
+      entry or service are left. Reinstall afterwards with the same installer.
 - [ ] **MacBook:** paused in IdleMesh since it slowed 120b. Unpause when wanted:
       `pilot policy "MacBook Pro" --resume`. It has no installer with the update channel yet (macOS comes later).
 
@@ -66,7 +75,13 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
 - [ ] Older cross-machine checks still open (Sprints 5 to 7: bandwidth test on real links, network view,
       Ollama clients across machines): same runbook, sections 1 to 4 and "Sprint 7".
 
-## 4. Clean-up when testing is done
+## 4. Questions for IT (S10.9)
+
+- [ ] Which antivirus product runs on campus machines? Does it flag `IdleMeshSetup.exe` or `IdleMesh.exe`
+      on FALCON5 (check its quarantine or history after the install)?
+- [ ] How does IT allowlist software? Claude will then write the allowlist document in `docs/`.
+
+## 5. Clean-up when testing is done
 
 - [ ] Remove the two temporary Windows Firewall rules on the dev PC (admin PowerShell):
       `Remove-NetFirewallRule -DisplayName "IdleMesh coordinator (dev)"` and

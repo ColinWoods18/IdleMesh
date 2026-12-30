@@ -82,6 +82,26 @@ def load_limit_s(remote_bytes: int) -> float:
     return 120.0 + remote_bytes / 2e6
 
 
+def digest_from_version(text: str) -> str | None:
+    """The backend digest in `llama-server --version` output: `llama.cpp-<first 7 of the commit>`, the name the
+    agent (update.rs) and the release manifests use; v0.9.0 (cd959ba) keeps the name the fleet always used."""
+    m = re.search(r"commit ([0-9a-fA-F]{7,})", text)
+    if not m:
+        return None
+    commit = m.group(1)[:7]
+    return "llama.cpp-v0.9.0" if commit == "cd959ba" else f"llama.cpp-{commit}"
+
+
+def read_digest(bin_dir: str | os.PathLike) -> str | None:
+    """Ask the llama-server in `bin_dir` for its commit. None when it cannot be run or prints none."""
+    exe = Path(bin_dir) / ("llama-server.exe" if os.name == "nt" else "llama-server")
+    try:
+        out = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return digest_from_version(out.stdout + out.stderr)
+
+
 class LlamaCppRuntime:
     protocol_version = "difa-adapter/0"
     capabilities = {"offloadModes": [], "conversationCache": True, "speculativeDecode": False}
@@ -110,10 +130,14 @@ class LlamaCppRuntime:
 
     @classmethod
     def from_env(cls) -> "LlamaCppRuntime":
-        return cls(bin_dir=os.environ["IDLEMESH_LLAMACPP_BIN"], model_dir=os.environ["IDLEMESH_MODEL_DIR"],
+        # The backend digest is read from the build itself, as the agent reads its own (S10.6): a coordinator
+        # moved to a new llama.cpp by hand must not keep calling it v0.9.0, or every updated node is incompatible.
+        bin_dir = os.environ["IDLEMESH_LLAMACPP_BIN"]
+        return cls(bin_dir=bin_dir, model_dir=os.environ["IDLEMESH_MODEL_DIR"],
                    local_device=os.environ["IDLEMESH_LLAMACPP_LOCAL_DEVICE"],
                    local_backend=os.environ.get("IDLEMESH_LLAMACPP_LOCAL_BACKEND", "MTL0"),
-                   rpc_endpoints=json.loads(os.environ.get("IDLEMESH_LLAMACPP_RPC", "{}")))
+                   rpc_endpoints=json.loads(os.environ.get("IDLEMESH_LLAMACPP_RPC", "{}")),
+                   backend_digest=read_digest(bin_dir) or "llama.cpp-v0.9.0")
 
     def model_path(self, name: str, pinned: dict | None = None) -> Path:
         return self._model_path(name, pinned)

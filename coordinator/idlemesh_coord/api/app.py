@@ -58,7 +58,9 @@ def create_app(settings: Settings | None = None, runtime=None, replica_runtime=N
             runtime = FakeRuntime(settings.fake_token_delay_s)
     if replica_runtime is None:
         from ..runtime.replica import ReplicaRuntime
-        replica_runtime = ReplicaRuntime()
+        # Replicas run on nodes with the same llama.cpp as this coordinator's split runtime.
+        replica_runtime = (ReplicaRuntime(backend_digest=runtime.backend_digest)
+                           if os.environ.get("IDLEMESH_RUNTIME") == "llamacpp" else ReplicaRuntime())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

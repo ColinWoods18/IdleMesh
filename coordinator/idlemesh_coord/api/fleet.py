@@ -18,9 +18,10 @@ release is a `departures` row of kind `scale_down`, and the node goes back to pl
 (`kept_copies`: the replicas, or a split and its standby), raised to the fleet's `min_copies` (2 in the busy waking
 hours window, 1 otherwise). A copy lost to a departure is restored on the next pass (a loss brings the pass
 forward): a replica on another eligible node, a split as a standby on other nodes, or the split itself when none
-is left. A failed restore waits before trying again (1 minute, doubling to 10). Copies above what is kept now
-(the busy window ended) are released one at a time after `fleet_scale_down_s`, only when idle: a replica, or a
-split's standby.
+is left. A split is restored only while no other split of it is loading (deploy, prefetch or reload), and a
+reload after a loss withdraws a restore still loading. A failed restore waits before trying again (1 minute,
+doubling to 10). Copies above what is kept now (the busy window ended) are released one at a time after
+`fleet_scale_down_s`, only when idle: a replica, or a split's standby.
 
 An **active node** is one that a ready deployment of the group runs on (any route). Each pass adds the active
 nodes times the time since the last pass to `fleet_usage`, by hour: the node-hours the fleet cost its owners.
@@ -215,6 +216,8 @@ async def _keep_copies(app, gid: str) -> list[dict]:
             pending = app.state.prefetch.get(gid)
             have = (len(splits) + (1 if model in g.reloading else 0) + (1 if model in g.deploying else 0)
                     + (1 if pending else 0))
+            if have < want and split_loading(app, gid, model):
+                continue  # one split load of a model at a time; the next pass restores what is still missing
         r = {"model": model, "slots": row["slots"], "demand": sum(1 for m in g.models.values() if m == model),
              "need": want}
         if have < want:
@@ -244,6 +247,29 @@ async def _keep_copies(app, gid: str) -> list[dict]:
         else:
             st["low_since"].pop(key, None)
     return actions
+
+
+def split_loading(app, gid: str, model: str) -> bool:
+    """Whether a split of `model` is loading now: deployed, prefetched, or reloaded after a loss. A restore must
+    wait for it. llama.cpp workers take one connection each, and with no copy ready yet the restore was planned
+    as a second primary on the same nodes, so the two loads waited for each other for ever (sim, 2026-12-21)."""
+    g = app.state.scheduler.group(gid)
+    pending = app.state.prefetch.get(gid)
+    return (model in g.reloading or model in g.deploying
+            or bool(pending and pending["explanation"]["model"]["name"] == model))
+
+
+async def withdraw_restore(app, gid: str, model: str) -> None:
+    """Cancel the fleet's restore of `model` still loading, so a reload after a loss does not load beside it.
+    The next pass restores the copy again, once the reload is done."""
+    import asyncio
+    st = getattr(app.state, "fleet", None)
+    task = st["restoring"].get((gid, model)) if st else None
+    if task is None or task.done() or task is asyncio.current_task():
+        return
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    obs.log(log, logging.INFO, "restore withdrawn for a reload", model=model)
 
 
 def _backoff(st: dict, key) -> None:

@@ -72,6 +72,8 @@ async def _replace(app, group_id: str, lost, reason: str, t0: float) -> None:
     model = lost.model
     g.reloading.add(model)
     try:
+        from . import fleet
+        await fleet.withdraw_restore(app, group_id, model)  # its load would wait for the same workers as ours
         standbys = [s for s in g.serving_model(model) if s.placement.get("standby")]
         if standbys:
             s = standbys[0]

@@ -164,7 +164,22 @@ def finish_linux(out: Path, setup: dict) -> None:
     out.write_bytes(text.encode() + payload)
 
 
+def same_llama(a, platform: str) -> None:
+    """A new release keeps the llama.cpp commit of the newest one already made, unless `--new-llama` says it
+    moves: old and new llama.cpp cannot share a split, and the default source is the old v0.9.0 checkout
+    (the first 2026.12.30-1 build took it by mistake)."""
+    made = sorted((RELEASES / platform).glob("*/manifest.json"), key=lambda m: m.stat().st_mtime)
+    if not made or a.new_llama:
+        return
+    last = (json.loads(made[-1].read_text(encoding="utf-8")).get("llama_cpp") or {}).get("commit") or ""
+    commit, _ = llama_version(a.llama)
+    if last and (commit or "")[:7] != last[:7]:
+        sys.exit(f"{a.llama} is llama.cpp {commit}, but {made[-1].parent.name} runs {last[:9]}: pass --llama with "
+                 "that source, or --new-llama to move every node to this one.")
+
+
 def build(a) -> None:
+    same_llama(a, "linux-x86_64" if a.linux else "windows-x86_64")
     if a.linux:
         return build_linux(a)
     payload, llama = CACHE / "payload", CACHE / f"llama-build-{Path(a.llama).name}"  # one per source: CMake ties them
@@ -279,6 +294,8 @@ def main() -> None:
     b.add_argument("--version", default=time.strftime("%Y.%m.%d") + "-1",
                    help="the release's name (default: today, -1); a new name for every build")
     b.add_argument("--sequence", type=int, help="rises with every release (default: the time)")
+    b.add_argument("--new-llama", action="store_true",
+                   help="allow a llama.cpp commit other than the newest release's (every node moves together)")
     b.add_argument("--programs-only", action="store_true",
                    help="only the programs (CI, S10.1): no release, no installer; sign them with release.py make")
     b.set_defaults(f=build)

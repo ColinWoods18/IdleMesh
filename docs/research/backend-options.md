@@ -262,7 +262,7 @@ engine once nodes can join and leave live. Take these into Sprints 15–17:
 - **Recovery.** The client keeps each stage's inputs; when a server goes, it picks another chain for the missing
   layers and replays the inputs to rebuild their cache (section 2). Petals keeps it in the client; for IdleMesh it
   is the router on the coordinator.
-- **Baseline.** Petals stays a baseline for the experiments (Sprint 18).
+- **Baseline.** Petals stays a baseline for the experiments (Sprint 19).
 
 ### 5.6 Where it lives
 

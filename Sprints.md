@@ -397,21 +397,44 @@ one install by hand, every later update pushed (D-53, [docs/design/updates.md](d
 
 ---
 
+## Sprint 11 · GPUs across the fleet, spread by design (D-57)
+
+**Goal:** every node uses its GPU where it helps, the coordinator's server included, and the server shrinks out of
+the way when someone works on it. Placement spreads each model across the fleet by measured speed, with a cap on any
+one machine's share, so the server is one node among many, not the workhorse.
+
+| ID | Story | Acceptance |
+|---|---|---|
+| S11.1 | **GPU builds in every release:** CUDA (Linux, Windows; runtime libraries inside, notices in THIRD-PARTY-NOTICES) and Vulkan (Linux, Windows) of the fleet's one llama.cpp commit, beside the CPU build; Metal later with the Mac installer | `2026.xx-1` carries all builds; a pushed update brings them to every node; nobody reinstalls |
+| S11.2 | **The agent picks its backend:** each GPU is a device with its own worker (CUDA, then Vulkan, then CPU); a start test, falling back to CPU on failure; a decode probe and memory budget per device (GPU memory, owner cap) | `pilot devices` shows each GPU as a device with its backend, speed and budget; a broken GPU driver falls back to CPU with an alert |
+| S11.3 | **Load from others, per device:** GPU use and GPU memory of processes that are not IdleMesh (NVML on NVIDIA; Windows GPU engine counters for any vendor; DRM or sysfs on Linux), plus CPU, memory and interactive sessions (logind, SSH) | Starting a GPU job on the server shows as foreign load on that GPU within a second, in telemetry |
+| S11.4 | **Shrink and grow back:** foreign load throttles that device at once (decode pauses within about 1 s, D-12); if it lasts past a hold time, its layers move to other nodes and the memory is freed; after a quiet period it is offered again | Colin starts work on the server mid-reply: IdleMesh's use of that GPU falls within 1 s, the layers move within the hold time, the reply completes, and his job gets the GPU memory |
+| S11.5 | **Spread placement:** a cap on any one node's share of a model (`placement.max_share`, the server included), layers split by measured speed within the cap, and the extra hops checked against a per-token budget; the coordinator keeps only the output layer (D-42) | gpt-oss-120b placed with no node above the cap; `pilot status` shows the shares; tokens/s measured against the cap |
+| S11.6 | **GPU yield on workstations:** the owner's own GPU use (games, CAD, video) counts as activity; GPU memory is freed at handoff | A person starting a GPU program on FALCONPUNCH gets the GPU within the yield window |
+| S11.7 | **Measured:** tokens/s, time to first token and per-node load share for gpt-oss-120b before and after; mixed CPU, CUDA and Vulkan splits checked by the golden canary prompts; one Iris Xe node measured on Vulkan against its CPU | A results table in changes.md; Iris Xe kept on CPU unless Vulkan is faster there |
+
+**Demo:** gpt-oss-120b answers across the fleet, GPUs included, faster than 0.39 s/token, with no machine holding
+more than its cap. Colin starts a GPU job on the server mid-reply, IdleMesh steps aside, and the reply still finishes.
+
+**Status:** planned (Colin, 2026-12-30). Until S11.3 and S11.4 exist, hand-run work on the server stays on GPU 1.
+
+---
+
 ## Placeholders (detail about two sprints ahead)
 
 | Sprint | Working goal | Notes to expand |
 |---|---|---|
-| 11 | **Phase 2 exit** (D-44) | Students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥3 heterogeneous wired nodes as the test of the split path; kill and drain tests with measured recovery. **Two tiers (D-55):** a request names a tier (frontier or fast) or is routed to one; the web chat shows the choice and the expected wait; many users batched into one split (`-np` over RPC, measured) |
-| 12 | Security hardening | Certificate rotation, gRPC + mTLS control (D-06), security review, **telemetry and diagnostic channel security**, state-file permissions |
-| 13 | Pilot 1 | 3–5 nodes and a small user group; acceptable-use policy; weekly health review using the dashboards |
-| 14 | Admin and support dashboard | Node map, cluster health, idle analytics, model catalog, request metrics, **error and crash browser, diagnostic bundle viewer, rollout status** |
-| 15 | Stage engine 1 (D-09) | Prior-art review; layer-range patch (Llama family); equivalence test |
-| 16 | Stage engine 2 | `idlemesh-stage` and router; per-stage telemetry from day one; Petals-style layer selection and route choice, weighted by availability ([backend-options §5.5](docs/research/backend-options.md#55-borrowed-from-petals-choosing-layers-and-routes)) |
-| 17 | Stage engine 3 | Replay to a replica, KV-state migration **during the yield window** (D-12), E2 notice windows, hard leave vs. yield |
-| 18 | Experiments E1–E5 | Baselines (Petals, Parallax, llama.cpp RPC); cost and energy, using the telemetry already collected |
-| 19 | Building-wide pilot | Manual and push installs; operations runbook; on-call basics. **Scale target (D-55):** 40–60 people at once, ~100 nodes on 2–3 networks (installers per network), the ~1T frontier model as one split per network plus the fast tier |
-| 20 | Paper draft | Workshop target; dataset release |
-| 21+ | Phase 4: commercialisation | Licence choice, EULA (D-10), patents, IP agreements, **opt-in vendor support channel for customers' telemetry and diagnostics (D-11)** |
+| 12 | **Phase 2 exit** (D-44) | Students served by replicas across several nodes with recovery measured; a 70B-class model split across ≥3 heterogeneous wired nodes as the test of the split path; kill and drain tests with measured recovery. **Two tiers (D-55):** a request names a tier (frontier or fast) or is routed to one; the web chat shows the choice and the expected wait; many users batched into one split (`-np` over RPC, measured) |
+| 13 | Security hardening | Certificate rotation, gRPC + mTLS control (D-06), security review, **telemetry and diagnostic channel security**, state-file permissions |
+| 14 | Pilot 1 | 3–5 nodes and a small user group; acceptable-use policy; weekly health review using the dashboards |
+| 15 | Admin and support dashboard | Node map, cluster health, idle analytics, model catalog, request metrics, **error and crash browser, diagnostic bundle viewer, rollout status** |
+| 16 | Stage engine 1 (D-09) | Prior-art review; layer-range patch (Llama family); equivalence test |
+| 17 | Stage engine 2 | `idlemesh-stage` and router; per-stage telemetry from day one; Petals-style layer selection and route choice, weighted by availability ([backend-options §5.5](docs/research/backend-options.md#55-borrowed-from-petals-choosing-layers-and-routes)) |
+| 18 | Stage engine 3 | Replay to a replica, KV-state migration **during the yield window** (D-12), E2 notice windows, hard leave vs. yield |
+| 19 | Experiments E1–E5 | Baselines (Petals, Parallax, llama.cpp RPC); cost and energy, using the telemetry already collected |
+| 20 | Building-wide pilot | Manual and push installs; operations runbook; on-call basics. **Scale target (D-55):** 40–60 people at once, ~100 nodes on 2–3 networks (installers per network), the ~1T frontier model as one split per network plus the fast tier |
+| 21 | Paper draft | Workshop target; dataset release |
+| 22+ | Phase 4: commercialisation | Licence choice, EULA (D-10), patents, IP agreements, **opt-in vendor support channel for customers' telemetry and diagnostics (D-11)** |
 
 ## Risks to watch each sprint
 

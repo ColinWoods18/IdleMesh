@@ -65,7 +65,8 @@ happen together. gpt-oss-120b is down for about 15 to 30 minutes.
       Use the silent form on one of them to prove the IT-push install on real hardware (S10.5):
       `bash IdleMeshSetup.run --yes --always-idle --at-sign-in` (or `IdleMeshSetup.exe --silent --at-sign-in`).
       No prompts should appear. Never lock the EliteBooks: nobody has their password.
-- [ ] **Clean uninstall on a real machine (S10.10):** so far checked only on a trial folder. On one spare
+- [ ] *(Skipped 2026-12-30 at Colin's choice: falcon1 and falcon3 stay installed. Do it on a spare machine some
+      day, or leave S10.10 checked on the trial folder only.)* **Clean uninstall on a real machine (S10.10):** so far checked only on a trial folder. On one spare
       machine (falcon1 or falcon3, after the push test), uninstall from Settings > Apps (Windows) or
       `bash ~/.local/share/idlemesh/app/idlemesh remove` (Linux). Claude then checks that no files, autostart
       entry or service are left. Reinstall afterwards with the same installer.
